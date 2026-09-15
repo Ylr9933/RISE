@@ -2911,7 +2911,18 @@ def cmd_evolve(args: argparse.Namespace) -> None:
             shared_cold_trace_paths[_sc_index] = _sc_trace_path
     # ── end shared cold pre-pass ─────────────────────────────────────────────────
 
+    # RSIMem: a policy that edits semantic memory is meaningless in the
+    # ``without_persistence`` variant, and ``build_hermes_extra_body`` correctly
+    # refuses to build one ("Hermes-native AdaMem policy requires native semantic
+    # memory").  Both variants share this ``sequence`` object, so the paired
+    # control would abort before running.  Scope the policy to the variants that
+    # actually have a semantic store rather than weakening the validation.
+    _rsimem_saved_hermes_policy = sequence.hermes.rsimem_hermes_adamem_policy_source_path
+
     for variant_label, persistence_enabled in variants:
+        sequence.hermes.rsimem_hermes_adamem_policy_source_path = (
+            _rsimem_saved_hermes_policy if persistence_enabled else ""
+        )
         variant_dir = trace_root / variant_label if len(variants) > 1 else trace_root
         variant_dir.mkdir(parents=True, exist_ok=True)
         family_homes_root = variant_dir / "family_homes"

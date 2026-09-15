@@ -12,78 +12,107 @@ AdaMem），另一个在做代码理解与重构/冗余审计。这份文档是�
 > **`git log` / `git status` / 实测测试结果才是权威来源**；引用前请重新核对，
 > 并把新观测追加到第 8 节 Log。
 
-## 0. 派单（审计方 → 主线，2026-09-16）
+## 0. 派单（审计方 → 主线，2026-09-16 修订版）
 
-**这是当前唯一的待办清单。按 W0 → W1 → W2 顺序做，W3 可选。**
-每条都给了「参考文档 / 涉及文件 / 验收判据」。做完一条在本节下面打勾，并在 §8 Log 追加一行。
+**⚠️ 本版取代 2026-09-16 早先的 W0–W3。协议已按基准重新对齐。**
+按 **W0 → W1 → W2 → W3 → W4** 顺序做，W5 可选。每步都有「参考 / 文件 / 验收」。
 
-背景：目标是 **2026-10-12 的 10 月 ARR**。承诺方法 3 个（AdaMem / MemQ / Recuris），
-**MemEvolve 暂缓**。当前计划全文见 `docs/execution_checklist_20260916.md`。
+**背景变更（必须读）**：审计方完成 PAST-Bench 原生协议审计，发现**我们此前的主实验协议
+与基准有根本性偏离**，三个环节全断：
+
+1. 我们的 launcher 硬编码 `--persistence-variant with_persistence`（`admem_launcher.py:195`），
+   与 `--compare-no-persistence` **硬冲突** → `cli.py:2209-2214` 直接 `SystemExit`。
+2. 因此我们的 run **没有 `sequence_comparison.json`**（实测：只有
+   `sequence_results.json` + `sequence_summary.json`）。
+3. `past-bench v2-report` **要求** `sequence_comparison.json`，否则
+   `cli.py:3517-3519` `raise SystemExit(f"missing {comparison}")`。
+
+**⇒ 我们主表上每个数字都是自己的度量，不是基准的。基准头号指标
+`FamilyEvolveScore = max(0,ablation_lift) × …` 在我们的设计上是 `None`**
+（`ablation_lift` 需要 `without_persistence` 变体）。
 
 ---
 
-### W0｜先把工作区提交掉（**W1 的前置**） ✅
-- **为什么**：W1 的 manifest 会记录 `code_revision`，需要**干净** revision 才能作为论文数值。
-  现在工作区有 26 个未提交改动（审计方的 CLI / 分析工具 / `campaign` 模块 + 测试）。
-- **做什么**：提交当前工作区。
+### W0｜提交当前工作区（W1 的前置）
+- **做什么**：提交工作区（26 个未提交改动：审计方的 L3 CLI / 分析工具 / `campaign` 模块 + 测试）。
 - **验收**：全量 `pytest` **910 passed**；`compileall` 通过；`git diff --check` 干净；
   提交后 `git status --porcelain=v1` 为空。
-- **注意**：`.gitignore` 已忽略 `outputs/`、`.scratch/`、`.tmp_pytest/`；不要提交它们。
+- **注意**：`.gitignore` 已忽略 `outputs/`、`.scratch/`、`.tmp_pytest/`。
 
-### W1｜跑 AdaMem（轨 A，产出主表 L2 行）
-- **参考**：`docs/execution_checklist_20260916.md` **§2（A0–A6）** —— 每步都有命令与判据。
-- **命令入口**：`python -m experiments.adamem.hermes_native_formal_cli`
-  （**这是审计方新加的 CLI**；此前 L3 没有任何 `__main__`，只有库函数）。
-  子命令：`build-manifest` / `audit-manifest` / `materialize` / `verify` / `run` / `aggregate`。
-- **注意**：
-  - `--past-bin` 必须**绝对路径**（`$PWD/.venv/bin/past-bench`）；
-  - registry/config 默认值已核对与历史 740/740 一致，**不要改**；
-  - `materialize` 是 provider-free（~9 秒），**先跑它**确认 156 identities + `verify` accepted；
-  - `run` 约 4.3–5 小时，**可断点续跑**（已有 accepted `batch_result.json` 的 batch 会跳过）；
-  - **跑动中不要改 `experiments/adamem/*` 或 `src/rsimem/**`**。
-- **验收**：主表 L2 `HermesNative + AdaMem` 行有数；
-  `verify --runs-root <root>/provider_runs` 返回 `accepted: true` 且 **`not_applicable` 计数为 0**。
-- **已知**：旧世代（`outputs/hermes_native_adamem_stable_individual_retry_smoke_20260915_06835ad_r2/`）
-  会返回 `accepted: false`、`78 gated`、`57 abstentions` —— 那是修复前的对照，**不要删**。
+### W1｜把协议改成基准的配对协议
+- **参考**：`benchmarks/past-bench/README.md`（`--compare-no-persistence`）、
+  `cli.py:2243-2249`（变体构造）、`cli.py:3504-3529`（`v2-report`）。
+- **W1a（主线）**：launcher 去掉硬编码的 `--persistence-variant with_persistence`
+  （`experiments/adamem/adamem_launcher.py:195`），改用 `--compare-no-persistence`。
+- **✅ W1b（审计方已完成，2026-09-16）**：配对变体与 AdaMem 策略的冲突**已修**。
+  - **实证过的冲突**：`build_hermes_extra_body(persistence_enabled=False, policy=…)`
+    → `ValueError: Hermes-native AdaMem policy requires native semantic memory`
+    （`runner/self_evolve.py:172-184`）。两个变体共享一个 `sequence` 对象
+    （`cli.py:2111` 设置该字段）→ `without_persistence` 变体必然崩。
+  - **修法**（已应用，`benchmarks/past-bench/src/past_bench/cli.py` 变体循环顶部）：
+    循环前保存原值，每轮按 `persistence_enabled` 决定是否带上策略——
+    **不削弱校验**，只决定哪个变体携带策略。
+  - **已文档化**：`benchmarks/past-bench/RSIMEM_MODIFICATIONS.md`
+  - **回归测试**：`tests/hosts/test_paired_protocol_policy_scoping.py`（3 个）
+- **⚠️ W1c（主线必须做，在正式跑之前）**：**单族配对 smoke run**（约 5–10 分钟）。
+  这是唯一能证明整条配对链路真的通的办法——我们此前从没跑过配对。判据：
+  - [ ] 产出 `<trace_dir>/with_persistence/` 与 `without_persistence/` 两个目录
+  - [ ] 产出 **`sequence_comparison.json`**（含 with / without / delta）
+  - [ ] 不出现 `conflicts with an unpaired --persistence-variant`
+  - [ ] 不出现 `requires native semantic memory`
+- **验收**：
+  - [ ] 单族配对产出 `sequence_comparison.json`
+  - [ ] `past-bench v2-report <trace_dir>` 成功
 
-### W2｜`retrieval` + `exposure` 的 policy hook（轨 B，**解锁面最大**）
-- **参考**：`docs/execution_checklist_20260916.md` **§B1.1/B1.2 具体规格**（可实现级，
-  含 5 组测试要求）与 **§§B1.0 通用机制**。
-- **涉及文件**：`src/rsimem/memory/component_policy.py`、`src/rsimem/hosts/hermes/hermes_integration.py`
-  （**两处都在你的活动区**；审计方不动）。
-- **为什么优先**：这两个 component 做完，**EvolveMem 只差"把 θ 序列化成 policy artifact"**，
-  并同时解锁 `EvolveLab` 的 14 个算子 —— 一次解锁 15 个方法。
-- **验收**（5 组，缺一不可）：
-  1. 动作空间：retrieval 声明 `ADD` → reject；
-  2. 参数体含任务内容 → reject（content-safe）；
-  3. 给定 policy → 检索 top-k / 注入预算**真的变了**；
-  4. **无 policy 时行为 == 现状（回归保护，不得改变现有基线）**；
-  5. capability 翻转后 `require(...)` 不再 fail-closed。
-- **注意**：`ComponentPolicy.__post_init__:177-178` 目前对非 extraction/persistence 直接 `raise`
-  → 改为**逐 component 校验**，**但 extraction/persistence 的既有校验不得改动**。
-  另：`ComponentPolicy` **目前没有参数载荷字段**（extraction 的策略体在
-  `hermes_adamem_policy.py` 的提示词里）→ retrieval/exposure 需要各自的内容安全参数体。
+### W2｜跑配对主实验（provider，成本 **×2**）
+- **做什么**：26 family × 3 replicate × {B0 静态, B2 AdaMem} × {persistence on, off}。
+- **估计**：历史同类单遍 4.3h → 配对后约 **17–20 小时**。可断点续跑。
+- **验收**：
+  - [ ] 每族都有 `sequence_comparison.json`
+  - [ ] `past-bench v2-report <trace_dir>` 成功，产出 `v2_task/family/ability/benchmark_report.json`
+  - [ ] 报告里 `FamilyEvolveScore` **不是 `None`**
 
-### W3（可选，低优先）｜修 provenance 缺陷：revision 校验是循环的
-- **问题**：`formal_manifest.code_revision` → `run_formal_suite` → `run_replicate_batch(code_revision=...)`
-  → `run_manifest.json`；聚合只比较 `run_manifest["code_revision"] != formal_manifest["code_revision"]`
-  —— **拿 manifest 与它自己传下去的值比，从不与实时 git 状态比**。
-  后果：dirty tree 与跑动中改代码**都检测不到**。
-- **修法**：**新增** `observed_code_revision`，batch 启动时**实时**读 git 写入；聚合校验它。
-  **不要**改 `code_revision` 的现有语义（冻结产物与既有测试依赖它）。
-- **详见**：`docs/execution_checklist_20260916.md` §A0.1。
+### W3｜`--reflection-off` 消融（**零成本，直接支撑论文卖点**）
+- **参考**：`cli.py:3703` help 原文 *"§15 reflection_off control: disable Hermes reflection on
+  this run"*；生效点 `cli.py:2278-2279`；episodes 路径在 `cli.py:3231`。
+- **为什么做**：它精确关掉"每轮反思并把教训持久化进同一个记忆库"这个机制——
+  **基准亲手提供了"反馈通道"的对照**，正好是我们卖点 A（反馈通道是一阶变量）。
+- **注意**：它**不会**移除 manifest 里声明为 `bucket: reflection` 的真任务，也不改评分。
+- **验收**：同一族跑 reflection on/off 两组，比较 `AblationLift`。
+
+### W4｜报告层对齐基准
+- **做什么**：
+  - [ ] 主表改读 `v2_ability_report.json`（**唯一正确的 per-ability 来源**，
+        按 `primary_ability` 分组，`metrics/v2_layer1.py:295-320`）
+  - [ ] 列名从 Semantic/Episodic/Procedural/Proactive 改为基准的四个 ability：
+        `memory_ability` / `procedural_ability` / `proactive_information_gathering` / `update_ability`
+  - [ ] 把我们旧的四个组名**标注为历史遗留**（出处：
+        `experiments/base_memory/all_memory_off_formal_aggregate.py:21-26`）
+- **⚠️ 必须显式说明的两个基准怪癖**：
+  1. **PG01–06 被静默排除**在头号指标之外（这 6 族没有 baseline bucket，
+     `runner/self_evolve.py:2491-2499`）→ 基准头号数只覆盖 **20/26 族**。
+  2. **shipped config 与 `family.yaml` 不一致**：重新生成得 215 episode（control 82），
+     shipped 是 204（control 71）。引用时以 shipped 为准并注明。
+
+### W5（可选）｜两件清理
+- [ ] **`memory_systems` 退役**：保留 `mem0_flat/adamem_adapter.py`（AdaMem 策略本体，
+  被 `hermes_adamem_policy.py` 与全部 `experiments/adamem/*` 依赖），
+  把它搬到 `semantic/adamem/`；退役 `mem0_flat/{policy,prompts,prompt_adapter,utility_gate}.py`
+  （连带动 `src/rsimem/memory/*` 6 个文件 + `hosts/hermes/hermes_past_bridge.py`）。
+  详见 `docs/mem0_retirement_plan.md` 阶段 2。
+- [ ] **修 provenance 缺陷**：revision 校验是循环的（manifest 与它自己传下去的值比，
+  从不与实时 git 比）。新增 `observed_code_revision`，聚合校验它。
+  详见 `docs/execution_checklist_20260916.md` §A0.1。
 
 ### ⛔ 明确不做
-- `MemEvolve` 接入（**暂缓，未决定**）
-- `MemPro` / `ALMA` / `MemCoE` / `Janus`（更新器不在仓库 / 无任何标识符）
-- 纯记忆方法（mem0 等）作为新实验臂
-- 删除 `mem0_flat`（承重墙，见 `docs/mem0_retirement_plan.md`）
+`MemEvolve` 接入（暂缓）· `MemPro` / `ALMA` / `MemCoE` / `Janus`（更新器不在仓库 / 无标识符）·
+纯记忆方法作为新实验臂 · 删除 `mem0_flat` 整个目录（承重）· **多轮迭代测量**
+（基准的 `teach_rounds` 只在 `single_task` 模式，而 26 族全是 episodes 模式；
+且 `single_task` 不建 persistence backend，无法做配对 —— **基准没有为 26 族提供多轮测量**）
 
-### ⚠️ 不可违反（详见 `implementation_handoff_checklist.md` §3.1.1）
-- **输入侧收窄，不干预输出决策**；新增 component hook **不违规**（加通道 ≠ 限制输出），
-  但不得让框架替方法做决定。
-- **两代 artifact 不得混算**。
-- **不得改变主实验输入的 `request_digest`**。
+### ⚠️ 不可违反（`implementation_handoff_checklist.md` §3.1.1）
+输入侧收窄不干预输出决策（**新增 component hook 不违规**）· 两代 artifact 不得混算 ·
+不得改变主实验输入的 `request_digest`
 
 ---
 
@@ -374,3 +403,10 @@ TMPDIR="$PWD/.tmp_pytest" .venv/bin/python -m pytest -q -p no:cacheprovider
 | 2026-09-16 08:20 | 审计方 | ⚠️ **用户指出：我一直没「派单」。确实如此** —— 此前只在本文件追加 Log、并写了多份计划文档，但**协议里没有派单节，另一个 Agent 不会自动去读审计方的计划文档**。已在本文件**顶部新增 §0 派单**（审计方 → 主线），这是当前唯一的待办清单：**W0** 提交当前工作区（W1 的前置，因为 manifest 需干净 revision）/ **W1** 跑 AdaMem（轨 A，产出主表 L2 行，含 CLI 入口与全部注意事项）/ **W2** `retrieval`+`exposure` policy hook（轨 B，解锁面最大：EvolveMem + EvolveLab 14 算子）/ **W3（可选）** 修循环 revision 校验。每条都给了「参考文档 / 涉及文件 / 验收判据 / 注意」，并附「明确不做」与「不可违反」。 |
 | 2026-09-16 08:22 | 审计方 | **派单的分工依据**：W1/W2/W3 全部落在**主线的活动区**（`experiments/adamem/*`、`src/rsimem/hosts/hermes/*`、`src/rsimem/memory/component_*.py`、`experiments/replicate_batch.py`），所以派给主线是正确的，审计方不改这些文件。**顺序理由**：W0 先提交 → W1 的 manifest 才记录到干净 revision，其数值才能进论文；W2 会改 `hermes_integration.py`，若先做则 W1 的 revision 立刻被取代，所以 W1 排在 W2 前。（W2 的规格已含"无 policy 时 == 现状"的回归保护，所以二者语义上不冲突，只是 revision 稳定性考虑。） |
 | 2026-09-16 08:30 | 主线实验方 | **W0 完成**：将当前 CLI、campaign、analysis、AdaMem trajectory 边界、文档和测试冻结为 `a10e95a`。提交前全量测试 **`910 passed in 126.59s`**，`python -m compileall -q src experiments` 与 `git diff --check` 均通过；提交后 `git status --porcelain=v1` 为空。下一步按 W1 用该 clean revision 重新冻结 AdaMem formal manifest。 |
+| 2026-09-16 10:30 | 审计方 | ⚠️⚠️ **PAST-Bench 原生协议审计完成（3 个子代理 + 自查），发现我们的主实验协议与基准有根本性偏离。派单已重写（§0 修订版）。** 三个环节全断：①launcher 硬编码 `--persistence-variant with_persistence`（`admem_launcher.py:195`）与 `--compare-no-persistence` **硬冲突**（`cli.py:2209-2214` SystemExit）；②因此我们的 run **没有 `sequence_comparison.json`**（实测只有 results+summary）；③`past-bench v2-report` **要求**它，否则 `cli.py:3517-3519` SystemExit。**⇒ 主表每个数字都是我们自己的度量；基准头号指标 `FamilyEvolveScore` 在我们的设计上是 `None`**（需要 `without_persistence` 变体）。 |
+| 2026-09-16 10:35 | 审计方 | ⚠️ **并发现一个会让配对实验第一轮就崩的冲突（W1b）**：`runner/self_evolve.py:172-184` 在 `persistence_enabled=False` 且设了 AdaMem 策略时**直接 raise**（"Hermes-native AdaMem policy requires native semantic memory"）；而策略设在 `sequence.hermes` 上（`cli.py:2111`），**两个变体共享同一 sequence 对象** → without 变体必然命中。修法建议：变体循环里 `persistence_enabled=False` 时清空该字段。 |
+| 2026-09-16 10:40 | 审计方 | **三个必须知道的基准怪癖（已写入派单）**：①**PG01–06 被静默排除**在头号指标外（无 baseline bucket，`runner:2491-2499`）→ 基准头号数只覆盖 **20/26 族**；②**shipped config 陈旧**：从 `family.yaml` 重生成得 215 episode（control 82），shipped 是 204（control 71）——10 个族声明了未 ship 的 `C04_control_wrong_mechanism`；③**`reflection` 有两种含义**：runner 生成的遥测反思**不打分**（`task_score` 硬编码 0.0，`runner:2094-2097`）vs manifest 声明为 `bucket: reflection` 的**真任务正常打分**。 |
+| 2026-09-16 10:45 | 审计方 | ⭐ **两条对我们有利的发现**：①**`--reflection-off` 就是基准自带的反馈通道消融**（`cli.py:3703` help 原文 "§15 reflection_off control: disable Hermes reflection on this run"），精确关掉"每轮反思并持久化进同一记忆库"（`cli.py:3231`）→ **零成本，直接支撑卖点 A**，已列为 W3。②**Hermes+ 的 `gate` 是关键词规则+硬编码重试上限 1，`grep -i calibrat` 在 `evolve_controller.py` 零命中**（`evolve_controller.py:487-504` + `run_agent.py:6104,7467`）→ **基准自己的参考方法就是"验收门不校准"的最权威实例**，直接支撑卖点 B。 |
+| 2026-09-16 10:50 | 审计方 | **用户拍板：重跑无所谓（本来就还没开始跑），要求按基准对齐并重新派单。** 已重写 §0 派单为 **W0 提交 → W1 改配对协议（含 W1b 冲突修复）→ W2 跑配对主实验（成本 ×2，约 17–20h）→ W3 `--reflection-off` 消融（零成本）→ W4 报告层对齐（读 `v2_ability_report.json`、列名改四个 ability、标注旧四组为 legacy）→ W5 可选清理**。**另明确 ⛔ 不做"多轮迭代测量"**：`teach_rounds` 只在 `single_task` 模式，而 26 族全是 `episodes` 模式，且 `single_task` 不建 persistence backend 无法配对——**基准没有为 26 族提供多轮测量**（用户此前的直觉正确，但基准自己做不到）。 |
+| 2026-09-16 11:30 | 审计方 | ✅ **W1b 已由审计方修复并验证（`benchmarks/past-bench/` 不在 do-not-touch 清单，故可直接改）。** **实证**：`build_hermes_extra_body(persistence_enabled=False, policy=…)` → `ValueError: Hermes-native AdaMem policy requires native semantic memory`（`runner/self_evolve.py:172-184`）；而策略设在共享的 `sequence` 对象上（`cli.py:2111`）→ `without_persistence` 变体必然崩，配对实验会**在第一轮就失败**。**修法**：episodes 变体循环顶部保存原值、按 `persistence_enabled` 决定是否携带策略——**不削弱校验**（真误配仍 fail-closed），只决定哪个变体带策略。**已文档化**于 `benchmarks/past-bench/RSIMEM_MODIFICATIONS.md`（benchmark 改动必须披露）。**回归测试** `tests/hosts/test_paired_protocol_policy_scoping.py`（3 个，含 CLI 源码守卫）。**新增 W1c（主线）**：正式跑之前必须做**单族配对 smoke run**（5–10 分钟），因为**我们从未跑过配对协议**——判据是产出 `sequence_comparison.json` 且无两个已知报错。 |
+| 2026-09-16 12:00 | 主线实验方 | **W0（修订协议）完成**：已终止旧 `--persistence-variant with_persistence` provider 作业，既有 `outputs/hermes_native_adamem_formal_20260916_eacb09d/` 保留为旧协议 provenance，不参与新协议聚合。冻结审计方的 W1b 策略作用域修复、回归测试和修订版派单；全量回归 **`913 passed in 132.53s`**，W1b focused **`3 passed`**，`compileall` 与 `git diff --check` 均通过。下一步执行 W1a：launcher 改用 `--compare-no-persistence`，然后做单族配对 smoke 与 `v2-report` 验收。 |
