@@ -135,6 +135,8 @@ def test_launcher_rejects_incomplete_usage_and_preserves_port_isolation(tmp_path
         policy_path=None, port_offset=1000,
     )
     assert command[command.index("--agent") + 1] == "hermes"
+    assert "--compare-no-persistence" in command
+    assert "--persistence-variant" not in command
     assert command[command.index("--port-offset") + 1] == "1000"
     isolated = _past_command(
         past_bin=Path("past-bench"), past_root=Path("past-root"), sequence=Path("phase.yaml"),

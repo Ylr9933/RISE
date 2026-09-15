@@ -2744,8 +2744,12 @@ def cmd_evolve(args: argparse.Namespace) -> None:
     shared_cold_homes: dict[str, Path] = {}          # family_id → saved runtime state root
     shared_cold_episode_results: dict[int, dict] = {}  # episode index → graded result
     shared_cold_trace_paths: dict[int, Path] = {}      # episode index → .jsonl path
+    # The shared cold pre-pass is explicitly no-persistence.  It runs before
+    # the paired variant loop, so scope native semantic policy here as well.
+    _rsimem_saved_hermes_policy = sequence.hermes.rsimem_hermes_adamem_policy_source_path
 
     if persistence_backend is not None and any(ep.shared_cold_run for ep in sequence.episodes):
+        sequence.hermes.rsimem_hermes_adamem_policy_source_path = ""
         cold_base_dir = trace_root / "shared_cold"
         _reset_runtime_dir(cold_base_dir)
         print("\n=== Shared Cold Baseline Pre-pass ===")
@@ -2910,6 +2914,7 @@ def cmd_evolve(args: argparse.Namespace) -> None:
             shared_cold_episode_results[_sc_index] = _sc_result
             shared_cold_trace_paths[_sc_index] = _sc_trace_path
     # ── end shared cold pre-pass ─────────────────────────────────────────────────
+    sequence.hermes.rsimem_hermes_adamem_policy_source_path = _rsimem_saved_hermes_policy
 
     # RSIMem: a policy that edits semantic memory is meaningless in the
     # ``without_persistence`` variant, and ``build_hermes_extra_body`` correctly
@@ -2917,8 +2922,6 @@ def cmd_evolve(args: argparse.Namespace) -> None:
     # memory").  Both variants share this ``sequence`` object, so the paired
     # control would abort before running.  Scope the policy to the variants that
     # actually have a semantic store rather than weakening the validation.
-    _rsimem_saved_hermes_policy = sequence.hermes.rsimem_hermes_adamem_policy_source_path
-
     for variant_label, persistence_enabled in variants:
         sequence.hermes.rsimem_hermes_adamem_policy_source_path = (
             _rsimem_saved_hermes_policy if persistence_enabled else ""

@@ -192,7 +192,7 @@ def _past_command(
     command = [
         str(past_bin), "evolve", "--sequence", str(sequence), "--agent", "hermes",
         "--runtime", "local", "--sandbox", "--sandbox-tools", "--no-judge",
-        "--persistence-variant", "with_persistence", "--config", str(config),
+        "--compare-no-persistence", "--config", str(config),
         "--registry", str(registry), "--trace-dir", str(trace_dir), "--model", model,
         "--base-url", base_url, "--rsimem-mode", "native+ledger",
         "--rsimem-semantic-writeback-mode",

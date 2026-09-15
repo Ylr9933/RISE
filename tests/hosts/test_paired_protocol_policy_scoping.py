@@ -74,7 +74,17 @@ def test_clearing_the_policy_lets_both_paired_variants_build(tmp_path: Path) -> 
 
 
 def test_the_cli_scopes_the_policy_per_variant() -> None:
-    """Regression guard: the scoping must exist in the episode variant loop."""
+    """Regression guard: cold pre-pass and paired variants both scope policy."""
     source = CLI.read_text(encoding="utf-8")
     assert "_rsimem_saved_hermes_policy" in source
     assert "if persistence_enabled else \"\"" in source
+    cold_prepass = source.index(
+        "if persistence_backend is not None and any(ep.shared_cold_run for ep in sequence.episodes):"
+    )
+    assert source.index(
+        'sequence.hermes.rsimem_hermes_adamem_policy_source_path = ""', cold_prepass
+    ) < source.index("# ── end shared cold pre-pass")
+    assert source.index(
+        "sequence.hermes.rsimem_hermes_adamem_policy_source_path = _rsimem_saved_hermes_policy",
+        cold_prepass,
+    ) < source.index("for variant_label, persistence_enabled in variants:", cold_prepass)

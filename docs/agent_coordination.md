@@ -104,6 +104,42 @@ AdaMem），另一个在做代码理解与重构/冗余审计。这份文档是�
   从不与实时 git 比）。新增 `observed_code_revision`，聚合校验它。
   详见 `docs/execution_checklist_20260916.md` §A0.1。
 
+### W6｜多轮更新协议（**我们的扩展**，见 `docs/round_loop_protocol.md`）
+> **⚠️ 硬依赖：W6 必须先有 `CampaignLedger`（= 上面的 B2.1/缺口 D）。**
+> 没有它，每轮 update 都是**失忆**的（第二轮只看得到「当前 policy + 本轮 prefix」，
+> 看不到上一轮改了什么、为什么改、改完效果如何）⇒ **那只是"重复多次的 self-improve"，
+> 不是 RSI**。判据：**更新器的输入里有没有它自己的更新历史**（`round_loop_protocol.md` §9）。
+> **顺序**：`CampaignLedger` → W6（L0）→ **W6+L1 消融**（没人做过的那一格）。
+- **背景**：用户拍板——**给 outcome**（提到真正的 F2），**且每一轮都要评测**（得到改善曲线）。
+- **依据**：Recuris 的诊断器输入含 `matrix`（outcome）+ `trajectories` + `failure_details`
+  + `fingerprint`（`Recuris/src/recuris/metaagent/downstream.py:186`）。我们此前只给轨迹、
+  不给 outcome，**比领域所有方法都严苛**，无法同边界比较。
+- **形态**：
+  ```text
+  for k in 1..N:
+      prefix 在 policy_{k-1} 下跑
+      policy_k = update(parent = policy_{k-1}, feedback = prefix 的 F2 视图)
+      suffix 在 policy_k 下跑        → s_k
+  ```
+- **改动**：`admem_launcher.py:271`（`policy_root` 硬编码 → 加 `parent_policy` 参数）、
+  `:409`（`update_policy(parent=…)`）、`:423`（`policy_active.json` 已写但无人读 → 下一轮读）、
+  外层加循环、反馈加 outcome 字段。**`build_outcome_only_feedback` 已存在可直接复用。**
+- **不变式（必须守住）**：更新器**只读 prefix**（`admem_launcher.py:389`）⇒ 评测集永不喂回
+  ⇒ 所有轮次共用同一 held-out cohort，**无泄漏**。
+- **⚠️ 跑之前必须验证**：每轮 eval 的写入去向（`persistence_allowed` 下会不会污染主状态）。
+- **⭐ L 轴（正交于 F 阶梯）**：`L0` 无更新过程记忆（= 重复的 self-improve）；
+  `L1` 有历次 `(改动, 结果分, 决策)`（= RSI）。**定义 `RSI ⟺ L≥1`。**
+  L 是**层 2 的通道**，不在 F0–F5 内 ⇒ 必须走 `InformationRequirement` 声明，
+  否则信息闭合审计 fail-closed。**这是输入侧增加，不违反不变量。**
+- **每轮落盘（= layer 2 的 `CampaignLedger`）**：`round_index` / `parent_policy_version` /
+  `candidate_policy_version` / `request_digest` / `patch_digest` / `feedback_view` /
+  **`round_score`** / `outcome` / `cost`。**这就是用户说的"layer 2 因此变得承重"。**
+- **成本**：迭代曲线 N× （N=3 → 3×）；**该臂不需要配对**（配对只给主表的 `AblationLift`）。
+- **⚠️ 定位必须一起收窄**：Recuris 的 `gates.py` **已实现我们为 layer 2 设计的全部四个契约**
+  （`held_out_paired_gate` / `leakage_check` / `fingerprint_verify` / `Ledger`），
+  其 docstring 自述这是 *"the load-bearing part"*。⇒ 改说"我们做成**方法无关**且
+  **与基准指标可对齐**的版本"，**不说"我们提出验收门/ledger"**。
+
 ### ⛔ 明确不做
 `MemEvolve` 接入（暂缓）· `MemPro` / `ALMA` / `MemCoE` / `Janus`（更新器不在仓库 / 无标识符）·
 纯记忆方法作为新实验臂 · 删除 `mem0_flat` 整个目录（承重）· **多轮迭代测量**
@@ -410,3 +446,9 @@ TMPDIR="$PWD/.tmp_pytest" .venv/bin/python -m pytest -q -p no:cacheprovider
 | 2026-09-16 10:50 | 审计方 | **用户拍板：重跑无所谓（本来就还没开始跑），要求按基准对齐并重新派单。** 已重写 §0 派单为 **W0 提交 → W1 改配对协议（含 W1b 冲突修复）→ W2 跑配对主实验（成本 ×2，约 17–20h）→ W3 `--reflection-off` 消融（零成本）→ W4 报告层对齐（读 `v2_ability_report.json`、列名改四个 ability、标注旧四组为 legacy）→ W5 可选清理**。**另明确 ⛔ 不做"多轮迭代测量"**：`teach_rounds` 只在 `single_task` 模式，而 26 族全是 `episodes` 模式，且 `single_task` 不建 persistence backend 无法配对——**基准没有为 26 族提供多轮测量**（用户此前的直觉正确，但基准自己做不到）。 |
 | 2026-09-16 11:30 | 审计方 | ✅ **W1b 已由审计方修复并验证（`benchmarks/past-bench/` 不在 do-not-touch 清单，故可直接改）。** **实证**：`build_hermes_extra_body(persistence_enabled=False, policy=…)` → `ValueError: Hermes-native AdaMem policy requires native semantic memory`（`runner/self_evolve.py:172-184`）；而策略设在共享的 `sequence` 对象上（`cli.py:2111`）→ `without_persistence` 变体必然崩，配对实验会**在第一轮就失败**。**修法**：episodes 变体循环顶部保存原值、按 `persistence_enabled` 决定是否携带策略——**不削弱校验**（真误配仍 fail-closed），只决定哪个变体带策略。**已文档化**于 `benchmarks/past-bench/RSIMEM_MODIFICATIONS.md`（benchmark 改动必须披露）。**回归测试** `tests/hosts/test_paired_protocol_policy_scoping.py`（3 个，含 CLI 源码守卫）。**新增 W1c（主线）**：正式跑之前必须做**单族配对 smoke run**（5–10 分钟），因为**我们从未跑过配对协议**——判据是产出 `sequence_comparison.json` 且无两个已知报错。 |
 | 2026-09-16 12:00 | 主线实验方 | **W0（修订协议）完成**：已终止旧 `--persistence-variant with_persistence` provider 作业，既有 `outputs/hermes_native_adamem_formal_20260916_eacb09d/` 保留为旧协议 provenance，不参与新协议聚合。冻结审计方的 W1b 策略作用域修复、回归测试和修订版派单；全量回归 **`913 passed in 132.53s`**，W1b focused **`3 passed`**，`compileall` 与 `git diff --check` 均通过。下一步执行 W1a：launcher 改用 `--compare-no-persistence`，然后做单族配对 smoke 与 `v2-report` 验收。 |
+| 2026-09-16 约 16:00 | 主线实验方 | **W1 完成**：W1a 将 `experiments/adamem/adamem_launcher.py` 改为只传 `--compare-no-persistence`，并加 launcher 协议断言；W1b 进一步覆盖 shared-cold pre-pass，确保无持久化路径不会携带 Hermes-native AdaMem policy。focused **`19 passed`**，全量 **`913 passed in 132.77s`**，`compileall` / `git diff --check` 通过。真实 provider 单族 SM01 最小配对 smoke（仅 cold+learn，明确标记为 protocol-only）生成了 `with_persistence/`、`without_persistence/`、`sequence_comparison.json`；artifact audit 确认 policy 只存在于 with 变体；`past-bench v2-report` 成功生成 family/ability/benchmark/task/markdown 报告。完整 8-episode SM01 尝试因 provider 延迟在运行时限内未完成，不作为验收或结果；旧协议和失败 attempts 均保留 provenance。下一步可冻结新 manifest，进入 W2。 |
+| 2026-09-16 12:40 | 审计方 | ✅ **用户拍板多轮协议：给 outcome（提到真 F2）+ 每轮都评测（要改善曲线）。** 产出 **`docs/round_loop_protocol.md`**（我们自己的扩展，含"必须声明"的边界），并新增派单 **W6**。**依据**：Recuris 的诊断器输入含 `matrix`(outcome)+`trajectories`+`failure_details`+`fingerprint`（`Recuris/.../downstream.py:186`）→ **我们此前只给轨迹不给 outcome，比领域所有方法都严苛，无法同边界比较**。**协议**：`for k in 1..N: prefix 在 policy_{k-1} 下跑 → update(parent=policy_{k-1}) → policy_k → suffix 在 policy_k 下跑 → s_k`。**不变式**：更新器只读 prefix（`admem_launcher.py:389`）⇒ eval 永不喂回 ⇒ 各轮共用同一 held-out cohort，**无泄漏**。**改动**4 处 + 循环（`policy_root` 硬编码、`policy_active.json` 已写无人读）。**每轮落盘 = `CampaignLedger`**（用户指出"layer 2 因此承重"）。成本 N×（N=3→3×，且该臂不需配对）。 |
+| 2026-09-16 12:45 | 审计方 | ⚠️⚠️ **同时发现一个必须处理的定位风险：Recuris 的 `gates.py` 已经实现了我们为 layer 2 设计的全部四个契约。** 其模块 docstring 原文：*"The deterministic discipline layer: four gates, all of them code. Nothing here consults a model… A model proposes; whether the proposal is kept is decided by arithmetic over **held-out outcomes**. That asymmetry is **the load-bearing part** of the whole system."* 四门 = ①**`held_out_paired_gate`**（配对显著性 + `reg_cap`，**唯一准入闸门**）／②**`leakage_check`**（禁测试集答案）／③**`fingerprint_verify`**（机制必须真触发过）／④**`Ledger`**（do-not-repeat）。**⇒ 逐条对应我们的 `AcceptanceRule` / content-safe 边界 / `mechanism_fired` 校验 / `CampaignLedger`（缺口 D）。** §4.1 早已承认 gates/fingerprint/attribution 被覆盖，**但"连 Ledger 也有"是新的**。**处置已写入 `round_loop_protocol.md` §7**：layer 2 定位收窄为"**方法无关 + 与基准指标可对齐**"（`gates.py` 是 Recuris 内部私有的：`Verdict`/`Ledger`/fingerprint 名字都不通用）；而**多轮 (b) 迭代协议才是真正没有先例可对标的**（Recuris 的 4 轮是"跑→诊断→打补丁→held-out 验证"，不是"评测集每轮重复测量得改善曲线"）。 |
+| 2026-09-16 13:40 | 审计方 | ⚠️ **用户发现轮次循环的一个漏洞，验证后确认为真：第二轮 update 看不到第一轮的更新过程。** 实证：`build_feedback_request`（`admem_adapter.py:279`）的请求**只有** `policy`（当前策略）+ `feedback`（本轮 prefix）。所以第二轮**看得到状态、看不到过程**——不知道上一轮改了什么、为什么改、改完是变好还是变坏、哪些改动已试过失败。`grep lesson|changelog|prior_attempt` 在本仓库仍零命中。**⇒ 这正是 `缺口 D`（`CampaignLedger`），而且 Recuris 的 `gates.py` 第 4 道门就是 `Ledger`（"the do-not-repeat record"）——是领域标配不是加分项。** |
+| 2026-09-16 13:45 | 审计方 | ⭐⭐ **用户由此给出一个干净的定义（已写入 `round_loop_protocol.md` §9）：**「不然我们这里不能叫做 RSI 了，只能说是重复多次的 self-improve」⇒ **一次自我改进 = 产物变好、算子不变；递归自我改进（RSI）= 算子因为看到自己的历史而变好。判据只有一条：更新器的输入里有没有它自己的更新历史。** **⇒ 新增正交于 F 阶梯的 L 轴**：`L0` 无更新过程记忆（= 重复的 self-improve）／`L1` 有历次 `(改动, 结果分, 决策)`（= RSI）／`L2` + 未采纳候选的反事实估计（暂不做）。**定义 `RSI ⟺ L≥1`。** L 是**层 2 的通道**，不在 F0–F5 内，必须走 `InformationRequirement` 声明（否则信息闭合审计 fail-closed）——**这把我们自己设计的两个契约对上了**（缺口 D 在输入侧的正式位置）。 |
+| 2026-09-16 13:48 | 审计方 | **依据 `[V]` + 一个论文级的观察**：**Recuris 是 L1**（`gates.py` 的 `Ledger`）；**PAST-Bench 不适用 L，甚至按此定义不是 RSI**——它的 agent **从不改自己**（`grep self-modif|rewrite.*agent|evolve.*architecture` 在 `src/` 零命中），标题里的 "Recursive Self-Improvement" 实际只是 (a) 经验累积。**⇒ 论文可以主张：我们给出定义，指出领域（含基准标题）把"重复的 self-improve"叫做 RSI，并首次测量二者的差别。这比"验收校准"强得多。** **新增消融（没人做过）**：同一轮次循环跑 **L0 vs L1**——闭环到底有没有用。**顺序已改**：`CampaignLedger` → W6(L0) → W6+L1 消融。 |
