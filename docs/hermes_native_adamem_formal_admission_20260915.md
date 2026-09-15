@@ -88,6 +88,19 @@ HTTP 504 after 60.55 seconds with incomplete usage, demonstrating that the
 failure is an upstream gateway limit rather than a local client timeout. This
 is partial recovery, not full-suite admission; no new batch was launched.
 
+A subsequent isolated stable-route smoke tested whether retry could absorb
+this transient behavior under the real EP01 workload. Commit
+`f2510bb361aebc6932e5bc5be93064a961b385ae` makes the Hermes transient retry
+limit configurable (default 3, bounded 1-8). The smoke used six attempts and
+a 180-second stream read timeout under its own frozen manifest/output root:
+`outputs/hermes_native_adamem_stable_retry_smoke_20260915_f2510bb/`.
+
+Its first B0 replicate nevertheless exhausted all six retries and wrote a
+request-dump artifact with incomplete usage. Since this makes the batch
+ineligible by construction, execution was stopped before B2 to avoid
+additional provider cost. The partial root is retained as failed provenance;
+it is not an accepted smoke and cannot be aggregated.
+
 ## Decision
 
 The repository code and provider-free protocol are ready, but the cheap route
