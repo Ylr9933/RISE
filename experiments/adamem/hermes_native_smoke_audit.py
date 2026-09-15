@@ -14,6 +14,12 @@ def _load(path: Path) -> dict[str, object]:
     return value
 
 
+# AdaMem has no capability-based abstention, so an abstention on this route can
+# only come from benchmark-declared task metadata.  That is forbidden: the
+# framework narrows what a method can *see*, never what it is allowed to *do*.
+DECLARED_METADATA_ABSTENTION_REASON = "semantic_extraction_surface_unavailable"
+
+
 def _assert_complete_usage(run_root: Path, *, is_static: bool) -> None:
     directories = (run_root / "static",) if is_static else (
         run_root / "prefix", run_root / "suffix",
@@ -106,28 +112,25 @@ def _audit_native_runs(
             binding = _load(run_root / "policy_binding.json")
             if binding.get("component") != "extraction" or binding.get("memory_kind") != "semantic":
                 raise ValueError("HermesNative B2 binding target drift")
-            if binding.get("binding_source") == "not_applicable":
-                if (
-                    binding.get("adamem_policy_applied") is not False
-                    or binding.get("reason_code") != "semantic_extraction_surface_unavailable"
-                    or receipt.get("outcome") != "not_applicable"
-                ):
-                    raise ValueError("HermesNative B2 not-applicable receipt is invalid")
-            elif binding.get("binding_source") == "hermes-native-adamem":
-                receipts = tuple(run_root.rglob("hermes_native_adamem_binding.json"))
-                if not receipts:
-                    raise ValueError("HermesNative B2 replicate lacks a binding receipt")
-                for receipt_path in receipts:
-                    receipt_payload = _load(receipt_path)
-                    if (
-                        receipt_payload.get("component") != "extraction"
-                        or receipt_payload.get("memory_kind") != "semantic"
-                        or receipt_payload.get("writer") != "hermes_native_memory_tool"
-                    ):
-                        raise ValueError("HermesNative binding receipt target drift")
-                binding_count += len(receipts)
-            else:
+            if receipt.get("outcome") == "not_applicable" or binding.get("reason_code") == DECLARED_METADATA_ABSTENTION_REASON:
+                raise ValueError(
+                    "HermesNative B2 abstained on benchmark-declared task metadata; "
+                    "the framework narrows method inputs, never the method's update decision"
+                )
+            if binding.get("binding_source") != "hermes-native-adamem":
                 raise ValueError("HermesNative B2 binding source is invalid")
+            receipts = tuple(run_root.rglob("hermes_native_adamem_binding.json"))
+            if not receipts:
+                raise ValueError("HermesNative B2 replicate lacks a binding receipt")
+            for receipt_path in receipts:
+                receipt_payload = _load(receipt_path)
+                if (
+                    receipt_payload.get("component") != "extraction"
+                    or receipt_payload.get("memory_kind") != "semantic"
+                    or receipt_payload.get("writer") != "hermes_native_memory_tool"
+                ):
+                    raise ValueError("HermesNative binding receipt target drift")
+            binding_count += len(receipts)
         elif receipt.get("outcome") != "static":
             raise ValueError("HermesNative B0 receipt is not static")
         if expected_condition == "HermesNative_static":
@@ -138,16 +141,8 @@ def _audit_native_runs(
         values = [item.get(field) for item in identities]
         if len(values) != len(set(values)):
             raise ValueError(f"HermesNative replicate {field} is not isolated")
-    if expected_condition == "HermesNative + AdaMem":
-        not_applicable = [
-            _load(run_root / "policy_receipt.json").get("outcome")
-            == "not_applicable"
-            for run_root in run_roots
-        ]
-        if any(not_applicable) and not all(not_applicable):
-            raise ValueError("HermesNative B2 applicability must not drift between replicates")
-        if not any(not_applicable) and binding_count < 3:
-            raise ValueError("HermesNative B2 lacks one binding receipt per replicate")
+    if expected_condition == "HermesNative + AdaMem" and binding_count < 3:
+        raise ValueError("HermesNative B2 lacks one binding receipt per replicate")
     return {
         "schema": "rsimem-hermes-native-adamem-batch-audit-v1",
         "accepted": True,

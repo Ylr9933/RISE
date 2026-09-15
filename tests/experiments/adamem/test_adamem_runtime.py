@@ -209,59 +209,60 @@ def test_static_manifest_uses_one_complete_family_manifest(tmp_path: Path) -> No
     assert not (tmp_path / "static-b0" / "manifests" / "prefix.yaml").exists()
 
 
-def test_native_trajectory_records_not_applicable_for_nonsemantic_surface(tmp_path: Path) -> None:
-    source = _source()
-    for episode in source["episodes"]:
-        episode["task"] = "task.yaml"
-        episode["expected_persistence_signal"] = "session_search"
-    sequence = tmp_path / "sequence.yaml"
-    sequence.write_text(__import__("yaml").safe_dump(source), encoding="utf-8")
-    for name in ("past", "config", "registry"):
-        (tmp_path / name).write_text(name, encoding="utf-8")
+def _native_attempt(tmp_path: Path, *, run_id: str) -> tuple[AdaMemPolicyReceipt, dict[str, object], dict[str, object]]:
+    import json
+
     run = AdaMemRunSpec(
-        run_id="native-not-applicable", condition=AdaMemCondition.ADAMEM_FULL_TRAJECTORY,
+        run_id=run_id, condition=AdaMemCondition.ADAMEM_FULL_TRAJECTORY,
         replicate=1, state_directory="state", trace_directory="trace",
         artifact_directory="artifacts", mem0_collection="collection",
     )
     receipt = run_trajectory(
-        source_sequence=sequence, run=run, condition=run.condition,
+        source_sequence=tmp_path / "sequence.yaml", run=run, condition=run.condition,
         cutover_label="learn-a", output_root=tmp_path, past_bin=tmp_path / "past",
         past_root=tmp_path, config=tmp_path / "config", registry=tmp_path / "registry",
         base_model=FROZEN_MODEL_ID, meta_agent_model=FROZEN_MODEL_ID,
         base_url="https://example.test/v1", api_key=None, update_budget=1,
         temperature=0.0, dry_run=True, native_hermes=True,
     )
-    binding = __import__("json").loads(
-        (tmp_path / run.run_id / "policy_binding.json").read_text(encoding="utf-8")
-    )
-    assert receipt.outcome == "not_applicable"
-    assert binding["binding_source"] == "not_applicable"
-    assert binding["adamem_policy_applied"] is False
+    binding = json.loads((tmp_path / run.run_id / "policy_binding.json").read_text(encoding="utf-8"))
+    manifest = json.loads((tmp_path / run.run_id / "run_manifest.json").read_text(encoding="utf-8"))
+    return receipt, binding, manifest
 
 
-def test_native_trajectory_records_not_applicable_for_mixed_surface(tmp_path: Path) -> None:
+def _write_native_sequence(tmp_path: Path, signals: list[str]) -> None:
+    import yaml
+
     source = _source()
-    for index, episode in enumerate(source["episodes"]):
+    for episode, signal in zip(source["episodes"], signals):
         episode["task"] = "task.yaml"
-        episode["expected_persistence_signal"] = "memory" if index == 0 else "session_search"
-    sequence = tmp_path / "sequence.yaml"
-    sequence.write_text(__import__("yaml").safe_dump(source), encoding="utf-8")
+        episode["expected_persistence_signal"] = signal
+    (tmp_path / "sequence.yaml").write_text(yaml.safe_dump(source), encoding="utf-8")
     for name in ("past", "config", "registry"):
         (tmp_path / name).write_text(name, encoding="utf-8")
-    run = AdaMemRunSpec(
-        run_id="native-mixed-not-applicable", condition=AdaMemCondition.ADAMEM_FULL_TRAJECTORY,
-        replicate=1, state_directory="state", trace_directory="trace",
-        artifact_directory="artifacts", mem0_collection="collection",
-    )
-    receipt = run_trajectory(
-        source_sequence=sequence, run=run, condition=run.condition,
-        cutover_label="learn-a", output_root=tmp_path, past_bin=tmp_path / "past",
-        past_root=tmp_path, config=tmp_path / "config", registry=tmp_path / "registry",
-        base_model=FROZEN_MODEL_ID, meta_agent_model=FROZEN_MODEL_ID,
-        base_url="https://example.test/v1", api_key=None, update_budget=1,
-        temperature=0.0, dry_run=True, native_hermes=True,
-    )
-    assert receipt.outcome == "not_applicable"
+
+
+def test_native_trajectory_attempts_update_for_nonsemantic_surface(tmp_path: Path) -> None:
+    """A non-semantic declared surface is a label, never an abstention trigger."""
+    _write_native_sequence(tmp_path, ["session_search"] * 4)
+    receipt, binding, manifest = _native_attempt(tmp_path, run_id="native-nonsemantic")
+    assert receipt.outcome == "no_update"
+    assert binding["binding_source"] == "hermes-native-adamem"
+    assert binding["adamem_policy_applied"] is True
+    assert manifest["declared_persistence_surfaces"] == ["session_search"]
+    assert manifest["declared_surface_is_semantic_only"] is False
+    assert manifest["output_decision_gate"] == "none"
+
+
+def test_native_trajectory_attempts_update_for_mixed_surface(tmp_path: Path) -> None:
+    """Mixed declared surfaces cannot split replicates into abstain/attempt."""
+    _write_native_sequence(tmp_path, ["memory", "session_search", "memory", "session_search"])
+    receipt, binding, manifest = _native_attempt(tmp_path, run_id="native-mixed")
+    assert receipt.outcome == "no_update"
+    assert binding["binding_source"] == "hermes-native-adamem"
+    assert binding["adamem_policy_applied"] is True
+    assert manifest["declared_persistence_surfaces"] == ["memory", "session_search"]
+    assert manifest["declared_surface_is_semantic_only"] is False
 
 
 def test_native_semantic_dry_run_uses_trajectory_only_feedback(tmp_path: Path) -> None:

@@ -229,3 +229,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Sandbox pytest TMPDIR (set TMPDIR="$PWD/.tmp_pytest" when /tmp is unavailable)
+.tmp_pytest/
+
+# Subagent raw paper extracts / scratch (reports live in docs/method_extractions/)
+_extract/
+_mempro_extract/
+*_paper.txt
+*txt_extract/
+.scratch/

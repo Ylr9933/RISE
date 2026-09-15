@@ -1,0 +1,375 @@
+# Agent Coordination
+
+Status: `current; shared handshake between the two agents working in this repo`
+Date: `2026-09-15`
+Owner of this file: the user. Both agents may append to the log.
+
+本仓库目前有**两个 Agent 并行工作**：一个在推进主线实验（L3：HermesNative +
+AdaMem），另一个在做代码理解与重构/冗余审计。这份文档是双方的**交接约定**，
+目的是避免互相覆盖、删除对方正在使用或正在跑的代码。
+
+> 本文件中的仓库状态（HEAD、工作区改动、热度、测试数）都是**带时间戳的快照**。
+> **`git log` / `git status` / 实测测试结果才是权威来源**；引用前请重新核对，
+> 并把新观测追加到第 8 节 Log。
+
+## 0. 派单（审计方 → 主线，2026-09-16）
+
+**这是当前唯一的待办清单。按 W0 → W1 → W2 顺序做，W3 可选。**
+每条都给了「参考文档 / 涉及文件 / 验收判据」。做完一条在本节下面打勾，并在 §8 Log 追加一行。
+
+背景：目标是 **2026-10-12 的 10 月 ARR**。承诺方法 3 个（AdaMem / MemQ / Recuris），
+**MemEvolve 暂缓**。当前计划全文见 `docs/execution_checklist_20260916.md`。
+
+---
+
+### W0｜先把工作区提交掉（**W1 的前置**）
+- **为什么**：W1 的 manifest 会记录 `code_revision`，需要**干净** revision 才能作为论文数值。
+  现在工作区有 26 个未提交改动（审计方的 CLI / 分析工具 / `campaign` 模块 + 测试）。
+- **做什么**：提交当前工作区。
+- **验收**：全量 `pytest` **910 passed**；`compileall` 通过；`git diff --check` 干净；
+  提交后 `git status --porcelain=v1` 为空。
+- **注意**：`.gitignore` 已忽略 `outputs/`、`.scratch/`、`.tmp_pytest/`；不要提交它们。
+
+### W1｜跑 AdaMem（轨 A，产出主表 L2 行）
+- **参考**：`docs/execution_checklist_20260916.md` **§2（A0–A6）** —— 每步都有命令与判据。
+- **命令入口**：`python -m experiments.adamem.hermes_native_formal_cli`
+  （**这是审计方新加的 CLI**；此前 L3 没有任何 `__main__`，只有库函数）。
+  子命令：`build-manifest` / `audit-manifest` / `materialize` / `verify` / `run` / `aggregate`。
+- **注意**：
+  - `--past-bin` 必须**绝对路径**（`$PWD/.venv/bin/past-bench`）；
+  - registry/config 默认值已核对与历史 740/740 一致，**不要改**；
+  - `materialize` 是 provider-free（~9 秒），**先跑它**确认 156 identities + `verify` accepted；
+  - `run` 约 4.3–5 小时，**可断点续跑**（已有 accepted `batch_result.json` 的 batch 会跳过）；
+  - **跑动中不要改 `experiments/adamem/*` 或 `src/rsimem/**`**。
+- **验收**：主表 L2 `HermesNative + AdaMem` 行有数；
+  `verify --runs-root <root>/provider_runs` 返回 `accepted: true` 且 **`not_applicable` 计数为 0**。
+- **已知**：旧世代（`outputs/hermes_native_adamem_stable_individual_retry_smoke_20260915_06835ad_r2/`）
+  会返回 `accepted: false`、`78 gated`、`57 abstentions` —— 那是修复前的对照，**不要删**。
+
+### W2｜`retrieval` + `exposure` 的 policy hook（轨 B，**解锁面最大**）
+- **参考**：`docs/execution_checklist_20260916.md` **§B1.1/B1.2 具体规格**（可实现级，
+  含 5 组测试要求）与 **§§B1.0 通用机制**。
+- **涉及文件**：`src/rsimem/memory/component_policy.py`、`src/rsimem/hosts/hermes/hermes_integration.py`
+  （**两处都在你的活动区**；审计方不动）。
+- **为什么优先**：这两个 component 做完，**EvolveMem 只差"把 θ 序列化成 policy artifact"**，
+  并同时解锁 `EvolveLab` 的 14 个算子 —— 一次解锁 15 个方法。
+- **验收**（5 组，缺一不可）：
+  1. 动作空间：retrieval 声明 `ADD` → reject；
+  2. 参数体含任务内容 → reject（content-safe）；
+  3. 给定 policy → 检索 top-k / 注入预算**真的变了**；
+  4. **无 policy 时行为 == 现状（回归保护，不得改变现有基线）**；
+  5. capability 翻转后 `require(...)` 不再 fail-closed。
+- **注意**：`ComponentPolicy.__post_init__:177-178` 目前对非 extraction/persistence 直接 `raise`
+  → 改为**逐 component 校验**，**但 extraction/persistence 的既有校验不得改动**。
+  另：`ComponentPolicy` **目前没有参数载荷字段**（extraction 的策略体在
+  `hermes_adamem_policy.py` 的提示词里）→ retrieval/exposure 需要各自的内容安全参数体。
+
+### W3（可选，低优先）｜修 provenance 缺陷：revision 校验是循环的
+- **问题**：`formal_manifest.code_revision` → `run_formal_suite` → `run_replicate_batch(code_revision=...)`
+  → `run_manifest.json`；聚合只比较 `run_manifest["code_revision"] != formal_manifest["code_revision"]`
+  —— **拿 manifest 与它自己传下去的值比，从不与实时 git 状态比**。
+  后果：dirty tree 与跑动中改代码**都检测不到**。
+- **修法**：**新增** `observed_code_revision`，batch 启动时**实时**读 git 写入；聚合校验它。
+  **不要**改 `code_revision` 的现有语义（冻结产物与既有测试依赖它）。
+- **详见**：`docs/execution_checklist_20260916.md` §A0.1。
+
+### ⛔ 明确不做
+- `MemEvolve` 接入（**暂缓，未决定**）
+- `MemPro` / `ALMA` / `MemCoE` / `Janus`（更新器不在仓库 / 无任何标识符）
+- 纯记忆方法（mem0 等）作为新实验臂
+- 删除 `mem0_flat`（承重墙，见 `docs/mem0_retirement_plan.md`）
+
+### ⚠️ 不可违反（详见 `implementation_handoff_checklist.md` §3.1.1）
+- **输入侧收窄，不干预输出决策**；新增 component hook **不违规**（加通道 ≠ 限制输出），
+  但不得让框架替方法做决定。
+- **两代 artifact 不得混算**。
+- **不得改变主实验输入的 `request_digest`**。
+
+---
+
+## 1. 基本约定
+
+1. **改文件前先看时间戳。** 如果目标文件在最近几小时内被改动过，先在本文件
+   Log 里登记一行说明你要改什么，再动手。
+2. **不要删除已跟踪（tracked）文件**，除非在 Log 里登记并说明理由。未跟踪的
+   构建产物（`__pycache__/`、`build/`）可以清。
+3. **不要动对方声明的工作区。** 见第 2 节的 do-not-touch 清单。
+4. **任何改动后跑一次基线**（见第 3 节）。若测试数变化，在 Log 里写明原因。
+5. **正式实验的冻结 artifact 不可改写**：`outputs/` 下的既有结果只读；失败
+   attempt 保留为 provenance，不清理。
+
+## 2. Do-Not-Touch（区域约定 + 热度快照）
+
+以下文件/目录属于主线实验 Agent 的活动区，审计方**不改、不删**：
+
+```text
+experiments/adamem/*
+experiments/base_memory/*
+experiments/replicate_batch.py  experiments/replicate_batch_audit.py
+src/rsimem/hosts/hermes/*
+src/rsimem/memory/live_writeback.py
+src/rsimem/memory/component_*.py
+src/rsimem/memory_systems/semantic/hermes_adamem_policy.py
+src/rsimem/experiment_manifest.py
+```
+
+实测热度（**快照，2026-09-15 13:30；用前请重新 `git status` 核对**）：
+
+| 文件 | 最后修改 | 备注 |
+| --- | --- | --- |
+| `experiments/adamem/hermes_native_formal_launcher.py` | 2026-09-15 13:28 | 已随 `f3e2306` 提交（"fix formal suite failure progress"） |
+| `tests/experiments/adamem/test_hermes_native_formal_audit.py` | 2026-09-15 13:28 | 同上 |
+| `experiments/adamem/adamem_validation_aggregate.py` | 2026-09-15 11:36 | 已提交 |
+| `experiments/adamem/adamem_runtime.py` / `adamem_launcher.py` | 2026-09-15 11:27 | 已提交 |
+| `tests/hosts/test_hermes_integration.py` | 2026-09-15 10:54 | 已提交 |
+| `src/rsimem/experiment_manifest.py` | 2026-09-15 10:52 | 已提交 |
+| `src/rsimem/memory/live_writeback.py` | 2026-09-15 03:51 | 已提交 |
+
+**注意**：上面的"已提交"指的是工作区干净，**不代表该文件不再被改动**——主线
+Agent 仍在同一批文件上迭代（见 13:28→13:30 连续两次提交）。改动前务必重新核对
+时间戳与 `git log`。
+
+审计方活动区（主线方如需改动，建议同样先登记）：
+
+```text
+docs/refactor_audit_20260915.md
+docs/agent_coordination.md
+```
+
+### 2.1 不可删除的能力清单（dormant，勿按"死代码"清理）
+
+以下模块当前**零引用或仅测试可达**，容易被误判为死代码，但它们是为后续分析
+实验或 L4 预留的能力。**清理前必须先在本文件 Log 中登记并获得确认。**
+
+| 模块 | 行数 | 为什么保留 |
+| --- | ---: | --- |
+| `memory/extraction_prompt_optimizer.py` 及其家族（`pure_extraction_optimizer`、`extraction_optimizer_{builder,corpus,capture,contracts,provider,audit}`、`optimizer_content_boundary`） | 5,129 | 已退役但**完整可用**的"证据门控规则编辑"方法实现；是分析实验"策展反馈 vs 原始轨迹"的现成对照载体。2026-08-28 引入，2026-09-02 由 `e9f1c8f Remove stopped extraction proposal entrypoint` 主动停止，2026-09-15 由 `beb2f6c` 正式由 AdaMem 取代。**用户 2026-09-15 决定暂不清理。** |
+| `benchmarks/past/{adapter_contracts,adapter_harness,past_bench_adapter,past_runtime_coordinator}.py` | 743+ | 类型化 host/method adapter 边界；L4 接入第三方 RSI 方法所需的统一接口骨架（当前仅测试可达） |
+| `memory/extraction_optimizer_store.py` | 217 | `0700/0600` 权限 + split-gated 读（optimizer 只读 TRAIN、validator 只读 VALIDATION、future-test 需匹配 active artifact），是"可泛化"纪律的实现 |
+| `memory/extraction_validation_runtime.py`、`extraction_offline_validation.py`、`extraction_prompt_validation.py`、`extraction_validation_adapter.py`、`extraction_matched_activation.py` | 4,130 | 离线/匹配验证运行时 = 论文所述"验证接口"的实现；当前经 bridge `hermes_past_bridge.py:462-575` 不可达 |
+| `memory/extraction_projection.py`、`extraction_feedback.py` | 2,868 | family/benchmark 证据平面契约（Opportunity/Use/Outcome）；与 pure_process 平面构成"不同粒度反馈"对照 |
+| `memory/pure_extraction.py` | 1,960 | **框架本体**：可归因反馈记录（`derive_from_evidence`）。注意优化器语料类嵌在其中（`:841`、`:1124`），必须保留本体 |
+| `memory/policy_feasibility.py`、`policy_feasibility_fixture.py`、`policy_replay.py` | 2,368 | 六层 policy 可行性与确定性重放夹具，对应"整 lifecycle 打 hook"的分析能力 |
+| `memory/component_{policy,boundary,observation,audit}.py`、`policy_contracts.py`、`hook_contract.py`、`lifecycle_surfaces.py` | — | 框架主干（六阶段 hook + 六组件）。organization / retrieval / exposure / use 的薄层是**待填的方法槽**，不是冗余 |
+
+**若日后确定要清 `extraction_prompt_optimizer` 家族**：干净切割清单见
+`docs/refactor_audit_20260915.md`；注意需外科手术式修剪
+`pure_extraction.py:841`、`:1124` 两个语料类，而 `pure_extraction.py` 本体必须保留。
+
+## 3. 基线与验证
+
+**基线** = 动手改代码之前，先记录一份"当前代码是健康的"可复现证据。
+它只在被测的那个 revision 上有效；代码一提交变化就要重跑。
+
+```bash
+cd <repo>
+mkdir -p .tmp_pytest
+TMPDIR="$PWD/.tmp_pytest" .venv/bin/python -m pytest -q -p no:cacheprovider
+```
+
+实测记录：
+
+| 时间 | revision | 结果 |
+| --- | --- | --- |
+| 2026-09-15 约 12:00 | `a77d7ff`（工作区含约 291 项未提交改动） | `874 passed in 142.51s` |
+| 2026-09-15 约 13:35 | `f3e2306`（工作区干净） | `875 passed in 130.83s` |
+| 2026-09-15 约 15:00 | 工作区含「纯 trajectory」输入改动（未提交） | **`878 passed in 134.03s`**（原 875 + 新增 2 个 feedback 边界测试 + 1 个 view 隔离测试） |
+
+数字变化的原因：`beb2f6c` 重排了测试目录（删除 legacy 测试、新增 component
+测试），`f3e2306` 新增 36 行 formal-audit 测试，净 +1。
+
+用法：改前记一次 → 做改动 → 改后重跑。仍是同样的 passed 数（或按预期变化）才算
+安全；否则先判断是本次改动引入的还是原本就存在的。
+
+- 注意：`TMPDIR` 必须指到工作区内，否则 pytest 会以
+  `No usable temporary directory` 直接失败（沙箱限制，不是代码问题）。
+- **跑完请删除 `.tmp_pytest/`**（`rm -rf .tmp_pytest`），否则它会以未跟踪目录
+  出现在 `git status` 里，可能被 `git add -A` 误提交。
+
+## 4. 共享事实
+
+- 生产主线可达：**162 模块 / 81,603 行**（`rsimem.*` + `experiments.*` +
+  vendored `past_bench.*`，含 `benchmarks/past-bench`）。
+- **Stage 5 重构已提交**：`beb2f6c`（2026-09-15 12:46，269 文件，
+  +66,025/−36,009），随后 `f3e2306`（13:30，formal suite failure progress）、
+  `dfe3d14`（docs record formal provider rejection）。工作区干净（除本文件）。
+  此前"约 291 项未提交改动"的说法已过时。
+- 注意：`docs/refactor_audit_20260915.md` 是在未跟踪状态下被 `beb2f6c`
+  一并提交的。它现在是**已跟踪文件**，改动时按第 1 节约定登记。
+- 实验分层（用户定义）：**L1** no-memory → **L2** memory system（换某一类
+  memory kind 的 backend）→ **L3** memory + RSI 方法（AdaMem 是第一组）→
+  **L4** 把 RSIMem 的信息摄入聚焦装配到第三方 RSI 方法上。
+- 完整能力台账与缺陷清单见 `docs/refactor_audit_20260915.md`。
+
+## 5. 待主线 Agent 处理（审计方发现，未改动）
+
+### 5.1 缺陷 C1–C7
+
+其中 5 项落在主线 Agent 的热区，审计方**主动让路未修**：
+
+| # | 位置 | 问题 | 冲突 |
+| --- | --- | --- | --- |
+| C1 | `experiments/adamem/adamem_validation_aggregate.py:160` | `rollback_rate` 恒为 0（无任何代码产出 `reason_code="rollback"`），会被误读成"回滚机制已验证" | 热区 |
+| C6 | 同上 `:168-181` | 第一个 harmful-update 循环被 `:182` 的 `harmful = 0` 覆盖，`updated_count` 为死变量；只有 `:183-190` 的 family 级循环有效 | 热区 |
+| C7 | `tests/hosts/test_hermes_integration.py:2852, :2890` | `pytest.raises(..., match="retired")` 后提前 `return`，其后约 63 行旧测试体不可达 | 热区 |
+| C3 | `src/rsimem/experiment_manifest.py:161` | 使用 `sys.version_info` 但模块未 `import sys`；该函数无调用者（潜在 `NameError`） | 热区 |
+| C2 | `src/rsimem/memory/adaptation_contract.py:17` | `require_extraction_prompt_artifact` 零调用 → 两代 adaptation 的隔离目前只是文档约定，运行时未强制 | 调用点应在 `live_writeback.py`（热区） |
+| C4 | `src/rsimem/hosts/hermes/hermes_host_adapter.py:80, :761` | `getattr(bridge, "_wrap_skill_handlers")` 死分支；`_PromptMemoryStore.__module__` 被改写为历史身份 | 主线 Agent 区域 |
+| C5 | `mem0_flat/{prompts,__init__}.py` | v1 `FACT_EXTRACTION_PROMPT` / `SEMANTIC_RETRIEVAL_SCORER_PROMPT` 生产不可达，仅测试引用 | 无（但建议保留作 MemBase 契约锚点，只加注释） |
+
+审计方建议：**C1/C6 优先**（直接影响结果表"可归因"的可信度），C2 需要产品决策
+（让隔离真正生效 vs 删除纸面守卫）。
+
+### 5.2 L3 正式实验启动前的两个门禁问题
+
+审计方用 provider-free 方式复核了
+`outputs/hermes_native_adamem_formal_20260915/`，结论：**artifact 全部就绪，
+`formal_progress.json` 不存在（即正式套件未启动）**，但有两点需先解决：
+
+1. **manifest 绑定的 revision 已落后两个提交（需重新冻结）**：
+   `formal_manifest.json` 绑定
+   `code_revision = {git_revision: a77d7ff…, working_tree: stage5-cleanup}`，
+   而当前 HEAD 已是 `f3e2306`——`beb2f6c`（Stage 5 重构）与 `f3e2306`
+   （formal-launcher 修复）都在其后。工作区现在已干净，**原先的"未提交改动"
+   风险已消除**，但冻结 manifest 与实际要跑的代码仍不一致。建议启动前重新生成
+   manifest，使其绑定最终 revision。
+2. **endpoint 不一致**：manifest 与 `provider_preflight.json` 使用
+   `https://kuaipao.ai/v1`，而 `configs/agents.yaml:10` 声明
+   `https://coding.tu-zi.com/v1`。README 要求"对确切的 base URL 与 model 做
+   探针"，请确认 launcher 实际使用的端点与探针端点一致。
+
+## 6. 待审计方处理
+
+- C2 的产品决策（等用户确认）。
+- 框架接线审计：`pure_extraction.py` 的反馈记录"写了没人消费"、family/
+  benchmark 平面"只被已休眠的优化器读取"、bridge `:462-575` 的
+  validated-extraction 路径"构造即不可达"。
+- **【新增】输入粒度阶梯已设计但未接线**：`benchmarks/past/adapter_contracts.py:404-411`
+  的 `FeedbackCondition` F0–F5 是一个严格嵌套阶梯（`F0 {}` → `F1 {terminal_outcome}`
+  → `F2 +trajectory` → `F3 +canonical_events` → `F4 +provenance_joins`
+  → `F5 +counterfactual_replay`），并有 `MethodCapabilities.required_feedback`
+  让方法声明可消费档位。但生产侧**零消费者**：`FeedbackCondition` / `FeedbackView`
+  只在 `tests/core/test_adapter_contracts.py` 中被构造。live 路径用的是**方法私有**
+  的 `AdaMemFeedbackView`（`mem0_flat/adamem_adapter.py:64`，只有一个取值
+  `FULL_TRAJECTORY`）。
+- **【新增】输入侧组装没有中立层**：`build_pure_process_feedback` 住在
+  `experiments/adamem/adamem_runtime.py:182`，即 **AdaMem 实验协议内部**。第二个
+  方法要用同一套输入收窄，只能 import 该协议模块（架构错位）或复制（分叉）。
+- **【新增】当前 `FULL_TRAJECTORY` 缺 `terminal_outcome` 通道**：
+  `adamem_runtime.py:235` 把 `outcome` 硬编码为 `"train_prefix_completed"`，
+  真实的 `trace_end.passed` / `failure_modes` 未被读取。按 F 阶梯对照，当前视图
+  形状≈F3 但缺 F1 的 outcome 通道。
+- `configs/sensitivity/oracle_seed_registry_*.json`（4 个，零引用）的删除，
+  等主线 Agent 空闲时再动（已跟踪文件）。
+
+## 7. 决策登记（已定，勿重复讨论）
+
+| 日期 | 决策 | 依据 |
+| --- | --- | --- |
+| 2026-09-15 | **`extraction_prompt_optimizer.py` 家族暂不清理**，标记为 `dormant — retired method, retained as comparison candidate` | 它是除 AdaMem 外唯一完整的方法实现；虽然与 AdaMem 抢同一个 `semantic × extraction` 槽位、填不了其他 component 的空槽，但它是分析实验"策展反馈 + process-signal gate vs 原始 full trajectory"的现成对照载体。当前主线在途（约 291 项未提交），删 5,129 行风险大于收益 |
+| 2026-09-15 | **`memory/` 下不做删除**，只做能力标注 | RSIMem 的定位是整 lifecycle 的证据/归因/验证框架；"当前未被消费"≠"应当删除" |
+| 2026-09-15 | C1–C7 缺陷修复**让路**给主线 Agent | 7 项中 5 项的目标文件位于主线热区（详见第 5.1 节） |
+| 2026-09-15 | 仅清理**未跟踪/被忽略**的构建残渣；已跟踪文件（如 `configs/sensitivity/*`）等主线空闲再处理 | 避免与在途改动冲突 |
+| 2026-09-15 | **RSIMem 只做输入侧收窄，不干预方法的输出算子** | 用户定调：RSIMem 是**数据层**（决定"喂什么"），方法是**算子层**（自己决定"怎么改"）。若约束输出格式/搜索过程，等于修改了他们的方法，"方法在收窄输入后是否**自发**收窄搜索空间"这一假设就无法检验。因此：输入侧统一到 `FeedbackCondition` F0–F5；输出算子保持不动；"是否自发收窄"作为**后续实验假设**，不作为实现目标 |
+| 2026-09-15 | 因上一条，**不扩展 `MethodUpdate` 的 patch 粒度字段** | `MethodUpdate`（`adapter_contracts.py:374`）描述"更新影响了什么"，属于**观测**；不需要描述"patch 是不是增量"，因为那由方法自己决定 |
+| 2026-09-15 | **`ComponentRuntime` 定位为"作用域声明"，不是"输出格式约束"** | 用户定调：不得让它约束方法的输出格式。它可用于声明"方法作用于哪个 component × memory kind"，但**不接入 live 方法路径**。当前它本就未接线（消费者仅 `component_policy.py`、`memory/__init__.py` 再导出、1 个测试），保持现状即可 |
+| 2026-09-15 | **输入侧中立层采用三分法** | 用户同意：`src/rsimem/memory/`（从 trace/operation 提纯"通道值"，纯函数）→ `benchmarks/past/adapter_contracts.py`（`FeedbackView` 按 per-condition allowlist 校验）→ 方法 adapter（包装成自己的请求形状）。方向始终是"方法适配框架" |
+| 2026-09-15 | **`AdaMemFeedbackView.FULL_TRAJECTORY` 的语义不追溯修改** | 改动输入侧会改变 `request_digest`；为保证已冻结 run 的 digest 可比，F-condition 作为**新增字段**引入，`AdaMemFeedbackView` 保留为冻结协议的薄别名 |
+| 2026-09-15 | **主实验与后续 RSI 实验的输入 = 纯 trajectory**：不提供 `memory_operations` 与 `memory_state` | 用户定调：方法只应看到"这个 task 执行的整个过程"，**不应看到我们打的 memory hook**。理由：把我们的 hook 事件放进方法输入，等于让 RSIMem 的观测变成方法的信息来源 —— 与其原始论文设置不可比，且"输入收窄是否有用"会与"我们多给了信息"混淆。已冻结的 Mem0+AdaMem 结果**不改**，由实习生按新代码重跑 |
+| 2026-09-15 | **不得悄悄改变 `full_trajectory` 的含义** | `feedback_view` 字符串不变而内容变化 = "同名不同内容"，是最易出错的类型。应新增一个 view 标识（如 `trajectory_only`）以区分新旧 run，并让 `run_manifest.json` 能据此判别 |
+
+## 8. Log（双方追加，最新在下）
+
+| 日期时间 | 方 | 内容 |
+| --- | --- | --- |
+| 2026-09-15 | 审计方 | 建立本文档。清除了仅未跟踪的构建残渣（`build/`、`.tmp_pytest/`、`experiments/legacy/` 与 `tests/legacy/` 空壳、`src/rsimem/memory/backends/`、`src/rsimem/cli/__pycache__` 陈旧 pyc）；`git status` 保持 291 项不变。未修改任何生产代码。 |
+| 2026-09-15 | 审计方 | 复核 L3 formal artifact（manifest/materialization/provider preflight/smoke admission 均 accepted，156 个 run 身份，`formal_progress.json` 缺失）。提出 5.2 的两个门禁问题。 |
+| 2026-09-15 | 用户 | 决定暂不清理 `extraction_prompt_optimizer` 家族；其余 dormant 能力同样不做删除。 |
+| 2026-09-15 | 审计方 | 固化第 2.1 节"不可删除的能力清单"与第 7 节"决策登记"；确认 `extraction_prompt_optimizer.py` 时间线（2026-08-28 引入 → 08-28~08-31 密集开发 15 提交 → 09-02 `e9f1c8f` 主动停止 → 09-15 `beb2f6c` 由 AdaMem 取代）。仍未修改任何生产代码。 |
+| 2026-09-15 13:30 | 审计方 | 观察到主线 Agent 已提交：`beb2f6c`（12:46，269 文件 Stage 5 重构，**并把我那份审计台账一并提交**）、`f3e2306`（13:30，fix formal suite failure progress）。工作区由约 291 项未提交变为**干净**。已据此校准本文件第 2/4/5.2 节的过时事实；L3 门禁第 1 条更新为"manifest 绑定 `a77d7ff`，落后 HEAD 两个提交，启动前需重新冻结"。 |
+| 2026-09-15 13:35 | 审计方 | 在 `f3e2306` 上重跑基线：**`875 passed in 130.83s`**（此前 `a77d7ff` 状态下为 `874 passed`；差异来自 `beb2f6c` 的测试目录重排与 `f3e2306` 新增的 36 行 formal-audit 测试）。第 3 节已记录两次实测。 |
+| 2026-09-15 13:40 | 审计方 | 观测到主线 Agent 又提交 `dfe3d14`（docs record formal provider rejection）。主线仍在快速迭代，本文件任何状态引用前请重新 `git log` 核对。 |
+| 2026-09-15 13:32 | 主线实验方 | 已生成并 provider-free materialize 与 `beb2f6c` clean revision 绑定的 26-family formal manifest（156 run identities）；随后提交 `f3e2306`，为 formal launcher 增加失败终态记录。完整测试实测 `875 passed`。cheap route 的两个独立正式 B0 attempt（`.../frozen_beb2f6c/provider_runs/` 与 `provider_runs_retry1/`）都在 `EP01_prior_case_recall / HermesNative_static` 因真实 PAST-Bench 请求的重复 HTTP 502/503、usage incomplete 而 `accepted=false`，无 B2 或后续 family 被接受。两份 progress 均已回写 `status=failed`，失败 artifact 保留且不得进入 aggregate。已更新 `docs/hermes_native_adamem_formal_admission_20260915.md`；当前 Stage 6 仅被 cheap provider 容量阻塞，下一次尝试必须以当时 HEAD 重新冻结 manifest 并使用新 output root。 |
+| 2026-09-15 13:34 | 主线实验方 | 用户已明确授权改用“贵、相对稳定”的 `kuaipao.ai` API，不使用最贵 route。开始稳定-route preflight，并将以当前 HEAD `dfe3d14` 重新冻结独立 manifest/output root；不会复用 cheap-route failed attempt。当前 tracked worktree 无改动，只有用户创建的本协作文档未跟踪。 |
+| 2026-09-15 13:37 | 主线实验方 | stable key 的 5-request preflight 未通过：前 3 次为 connection reset 或 60 秒无响应，后 2 次 HTTP 200 且 usage 完整。依据 Stage 6 provider 停止条件，不启动 full 26-family suite；此时 route 不能视为稳定。未创建新的 provider run artifact，也未切换到最贵 route。 |
+| 2026-09-15 13:39 | 主线实验方 | 用户授权尝试备用 `https://coding.tu-zi.com/v1` route。开始与其他 route 隔离的连续 provider preflight；若未通过，不生成 formal run artifact 或替换既有失败 attempt。 |
+| 2026-09-15 13:40 | 主线实验方 | 备用 route 的修正后 5-request preflight 为 **5/5 HTTP 503**、usage 均不完整，明确未通过。首次解析脚本的空 URL 被本地 `curl` 拒绝，未产生网络请求；修正解析后得到该真实结果。未创建 provider run artifact。 |
+| 2026-09-15 13:44 | 主线实验方 | 用户要求将 stable route 的 client timeout 提高到 180 秒复测。5 次中 4 次 HTTP 200、usage 完整（17.19-53.26 秒）；第 3 次在 60.55 秒由 provider 返回 HTTP 504、usage 不完整。这表明 provider 自身仍有约 60 秒网关失败，延长 client timeout 没有消除它。当前标记为部分恢复、未达 full-suite admission；未启动新 batch。 |
+| 2026-09-15 13:46 | 主线实验方 | 用户授权提高 transient-provider 重试成功率并运行一次 stable-route smoke，而非 full suite。将改动 Hermes retry 为可配置并以新 revision/manifest/output root 执行隔离 EP01 B0/B2 smoke；结果仍只作代码路径和 provider-capacity evidence，不进入正式 aggregate。 |
+| 2026-09-15 14:01 | 主线实验方 | 已提交 `f2510bb`：`HERMES_MAX_RETRIES` 可在 1-8 间配置，默认仍为 3；focused tests 8 passed。为 stable route 创建 `outputs/hermes_native_adamem_stable_retry_smoke_20260915_f2510bb/` 的 clean-revision manifest/materialization，设置 retry=6、stream read timeout=180 后启动 EP01 B0 smoke。第 1 个 B0 replicate 已产生 `max_retries_exhausted` 和 incomplete usage，按 audit 必然不 accepted；为避免继续消耗 provider，停止该 batch、未启动 B2。partial provenance 与 `stable_retry_smoke_progress.json` 保留，不进 aggregate。 |
+| 2026-09-15 14:03 | 主线实验方 | 用户报告 stable provider 已扩充 channel，并授权将 retry 上限提高到 10 后再跑一次 smoke。将提交新的 bounded retry cap、重新冻结 revision/manifest，使用新 output root 跑隔离 EP01 B0/B2；不复用 retry=6 partial artifact。 |
+| 2026-09-15 15:18 | 主线实验方 | 用户确认 batch 内单个 replicate 可以单独重跑。当前 retry=10 EP01 smoke 的三个 replicate 都在人工停止前未写出完整 phase artifact，因此没有可复用的 2/3 成功样本。开始在未被审计方修改的 `experiments/replicate_batch*.py` 实现 attempt-resolution：失败 attempt 只读保留、每个 logical replicate 单独 retry、audit 从每个 logical replicate 的最终 accepted attempt 读取。 |
+| 2026-09-15 15:22 | 主线实验方 | 已提交 `2e9624e`：单 replicate attempt 0/1、attempt-resolution、native/matched resolution audit；focused tests 12 passed。另复核审计方的纯-trajectory 未提交改动及关联 retry 代码，35 tests passed、`git diff --check` 通过。由于该改动将新 B2 的 `feedback_view` 变为 `trajectory_only`，下一次 smoke 必须等它作为独立 commit 冻结，不能在 dirty worktree 直接启动。 |
+| 2026-09-15 15:30 | 主线实验方 | 已修复 retry-resolution audit 对旧 batch fixture 缺失 `run_id` 的兼容问题（`1cc4169`），并将审计方已完成的纯-trajectory 输入边界冻结为 `f3b5703`。全量测试 `880 passed`。下一步以该 revision 重新 materialize，按每个 logical replicate attempt 0 失败才单独执行 attempt 1，先完成 EP01 B0 resolution，再进入 B2。 |
+| 2026-09-15 15:35 | 主线实验方 | 用户确认失败后可以只重跑对应的单个 logical replicate；沿用 `2e9624e` 的 attempt 0/1 + resolution 方案。发现新 `trajectory_only` 契约下 B2 dry-run 仍构造旧的 `outcome` 字段，正补回归测试并修复；此次失败 materialization root 保留为 rejected provenance，不复用。 |
+| 2026-09-15 15:50 | 主线实验方 | 提交 `06835ad` 修复 B2 dry-run 的 `trajectory_only` 三字段 payload，并新增回归测试；全量 `881 passed`。新 manifest 在 `..._06835ad_r2/` materialize 成功（156 identities）。随后 EP01 B0 replicate 1 的两个 attempt 都在调用 provider 前因本地启动参数失败：attempt 0 使用相对 `past_bin`（`FileNotFoundError`），attempt 1 使用错误 registry（仅有 `hermes-luna`，没有 native launcher 所需的 `hermes`）。两者均保留为 provenance，未产生 provider 结果，也不进入任何 resolution/aggregate。下一轮使用 PAST 自带 `benchmarks/past-bench/configs/agents.yaml`，重新冻结/物化新 output root 后才开始有效 logical batch。 |
+| 2026-09-15 16:00 | 主线实验方 | 使用正确的绝对 `past_bin` 与 PAST native registry 在 `..._06835ad_r3/` 重新冻结并 provider-free materialize（manifest accepted，156 identities）。EP01 B0 logical replicate 1 attempt 0 已进入真实 PAST 首个 episode（不是路径/registry/provider 立即拒绝），但调用环境在 300s 外层时限到达前终止，未写出 `sequence_results.json` 或 `attempt_result.json`；子进程已确认退出。该不完整 root 仅作 provenance，不进 resolution/aggregate；未启动 B2。要继续需在无 300s 外层限制的持久作业中从一个干净 logical batch 执行单 replicate。 |
+| 2026-09-15 16:05 | 主线实验方 | 已在 `..._06835ad_r3/provider_runs_r4/` 启动持久后台 EP01 B0 logical replicate 1 attempt 0（正确的绝对 binary + PAST native `hermes` registry，`HERMES_MAX_RETRIES=10`）。当前已实际进入 EP01 第一个任务；首次 provider 调用约 114 秒后重试，trace usage 仍为 incomplete，尚无 `attempt_result.json`。严格保持 B2 与其余 replicate 未启动，直到此单 replicate 产生 accepted result 或可审计的终态失败。当前 revision 的 `compileall`、`git diff --check` 和 AST syntax/import audit 通过。 |
+| 2026-09-15 14:20 | 审计方 | 用户定调「RSIMem 只做输入侧收窄，不干预输出算子」并已登记（第 7 节）。核实结论：**现有代码没有越界限制输出**——现存约束分三类且都正当：①方法自身语义（AdaMem 的 patch 形状、`by_character` 排序）；②协议作用域（B2 只改 `semantic × extraction`、5 条 protected root rules、extraction 只能 `FORM_CANDIDATE`）；③良构/安全（8000 字符上限、禁 `$`、artifact 必须可编译、必须返回 receipt id）。**不需要"解除输出限制"**。真正缺的是输入侧：见第 6 节新增的三条（F0–F5 未接线、输入组装无中立层、缺 `terminal_outcome`）。 |
+| 2026-09-15 14:35 | 审计方 | **待实施变更（已登记，等主线空闲再动手）**：把 `build_pure_process_feedback` 的 `FULL_TRAJECTORY` 分支改为**纯 trajectory**——移除 `memory_operations` 与 `memory_state`。涉及文件：`experiments/adamem/adamem_runtime.py`（分支内容 + `operation_paths` 参数）、`experiments/adamem/adamem_launcher.py:64,372`（`_operation_paths` 及其调用点）、`tests/experiments/adamem/test_adamem_runtime.py:83`。**全部位于主线热区**，且主线正在跑 L3 B2 smoke（该 smoke 就走这条路径），因此**不在主线运行期间改动**。`build_feedback_request` 的 allowlist **保留** `memory_operations`（allowlist 是最大允许集，不是实际提供集）。 |
+| 2026-09-15 14:45 | 审计方 | **用户明确授权立即执行**（"他们那个 smoke 无所谓结果的"）。开始实施"纯 trajectory"输入变更。**最终改动面（含审计与测试）**：①`src/rsimem/memory_systems/semantic/mem0_flat/adamem_adapter.py`（新增 `TRAJECTORY_ONLY`，`FULL_TRAJECTORY` 降级为只读兼容；allowlist 新增 trajectory 档）；②`experiments/adamem/adamem_runtime.py`（`build_pure_process_feedback` 去掉 `operation_paths`／操作解析／`outcome` 常量，并对非 `TRAJECTORY_ONLY` **fail-closed**）；③`experiments/adamem/adamem_launcher.py`（删除 `_operation_paths` 及调用点）；④`experiments/adamem/adamem_experiment.py`（`feedback_view_for_condition` 映射到 `TRAJECTORY_ONLY`）；⑤`experiments/adamem/adamem_validation_audit.py:65`（硬编码期望值 `full_trajectory` → `trajectory_only`，否则新 run 会被审计拒绝）；⑥三个对应测试文件。改完跑全量基线验证。 |
+| 2026-09-15 15:00 | 审计方 | **「纯 trajectory」变更已完成并验证：`878 passed in 134.03s`**（基线 875 + 新增 3 个测试）。改动面：`adamem_adapter.py`、`adamem_runtime.py`、`adamem_launcher.py`、`adamem_experiment.py`、`adamem_validation_audit.py` + 3 个测试文件，共 9 文件（含本文件与审计台账）。**行为变化**：B2 的 updater 现在只收到 `{messages, tool_calls, visible_output}`——不再有 `memory_operations`、`memory_state`、`outcome`；`build_pure_process_feedback` 对非 `TRAJECTORY_ONLY` 视图 fail-closed，因此**新的 run 不可能再被标成 `full_trajectory`**。历史 run 不受影响（旧 `full_trajectory` 仍是可读的兼容档）。**主线注意**：任何在本次改动之后启动的 B2 run，其 `run_manifest.feedback_view` 会是 `trajectory_only`（此前是 `full_trajectory`）；`adamem_validation_audit` 已同步期望新值，因此**旧 run 不能用新审计重验**（这是有意的 fail-closed）。 |
+| 2026-09-15 15:15 | 审计方 | 按用户要求同步更新 **`docs/implementation_handoff_checklist.md`**（主线 Agent 的工作依据）。新增四节/条目：①状态行下方加"输入边界"指针；②新增 **「输入侧契约（2026-09-15 起生效）」** 整节（只收窄输入、不约束输出算子；输入=纯 trajectory；`trajectory_only` 标识与两代不可混算；实现位置）；③「已完成基线」加注：那批 B0/B2 是 `full_trajectory`/`revision 2dec367` 的历史产物，不可与新 run 混算、不能用新审计重验；④Stage 4B 的 B2 定义块加注条件名是历史名；⑤Stage 6 §3 新增一条门禁：每个 B2 run 的 `feedback_view` 必须为 `trajectory_only`，否则隔离；⑥「更远期路线」新增 **「输入侧统一（做分析实验前的必要前置）」**（F0–F5 阶梯现状、需把 `build_pure_process_feedback` 提到中立层、主实验不对应任何一档的警告）与 **「假设检验（不是实现目标）」**（只读度量的口径）。checklist 由 354 行增至 428 行，未改动任何既有结论或勾选状态。 |
+| 2026-09-15 16:05 | 审计方 | **EP01 B0 attempt-00/01 失败根因复核（主线下一步可直接采用）**。当前无进程在跑，最后活动 15:45；`..._06835ad_r2/provider_runs/ep01-b0-replicate-01-attempt-0{0,1}/attempt_result.json` 均为 `accepted=false`、`status=infrastructure_failure`（`FileNotFoundError` / `CalledProcessError`），**未产生任何 provider 结果，零配额消耗**。①**attempt-00 = 相对 `--past-bin`**：`adamem_launcher._past_command` 把 `str(past_bin)` 直接放进命令行，而 `subprocess.run(cwd=past_root)`，相对路径会相对 `benchmarks/past-bench` 解析 → `FileNotFoundError`；**必须传绝对路径**（如 `/…/RSIMem/.venv/bin/past-bench`）。②**attempt-01 = registry 错误**：`configs/agents.yaml` 只有 `hermes-luna`，而所有 RSIMem run 都用硬编码的 `--agent hermes`，需要 registry 中存在名为 `hermes` 的条目。**决定性证据**：把两个候选 registry 的 sha256 与历史 run_manifest 的 `registry_digest` 对比——`benchmarks/past-bench/configs/agents.yaml`（`1fbdf1b8…`，其 `hermes:` 在 `:141`）匹配 **740/740** 个历史正式 run；`configs/agents.yaml`（`9feb617a…`）**零匹配**。故「改用 PAST 自带 registry」这条下一步已被证据确认。③附带确认：单 replicate retry 机制**工作正常**（attempt-01 的 `retry_of` 指向 attempt-00、同一 `run_id`、逐 attempt 独立 `attempt_result.json`、两者均保留为 rejected provenance）。 |
+| 2026-09-15 16:10 | 审计方 | 注意到本文件 Log 时间**顺序被打乱**（双方并发追加导致 15:18–15:50 的主线条目排在我 14:20–15:15 的条目之前）。不影响内容正确性。建议：新增一律**只在文件末尾追加**，不要锚定中间行插入；需要修序时由一方一次性重排。 |
+| 2026-09-15 16:40 | 审计方 | **按用户指示暂停 provider 实验，并在 checklist 中新增「并行轨」。** 起因：API 当日不可用（cheap/stable/备用 route 与多档 retry、timeout 均未达 admission）。checklist 变更（441 → 575 行）：①状态区新增「执行状态」段，明确 **Stage 6 provider full run 暂停**，暂停期间执行并行轨，且**暂停不等于改协议**（`experiments/adamem/*` 行为路径保持冻结）；②Stage 6 §3 标题改为「暂停：等待 provider 恢复」，写入**三条恢复条件**（5/5 preflight 全 200 且 usage 完整；HEAD 与冻结 manifest 一致，必要时重新冻结 manifest 与新 output root；不复用失败 attempt）以及**两个本地参数要求**（`--past-bin` 绝对路径、`--registry` 必须用 `benchmarks/past-bench/configs/agents.yaml`，附 740/740 digest 证据）；③新增整节 **「并行轨：不需要 provider 的适配与调研」**，含 P0 候选方法调研（带统一 rubric，并已列出 Recuris / MemQ 两个候选与重点核实项）、P1 方法接口定义、P2 C 类缺陷修复清单（C1–C7）、P3 框架接线审计决策、P4 输入侧统一（**硬性前置：须证明 `request_digest` 逐字节不变**）、以及并行轨验收条件。**主线注意**：P0/P1 是为 L4 做前置，不改现有路径；若任何人要动 `experiments/adamem/*`，须附 digest 不变量证明。 |
+| 2026-09-15 16:45 | 审计方 | 补充：Recuris（arXiv `2608.24876`，**Gen-Verse——与 PAST-Bench 同一组织**）与 MemQ（arXiv `2605.08374`，Q-Learning over **Provenance DAGs**）已作为 P0 的已知候选写入 checklist。**初步判断（待论文核实，不作为结论）**：Recuris 的自述（"evolving its memory instead of its weights or its prompt"、"locates each failure in one component"、"deterministic validation gate on paired held-out evidence"、"instead of nudging a monolithic prompt from outcomes alone"）与 RSIMem 的定位高度重合，且可能因与 PAST-Bench 同源而集成成本最低；MemQ 的 provenance DAG 与我们的 `operation_graph.py` / `provenance_joins`（F4）直接相关，但需核实 Q-learning 是否引入可训练参数而违背"不更新基座参数"前提。**两者都必须实际读论文后再下结论。** |
+| 2026-09-15 17:20 | 审计方 | **已读 Recuris 源码（`/mnt/20t/xubuqiang/Study/Recuris`，72 py 文件 / 29k 行），并据此重写 checklist（578 → 510 行）。** 关键发现（有文件依据）：①`src/recuris/fingerprint.py` 的 `Fingerprint` 是 **harness 插桩计数器**（`ground_covered`/`write_review_bounce`/`oracle_blocked`/`deliverer_error` 等，全部在 `runtime.py`/`grounding.py`/`confirmation.py` 里 bump），**不在模型可见轨迹内**，但它**是 meta-agent 的输入之一**（`metaagent/downstream.py:187-206` 的 `Results`：matrix + fingerprint + failing + trajectories + failure_details + failure_owners）；②其 docstring "A run whose score moved but whose fingerprint shows zero mechanism activity is **VARIANCE, not effect**" 与我方 C1 缺陷是同一教训；③`failure_details` 来自 grader 的 `reward_info`；④他们的消融轴是 `bare/m0/tta`（记忆有无/是否更新），**没有反馈通道消融**。**结论**：L4 不能用"只给纯 trajectory 让其内部结构化"（缺料），正确做法是**用 F 档显式控制供给**；P0 的任务因此改为"**Recuris 诊断器能接受的最小输入是什么、替换成我们的 F 档后表现如何**"。 |
+| 2026-09-15 17:25 | 审计方 | checklist 重写内容：§2 框架定义（规范，长期有效）、§3 输入侧契约（`trajectory_only` + F0–F5 + 两个坑）、**§4 新增战略节**（与 Recuris 的覆盖度诚实评估、四件他们结构上做不到的事、定位"仪器 vs 器件"、论文骨架 5 条、P0 调研问法）、§5 已完成并冻结（Stage 4A/4B/5 压缩为结论级摘要 + 三组 baseline + Mem0+AdaMem 记忆 + 主表指针 + 范围边界）、§6 并行轨 P0–P4、§7 Stage 6（暂停 + 恢复条件 + 两个参数要求 + 执行清单）、§8 更远期路线、§9 变更记录。**旧的 34 个未完成项已逐条核对，无遗漏**；原 `[x]` 历史记录转为 §5 的结论式摘要（完整历史见 git）。基线更新为 **`881 passed in 135.99s`**（`06835ad` 实测）。 |
+| 2026-09-15 18:20 | 审计方 | **Phase A（方法调研 + 覆盖度分析）完成，产出 `docs/lifecycle_design_v2.md`（404 行，新文件）。** 调研方式：自己读 Recuris 源码（`spi.py` / `events.py` / `skillmemory.py` / `plan_schema.py` / `fingerprint.py` / `grounding.py` / `deliverers.py` / `builtin/` / `docs/*`）+ 两个子代理做文献（7 个方法：MemEvolve / ALMA / EvolveMem / MemPro / MemCoE / Janus / Recuris，另 MemQ 深读）。**核心结论**：v1 六组件在"操作记忆内容"上完备（且是文献原子操作分类的超集），但缺 ①**层 2（campaign lifecycle）**——7 个方法里 4 个的主贡献是"改记忆系统规格本身"；②**memory-creation provenance 边**（MemQ 核心机制，我们两端都有、join 没有）；③**资源遥测通道**；④**更新过程记忆**（`grep lesson/changelog/regression` 本仓库零命中）。另发现 **MemQ 在失败路径上把 gold answer 喂进反思提示**，违反我们的 `_FORBIDDEN_KEYS` 边界——这**验证了我们的证据边界是真实贡献**，同时是集成障碍（须作为声明过的变体）。**⚠️ 主线注意**：设计中的 §2.5（放开 `ComponentPolicy` 对四个组件的限制）会碰 `component_policy.py`，属于主线区域；执行前必须在本文件登记。 |
+| 2026-09-15 18:25 | 审计方 | `docs/lifecycle_design_v2.md` 的九个工作包（W1–W9）已按依赖排序，**W1–W8 全部不需要 provider**，可直接在并行轨执行；W9 是 provider 恢复后的 L3。每个工作包的验收统一为：全量 pytest（基线 `881 passed`）、`compileall`、`git diff --check`、且**不得改变主实验输入 `request_digest`**。文档末节列出了 4 条"实现前必须定清"的未决事项，以及全部 `[A]`/`[S]` 级证据的薄弱点（子代理**取不到 arXiv 全文**，方法细节来自 README 与代码，论文消融表未读）。 |
+| 2026-09-15 19:10 | 审计方 | **首个离线实证完成（零 provider 消耗）**，已写入 `docs/lifecycle_design_v2.md` §3.6（层 2 方法提案：M1 无余量弃权 / M2 按签名校准门槛 / M3 检索式收窄）与 §3.7（实证）。数据：冻结的 `adamem_mem0_full_trajectory_26family_20260912`，78 个 B2 run，58 个真正更新（有害 9 / 有益 14 / 无变化 35）。**三条结果**：①**M1（基线满分 → 弃权）有效且数学必然**，拦 14 个、拦对 2 个有害、**误杀 0**，反事实 +0.0215 → +0.0231（+0.0016）；门槛 0.95 与 1.00 同结果、更低门槛开始误杀 → 不像过拟合。②**"按 family 声明面拒绝"被证伪**：拦 39 个、拦对 7、**误杀 12**、总体 **−0.0170**。原因是 `expected_persistence_signal` 只声明任务被设计成考察哪种机制，而运行时 agent 所有记忆通道都开着。③⭐**失败签名预测的是"方差"而非"方向"**：`prefix` 无 mutation 组危险率 26.3%（基线 15.5%，2.5× 富集），但该组内有益更新幅度（+0.0896）几乎是有害（−0.0470）的两倍 → 拦整组净亏；**正确用法是提高验收门槛而非拦截**。 |
+| 2026-09-15 19:12 | 审计方 | **⚠️ 主线必须处理：`not_applicable` 闸门复核**。结论②直接冲击 L3 协议——HermesNative 路线当前对 **19/26** 个 family 判 `not_applicable`（跳过其更新），按实证该闸门**可能在丢弃真实收益**。已写入 `docs/implementation_handoff_checklist.md` §7.1 作为**第四条恢复条件**，含三个备选（保留 / 放宽为仅 `mechanism_fired=false` 才判 / 改为"改而不拒，仅记录标签"）与同步要求（改后须更新 `_native_semantic_extraction_applicable`、`audit_native_batch` 期望，并重跑 materialization）。**L3 尚未启动（provider 阻塞），因此现在改来得及。** |
+| 2026-09-15 19:15 | 审计方 | 方法学边界已随实证一同记录：样本量小（58 次更新、**仅 9 次有害**，测了 7 个特征 → 多重比较风险）；**冻结数据没有验收门**（AdaMem 协议是"提了就改"），故 **M2 无法离线检验，必须前瞻实验**；因此**冻结数据能提供的信息已基本榨干**。此外实证显示 `updater` 的 token/延迟**无区分度**（有害中位 260 vs 有益 235），已排除该特征。 |
+| 2026-09-15 19:55 | 审计方 | **回答用户提问「为什么 L3 对 19/26 family 判 `not_applicable`」并顺带**修正**了昨晚的实证口径。机制：`experiments/adamem/adamem_launcher.py:64 _native_semantic_extraction_applicable()` 唯一的判据是 `{所有 episode 的 expected_persistence_signal} == {"memory"}`（`:78`）；不满足则由 `:358` 走 `AdaMemPolicyReceipt.not_applicable()`（`adamem_runtime.py:279`，reason_code `semantic_extraction_surface_unavailable`），**updater LLM 根本不被调用**，suffix 以无策略状态重跑，`policy_binding.json` 记 `binding_source=not_applicable / adamem_policy_applied=false`。实测 26 family：**7 个可适用，全部是 `semantic-targeted` 类的 SM01–SM07**；**19 个不适用，全部是 `cross-workflow` 类**，构成 = 10×`skill` + 3×`session_search` + 3×`{session_search,skill}` + 3×`{mixed,skill}`。⚠️ **注意该切分与 benchmark 的 category 完全重合** → 闸门实际等价于「这个 family 属于哪个块」，不是逐个 family 的判断。 |
+| 2026-09-15 19:58 | 审计方 | **口径修正（重要）**：昨晚记录的「误杀 12 个有益」实为 **14**（判定阈值 `\|delta\|>0.01`；阈值取 0 则 11 有害/17 有益）。已同步修正 `docs/lifecycle_design_v2.md` §3.7 与 checklist §7.1，并**写明阈值**——这个数字对阈值敏感，不写阈值不可引用。`−0.0170` 复核后精确为 **−0.0171**，原记录成立。 |
+| 2026-09-15 20:00 | 审计方 | ⭐⭐ **本轮最重要的发现：`not_applicable` 闸门的问题比"误杀"严重得多——它选中的变量与收益反相关。** 按声明信号分组（78 replicate / 58 更新）：`memory` 组（**闸门放行**）7 family、基线 B0 均值 **0.849**、更新净收益 **+0.0129**；`skill`/`session_search`/`mixed` 组（**闸门跳过**）19 family、基线 **0.583**、净收益 **+0.4803**。**闸门恰好保留了唯一一组"改了也没用"的 family，丢掉了唯一一组"确实有用"的 family。** 逐 family 看 Δ 与基线的单调关系远比与信号的关系干净：B0∈[0.29,0.47] 的 family 得 +0.065/+0.125/**+0.264**；B0=1.000 的 3 个（SM03/SM04/SM06，全在 `memory` 组）得 **0.000/−0.023/0.000**。这与结论 1（M1 无余量弃权）完全一致 → **预测有效性的变量是"基线余量"，不是"声明机制面"**；在这套 suite 上两者系统性反相关（`semantic-targeted` 块是 baseline 强项，`cross-workflow` 是长任务）。**方法学含义：层 2 的正确替代不是"改判 applicable"，而是改用余量/校准量做准入**——已在 checklist §7.1 记为「备选 3 优于备选 2」。 |
+| 2026-09-15 21:10 | 审计方 | ✅ **用户指示并已实施：删除 `not_applicable` 闸门（备选 3「不干预输出决策」）。** 用户原话：「凡是这种 rsi 的方法，我们其实都不应该限制他们的输出决策」。**改动**：`adamem_launcher.py` 的 `_native_semantic_extraction_applicable`（bool 闸门）→ `_declared_persistence_surfaces`（**纯标签**，返回 `(surfaces, complete)`）；删除 `run_trajectory` 的 not_applicable 分支与 not_applicable `policy_binding` 分支；`run_manifest.json` 新增 `declared_persistence_surfaces` / `_complete` / `declared_surface_is_semantic_only` / `output_decision_gate:"none"`；**删除** `AdaMemPolicyReceipt.not_applicable`（outcome 词表收敛为 `{updated,no_update,static}`），原地留注释说明为何不得复活；`hermes_native_smoke_audit` 改为**反向断言**（新常量 `DECLARED_METADATA_ABSTENTION_REASON`，一旦出现声明面弃权即 fail-closed）；两个正向测试改为「声明面只是标签」测试，preflight 的 not_applicable 接受测试改为**拒绝**测试。 |
+| 2026-09-15 21:12 | 审计方 | **关键安全性质：对已执行过的 run 零行为改动。** 原 `policy_path` 条件是 `policy_updated or (native_hermes and native_semantic_applicable)`，新条件是 `policy_updated or native_hermes`——对原先 7 个 applicable family（`native_semantic_applicable=True`）两者**恒等**，因此那 7 个 family 的 `request_digest`、feedback 内容、suffix 行为**完全不变**；受影响的只有原先被闸掉的 19 个 family（它们此前根本没有 update attempt）。`run_manifest.json` 新增字段不参与 `compare_run_manifests` 的身份集，也不被任何 reader 摘要，故不影响既有审计。 |
+| 2026-09-15 21:14 | 审计方 | ⚠️ **实施中踩到并修掉一个自指的坑（值得记住）**：我第一版把标签函数写成会在「family 未声明 persistence signal」时 `raise`，结果立刻打挂了非 native 路线的合法 run（`test_static_manifest_uses_one_complete_family_manifest`）——因为原闸门有 `not native_hermes or ...` 短路，从未在 mem0-flat 路上跑过这个校验。**教训：让 benchmark 元数据中止一次运行，本身又是一道输出侧闸门。** 已改为永不 raise，改为记录 `declared_persistence_surfaces_complete`。这正是新不变量 §1.1 的推论，已一并写入两份文档。 |
+| 2026-09-15 21:16 | 审计方 | **新不变量已制度化**：`docs/implementation_handoff_checklist.md` §3.1.1（含禁令原文、允许/禁止的 `not_applicable` 来源对照表、实测依据、代码落实位置表、以及「新增 RSI 方法时的检查项：grep 其 launch 路径是否存在『读 benchmark 元数据 → 决定是否更新』的分支，有则必须先删再接入」）与 `docs/lifecycle_design_v2.md` §1.1（设计级硬不变量）。**验收：全量 pytest `881 passed in 136.75s`（与基线一致，零回归）、`compileall` 通过、`git diff --check` 干净。** |
+| 2026-09-15 21:18 | 审计方 | ⚠️ **遗留给主线的两条**（已写进 checklist §7.1 复选框）：① 现有 materialization 产物 `outputs/hermes_native_adamem_stable_individual_retry_smoke_20260915_06835ad_r2/` 仍带 `binding_source=not_applicable`，属**旧闸门世代**，须重跑 `hermes_native_formal_materialization`，且**不得与闸门后产物混算**（口径同 §3.3 两代 artifact 规则）；② L3 启动时须确认新 run `run_manifest.output_decision_gate == "none"` 且 26/26 family 都有真实 update attempt，`not_applicable` 计数必须为 **0**。 |
+| 2026-09-15 22:05 | 审计方 | **回答用户两个战略问题，产出 `docs/paper_positioning.md`（新文件）。** 用户问：①打算接哪些 RSI 方法、两层结构能否给它们足够信息；②论文卖点什么才能在 RSI 火爆的情境下高影响，且要「通用、与现有方法交叉而非重复」。**Q1 答案**：给出**信息闭合判据**（方法可运行 ⟺ 其更新算子消费的每样输入都在 F0–F5 或某个已声明层 2 通道内），据此把 8 个方法过表——**三个缺口 B/C/D 各自被 ≥2 个方法独立要求**，所以「要跑的名册恰好就是迫使层 2 存在的集合」，层 2 是被名册逼出来的而非先有设计。名册分三档：**Tier 1 完全不需要接新方法**（AdaMem @ F1 vs F2 的反馈消融 + 有/无验收门），Tier 2 = Recuris + MemQ + 一个工具型方法，Tier 3 只讨论。**⚠️ 新推论（用户需要拍板）**：`update_budget=1` 是 AdaMem 的协议形状而非框架不变量；若框架固定它，就是用另一种方式替方法决定输出，与刚删的 `not_applicable` 同类（Recuris 是 4 轮 × 1400 模拟）。解法是「固定测量协议、放开方法日程」，但这使**缺口 C 资源遥测从 nice-to-have 升级为头条实验的前置条件**（否则跨方法在等轮数下不公平、等日程下不可能）。**Q2 答案**：不能卖"框架/证据层"（§4.1 已覆盖 + 工具论文低影响）；建议卖两条腿——**A 反馈通道是一等变量**（0/8 方法做过消融；MemQ 注入 gold answer 是领域不重视边界的反证）+ **B 验收决策用错了变量**（−0.0171、16% 有害、变量与收益反相关）。**正交性可证明**：8/8 方法都能采纳而不改自身核心主张。论文骨架**重排为"先纠正性主张、后工具"**，否则是工具论文。 |
+| 2026-09-15 22:40 | 审计方 | **⚠️ 名册来源审计：8 个方法里 3 个没有任何标识符，不可下载。** 用户要求列出缺源码的项目。核实结果：**已有源码** = AdaMem（`2606.21144` / `galaxyChen/AdaMem` / `Study/AdaMem`）、Recuris（`2608.24876` / `Study/Recuris`，本地 remote 是 fork `Xubqpanda/Recuris`，但 commit 作者是上游 Yu Zhaochen / Ling Yang，**确认非本组工作**）、**MemEvolve（`2512.18746`，`bingreeky/MemEvolve`，`/mnt/20t/xubuqiang/MemEvolve`——早就 clone 了，一直没被计入）**。**待下载** = MemQ（`SII-MemQ/MemQ`）、MemPro（`wanghai673/MemPro`）；**EvolveMem（`2605.13941`）未找到公开仓库**。**无标识符 = ALMA / MemCoE / Janus**：全 Study 树 grep 无 arXiv 号/URL/bib 条目/源码，只存在于我们自己的文档里；调研子代理受沙箱 DNS 限制取不到 arXiv 全文，**存在名称记错或整条虚构的风险**。**另修正一处撞名**：arXiv `2604.10923` 是 **Mem²Evolve**，与本地 MemEvolve（`2512.18746`）是两篇不同论文；调研里"三目标 Pareto"描述匹配**本地那篇**（README 有 `--use-pareto-selection`）→ 该行证据可从 `[A]` 升为 `[V]`。**对层 2 论证的影响**：缺口 D 原以 Recuris + Janus 为据，去掉 Janus 后仍有 Recuris 单一独立来源 → **层 2 结论不变**；但 `docs/paper_positioning.md` §5.2 表里涉 ALMA/MemCoE/Janus 的行已标注不得单独作为依据。 |
+| 2026-09-15 23:10 | 审计方 | **用户定调：实验先不跑，本轮聚焦「架构设计 + 论文大方向」。** 已确认 provider 已恢复（5 个 key 中 4 个可用：`coding.tu-zi.com` + 3 个 `kuaipao.ai`，`dmxapi.cn` 401 失效）——但按用户指示**暂不启动 L3**。另核实：**L3 无 CLI**（`hermes_native_formal_launcher` / `materialization` 均零 `__main__`，只有库函数），这是关键路径上的硬堵点，待恢复实验时须补；历史同类跑（26 family × 2 条件 × 3 replicate）**墙钟仅 4.3h**、单批中位 4.7min → 时间不是瓶颈，**写作才是**。 |
+| 2026-09-15 23:12 | 审计方 | **MemQ 全文精读完成（子代理，全带定位）→ 三处修正。** ①**MemQ 是 F4 不是 F3**：消费终局 reward + trajectory **+ 每次任务的检索集 ID 与 provenance 父子边**（§4.3, `memq/service/memory_service.py:697-803`）；且**缺 F4 时 `compute_bellman_td_and_accumulate` 静默产出零边**→ 退化成 γ=0 单步 EMA 而**结果看起来仍然跑过了**。②**撤销一条论据**：早先"MemQ 在失败路径把 gold answer 喂进反思提示"**全文精读未能证实**，原为 `[A]` 级 → 已从 `docs/paper_positioning.md` 移除，在有人读 `memq/service/updater.py:208-222` 确认前不得引用。③**MemQ 无验收门**（ΔQ 无条件 flush，阈值是固定 config 常量，held-out 只用于报告不用于接受）→ 正面支撑卖点 B。另：适配成本 **6–8 文件 / 3–4k LOC**，且官方仓库按论文是 `jwliao-ai/MemQ`（用户下载自 `Xubqpanda/MemQ`，须核对是否同源）；仓库是 MemP/MemRL 合并基座（docstring 写 "Memp"、CLI 写 "MemRL"）。 |
+| 2026-09-15 23:15 | 审计方 | ⭐ **新架构原则（由 MemQ 逼出）：信息闭合必须可执行且 fail-closed。** F 阶梯回答"框架**能供给**什么"，需新增对称的一面回答"方法**要求**什么"（`required_feedback_level`/`required_channels`），审计器比较二者，`required ⊄ supplied` → **拒绝出结果或产出显式 `information_starved` 记录，绝不静默降级**。没有这条，跨方法"同一边界对比"不成立（你以为在 F2 比两个方法，其实一个已在内部空转）。实现成本极小但是论文贡献 3/4 的**合法性前提**。已写入 `docs/paper_positioning.md` §5.2.1。 |
+| 2026-09-15 23:18 | 审计方 | ⚠️⚠️ **M2 被自己的数据推翻，已修正（设计文档 §3.6.1）。** ①**按签名的原始方差在 n=58 下估计不出来**：签名=声明面→5 组(最大 24, 中位 9)；声明面×B0桶→11 组**0 个 ≥10 样本**(中位 6)；family→26 组最大 3。**签名粒度本身是架构约束**。②**更严重：方差单独不能当门槛**——`skill` 组 sd 最大(0.1180, 3.9× 于 `memory` 的 0.0306)，**但其均值也最大(+0.0463)**；"高方差→提高门槛"会砍掉唯一真正赚钱的组，**这是 §3.7 结论 2 那个 −0.0171 换个变量重犯**。**正确形式：门槛设在 Δ 的下置信界**（`mean − k·sd/√n > 0`）：`skill` LCB=+0.0011(接受)、`memory` LCB=−0.0118(拒绝)。每组只需 mean+sd 两个量，**n≈10–25 可算**。⚠️ 诚实边界：事后得出须前瞻验证；`skill` 是**贴地过线**；n=3 的组无法判定，需池化或层叠收缩。 |
+| 2026-09-15 23:40 | 审计方 | **三篇全文精读全部完成（子代理，全带页码/行号定位），整合判决写入 `docs/paper_positioning.md` §5.6。** **MemPro = 不可接（出局）**：更新器根本不在仓库里——select/edit/debug/evaluate 循环外包给外部 `codex` CLI（`scripts/run_evolution.py:41-52`，`shutil.which("codex")`），十个 agent 工具（LogReader/CodeEditor/DebugRunner/…）**只以名字存在于论文提示词 Fig.12-14，仓库全局 grep 零实现**；`registry/versions.json` 的 train/test score 全是 null，`runs/`、`analysis_notes/` 只有 `.gitkeep`；Launcher 只支持 LoCoMo。**EvolveMem = 唯一值得接的外部方法**：子代理**用 stub LLM 端到端实跑通 2 轮**并写出 `results/round_0/raw_results.jsonl`（真实现，34 py / 17.4k 行）；**有固定验收门** `acceptance_threshold=0.003`（`evolution.py:208`），拒绝即回退 best-so-far 并把**最近 12 次 ACCEPT/REJECT 尝试史**回灌进诊断提示（`evolution.py:566-577,613`）→ **正是卖点 B 的完美对造组（固定 δ vs 我们的校准下置信界）**；**不需要宿主插桩**（过程事件全自产），只需 `llm_call`+`initial_memories`+`qa_pairs`+grader → **F3，现有阶梯直接覆盖**。⚠️ 硬代价：门在**同一评测集**上比较（无独立验证集、无配对检验）→ **其报告增益部分是选择效应**；每轮 200 次带评分 QA 调用（15–20 min/sample）；跑 LoCoMo/MemBench/LongMemEval，**不跑 PAST-Bench**（需写 `BenchmarkAdapter` 或把消融搬到 LoCoMo）。**MemQ 本轮放弃**（需缺口 B + 3–4k LOC）。**另修正身份**：`SimpleMem` 与 `EvolveMem` **是两篇不同论文同一个仓库**（SimpleMem 是 EvolveMem 的参考文献 [13]，作者 6/7 重叠，EvolveMem 代码由 EvolveMem 作者本人 commit 进 SimpleMem 仓库）。 |
+| 2026-09-15 23:45 | 审计方 | ⭐⭐ **精读副产物，本轮最有价值的论文级证据：全领域都没有为自进化记账**（全部 `[V]`）。①**验收门的三种形态全都不校准**：AdaMem **无门**（提了就改）／MemQ **无门**（ΔQ 无条件 flush，阈值是固定 config 常量）／MemPro **无代码门**，只有提示词里的**定性判断、没有任何数字**（Fig.14 p.20）／EvolveMem **固定 δ=0.003**，在**同一评测集**上比较（`delta = overall_f1 - best_f1`，**无独立验证集、无配对检验**）→ **没有任何一个方法从历史证据校准门槛**。②**自进化的成本被系统性抹掉**：最极端的是 **MemPro 明确把演化调用排除在成本外**——"Token cost is computed over task-time inference only and **excludes offline evolution calls**"（A.5 p.13），而它恰恰是"把整个记忆系统当作可演化程序"的方法；其仓库用量统计函数 `make_usage_stats`/`approx_tokens_from_bytes` **定义了但从未被调用**，且 `best_versions/.../research_agent.py` 里该插桩**被删掉**（只剩孤儿 `_sum_usage_dicts`）。MemQ 论文**只字未提**成本（仅一句 `O(|Aj|·D)` 复杂度）。③**门在评测集上选** → 报告数字含选择效应。**这三条共同支撑卖点 B + 缺口 C，且每一条都有页码/行号可查**——比"框架/证据层"的定位有力得多。**新增可引用的方法学批评**：EvolveMem 的"同一评测集定门"是可写进论文的具体缺陷。 |
+| 2026-09-16 00:15 | 审计方 | ⚠️ **更正一条我自己上一条汇报里的错误**：我曾说"本地 `MemEvolve` 一个 Python 文件都没有"——**那是我把包含代码的目录排除掉了**。事实：仓库根只有 3 个 tracked 文件（LICENSE / README.md / .gitignore），但 **MemEvolve 的实现就在 `Flash-Searcher-main/` 里**——README:251 原文 "This work builds upon and adapts code from: **Flash-Searcher** ..."，且该目录含 `EvolveLab/`（统一记忆代码库，9,774 行）与 `MemEvolve/`（元演化核心，4,853 行，含 `core/auto_evolver.py`）。**所以 MemEvolve 源码确实在本地**，我最初的判断是对的，中间那句"没有代码"是错的。已把纠正指令发给正在核实的子代理。 |
+| 2026-09-16 00:20 | 审计方 | ✅ **缺口 C 的证据基础已补上：MemEvolve 的 Pareto 三目标确认为 `(accuracy, total_tokens, execution_time)`。** 定位：`MemEvolve/core/auto_evolver.py:623-679` `_pareto_select_top`，docstring 原文 "Primary objective: Task success rate (accuracy...); **Secondary objectives: Computational cost (total_tokens, lower is better), execution time (elapsed_time, lower is better)**"；`dominates()` 在 675-677 行对 tokens/time 用 `<=` 判优。且 `evolve_cli.py:677` 说明默认（非 Pareto）路径是 **"accuracy+token sorting"** → **成本在 MemEvolve 里是一等目标而非仅报告**。**结论：缺口 C（资源遥测）的正当性成立**（MemEvolve 独立要求 + 我们实测"全领域不记账"）。 |
+| 2026-09-16 00:25 | 审计方 | ⭐⭐ **战略级发现：F 阶梯有天然插入点，跨算子消融成本从"每方法数周"降到"一个适配器"。** `EvolveLab/base_memory.py:10` 定义公共接口 `BaseMemoryProvider`，只有 3 个方法（`provide_memory` / `take_in_memory` / `initialize`）；`EvolveLab/memory_types.py:102` 的 `TrajectoryData = {query, trajectory, result, metadata}` —— **字段恰好对应 F 档位**（只填 `result`=F1；再填 `trajectory`=F2；再往 `metadata` 放过程事件=F3）。而 `take_in_memory` 是**所有 provider 的唯一写入漏斗**。`MemoryType` 枚举里已实现 **14 个**记忆更新器（`memory_types.py:26-39`），provider 文件 296–1806 行不等（`lightweight` 1806 / `cerebra_fusion` 1601 / `memfactory` 976 / `agent_kb` 804 / `evolver` 687 / `memp` 507 / `expel` 447 / `mobilee` 409 / `skillweaver` 389 / `dynamic_cheatsheet` 364 / `voyager` 349 / `generative` 321 / `agent_workflow_memory` 318 / `dilu` 296）→ **LOC 量级说明是真实现**（子代理正在逐文件核实真伪）。**⇒ 一个适配器 = 受控反馈档下的 14 个算子。** ⚠️ **诚实限定**：这 14 个是**记忆架构**（检索/摄入策略），**不是 RSI 自进化方法**，只能支撑"反馈通道对多种记忆更新算子是否重要"，**不能替代 RSI 方法名册**。 |
+| 2026-09-16 00:28 | 审计方 | ⚠️ **定位修正（必须记住）：MemEvolve 的 `auto_evolver` 本身就是层 2 方法**——它演化的是**记忆系统规格本身**（用 `(accuracy, tokens, time)` Pareto 选优），即 campaign 级演化。**所以层 2 的卖点不能写成"campaign 级演化"（他们有了），只能写成"证据契约 + 校准 + fail-closed 信息闭合"。** 这与 §4.1 的诚实清单一致，但此前没有明确到"层 2 也被部分覆盖"这一层。 |
+| 2026-09-16 00:30 | 审计方 | **产出 `docs/layer2_architecture.md`（层 2 架构规格，新文件）**：§1 职责边界；§2 三个一等契约（`CampaignLedger` / `MemoryCreationProvenance` / `ResourceSample`，各附 dataclass 签名与 `[V]` 依据）；§3 **新原则：信息闭合必须可执行且 fail-closed**（含 `InformationRequirement` + `audit_information_closure` 签名；依据是 MemQ 缺 F4 时静默产零边）；§4 `AcceptanceRule` 接口 + 四个实现（NoGate / FixedThreshold / M1 / M2-LCB）；§5 **签名粒度受样本量约束**（campaign 必须跨 family 池化 → 这才是"层 2 是 campaign 层"的定量理由）；§6 更新日程是方法输出决策；§7 **F 阶梯插入点**；§8 与现有代码映射（标注哪些属主线区域须登记）；§9 五个未决。另把三份精读报告归档到 `docs/method_extractions/`，清理并 gitignore 子代理的原始论文文本（7MB）。**验收：`compileall` 通过、`tests/experiments` 70 passed。** |
+| 2026-09-16 01:20 | 审计方 | **用户纠偏（重要）：「L3 其实还没想好，也不一定核心卖点就是验收决策，可以把所有 RSI 方法跑完再决定」。** 我接受，并**确认这正是我自己刚犯的错**：我先前宣布「M2 按签名校准门槛是核心差异点」，**之后**才实现并回放，结果**它被我们自己的数据证伪**（接受 3/58、误杀 13 个有益、均值 +0.0011 vs 无门 +0.0219）。根因不是公式错而是样本量不足（n=24、sd=0.118，统计上无法断定该签名期望为正）。**已把全部文档降级为候选**：新增 `docs/l3_thesis_options.md`（判决表，权威）；`paper_positioning.md` Status 改为「候选论点；未锁定」并在开头指向判决表；`layer2_architecture.md` §4 把 M2 标为「已实现的反例」。 |
+| 2026-09-16 01:25 | 审计方 | ✅ **本轮实证资产（可复现，非一次性脚本）**：新增 `src/rsimem/campaign/acceptance.py`（`AcceptanceRule` 接口 + `NoGate`/`FixedThreshold`/`M1NoHeadroom`/`M2CalibratedLCB`，含 `uses_candidate_outcome` **可部署性标记**）与 `experiments/analysis/acceptance_replay.py`（冻结数据离线回放，**leave-one-out** 历史避免读到自己的结果）。**16 个新测试**。全量 pytest **903 passed**（基线 887 → +16）。 |
+| 2026-09-16 01:28 | 审计方 | ⭐ **回放的真正发现：量化了「在报告集上选」值多少钱。** 按可部署性重排：**可部署** = `M1` +0.0231（相对无门 +0.0012）、`M2` +0.0011（−0.0208，有害）；**不可部署**（必须先在报告集上测一次候选）= `fixed_threshold(0.003)` +0.0293（相对无门 **+0.0074**）。**「在报告集上选」这一项比唯一可部署的真实改进大 6 倍。** ⇒ 这给出了对 EvolveMem `δ=0.003` 固定门的**方法学批评且是我们自己算出来的**：它看起来有效主要来自在报告集上选择，而非决策更聪明。**这比「我们的校准门更好」更强也更诚实**，且不依赖任何我们自己的方法贡献。 |
+| 2026-09-16 01:30 | 审计方 | **L3 候选空间（6 个，全部开放）已写入判决表**：C1 验收决策（⚠️ 方法弱、发现有强）／**C2 证据供给（唯一纯输入侧，符合我们的不变量）**／C3 归因（Recuris 有覆盖，需差异化）／C4 日程预算（空白）／C5 跨 campaign 迁移（空白）／C6 纯仪器（四份实证已够撑一篇）。**判决实验优先级 E1 → E2 → E6**（都便宜且共同判决 C6/C2）；**E5 给 MemQ 补 provenance 边建议放弃**（3–4k LOC 换一个方法）；E4 待 E1 结果再评。**「把所有 RSI 方法跑完」的现实含义** = AdaMem + EvolveMem + MemEvolve 的 14 个算子（MemPro 不可能、MemQ 太贵、Recuris 需缺口 D、ALMA/MemCoE/Janus 无标识符）。 |
+| 2026-09-16 02:10 | 审计方 | **用户定调：消融先不跑，先实现主表里各方法"自己的"设置。** 输出 `docs/main_table_roster.md`（主表名册与可跑性判决）。**主表结构已核实**：`docs/current_experiment_results.md` 是 `Layer × Method` 表、列按记忆类别×Near/Far、PAST-Bench 26 family；现有 4 行 + **唯一空行 L2 `HermesNative + AdaMem`**。 |
+| 2026-09-16 02:12 | 审计方 | ⚠️ **决定性事实：没有一个外部方法原生跑 PAST-Bench**（全部 `[V]`）：MemEvolve=GAIA/xBench/WebWalkerQA；EvolveMem=LoCoMo/MemBench/LongMemEval；MemQ=LLAB/BFCL/LCB/MMMU/ERQA/GPQA；MemPro=LoCoMo；Recuris=τ²-Bench。**⇒ 每个外部方法进主表都要写 PAST-Bench adapter**，这决定所有成本估算。 |
+| 2026-09-16 02:15 | 审计方 | ✅ **MemEvolve 与 MemPro 的分水岭已找到 = 是否依赖外部编码 CLI。** MemPro 的编辑/调试循环外包给外部 `codex` 二进制（仓库零实现）→ **不可能**。**MemEvolve 自包含**：`SWEAgentValidator` 直接 `from minisweagent.agents.interactive import InteractiveAgent`（`MemEvolve/validators/swe_agent_validator.py:56`），`minisweagent` **已随仓库 vendored**；`grep shutil.which|codex|claude` 在 `MemEvolve/`+`EvolveLab/` **零命中** → **MemEvolve 可跑**。 |
+| 2026-09-16 02:18 | 审计方 | **名册分档**：一档 = 填补唯一的 L2 空行（`HermesNative + AdaMem`，**CLI 已就绪、零 adapter、~5h**）；二档 = MemEvolve（自包含、改规格、14 算子可复用，需实现一个 `BaseMemoryProvider`）或 EvolveMem（adapter 最便宜且有固定门 δ=0.003，但"QA 对 vs 多 episode family"语义跨度是真实风险）；三档 = Recuris（需缺口 D）、MemQ（缺口 B + 3–4k LOC，**放弃**）；不做 = MemPro（更新器不在仓库）、ALMA/MemCoE/Janus（无标识符）。**待拍板：① L0/L1/L2/L3 判定标准（EvolveLab provider 会写记忆，算 L1 还是 L2？）② 是否现在跑 L2 空行 ③ 二档选谁。** |
+| 2026-09-16 02:20 | 审计方 | **F1（outcome-only）视图已实现但按用户指示暂停使用**（消融不跑）。改动是**纯增量**：`AdaMemFeedbackView.OUTCOME_ONLY` + allowlist `{terminal_outcome}`；`admem_runtime.build_outcome_only_feedback`（只取 `grading_result` 的 `task_id`+`passed`，**刻意不带 `task_score`/`scores`/`failure_modes`**）；launcher 的 dry_run 分支按视图产出空载荷。**实测验证无泄漏**：F1 载荷不含轨迹、不含分数、不含 grader 内部；F2 不含 outcome；legacy/F3+ 仍 fail-closed。**全量 pytest 903 passed**（F1/F2/runtime/launcher 改动零回归）。**注意：未给 `AdaMemCondition` 加成员**——`admem_experiment.py:110,150` 会遍历该枚举并要求"每个 condition × 每个 replicate"，加成员会打挂既有校验；F 阶梯消融应作为**独立实验轴**而非旧协议的新臂。**另发现两个契约缺陷（记录待修）**：① `adapter_contracts.py` 的 `_FORBIDDEN_FEEDBACK_KEYS` 是**按键名**过滤，`scores`（复数）与裸数字 `0.5` 都能绕过（实测 `{"terminal_outcome": 0.5}` 与 `{"scores": ...}` 均被接受）→ 内容边界可被绕过；② 阶梯定义 `F2 = {terminal_outcome, trajectory}` **包含 outcome**，而我方生产视图 `TRAJECTORY_ONLY` **不含 outcome** → **`trajectory_only` 并不是阶梯上的 F2**，文档中"F2 = 纯轨迹"的表述与契约不一致。 |
+| 2026-09-16 03:05 | 审计方 | ⭐ **主表现在可由工具精确复现（goal item 5 的实质进展）。** 新增 `experiments/analysis/main_table.py` + `tests/experiments/test_main_table.py`（7 个测试，把论文表数值冻结为 fixture）。**验证：4 行 × 10 列 = 40 个单元格全部与 `docs/current_experiment_results.md` 逐位一致**（AllMemoryOff / HermesNative / Mem0Static / Mem0+AdaMem）。全量 pytest **910 passed**（903 → +7）。 |
+| 2026-09-16 03:08 | 审计方 | ⚠️⚠️ **复现时挖出两个会直接产出错误主表的坑（都已 fail-closed）**：①**聚合文件里现成的 `near.sd`/`far.sd` 字段用的是另一种口径**（跨 family 离散度），**不是**本表文档所述口径（3 个 replicate 均值的 sample SD）——直接读那些字段会得到错一位的 SD（Episodic Near 会得 `±0.0793` 而非 `±0.0065`）。**任何按字面读 artifact 汇总主表的做法都是错的。** ②`outputs/base_memory_formal_20260909/` 里**同一族聚合有两代命名，41 个文件对应 26 个 family**（短 slug `ep01-…` 与长 slug `ep01-prior-case-recall-…` 并存）；裸 `glob` 会把两代**混算**（正是 §3.3 禁止的跨代聚合）。裸 glob 实测 HermesNative 行有 **3 个 group 错**（Semantic 0.8837 vs 0.8818、Proactive 0.6851 vs 0.6888、Overall **0.6449 vs 0.6797**）。已改为按 family slug 精确选取，并把忽略的 **15 个陈旧文件**写进 `ignored_stale_aggregates` 字段。 |
+| 2026-09-16 03:10 | 审计方 | **另一个关键事实：任务 ID 命名不规则，距离不能从 ID 解析。** 实测 26 族里存在至少 6 种命名形态（`EP01_I04_eval_near` / `V2_F01_I04` / `FC02_I03b` / `PG01_EVAL_NEAR_1` / `SM01_EVAL_FAR_1` / `SE_FM1_I1`），**且 near/far 的区分方式各不相同**。权威映射只能取 `all_memory_off_result_ledger.json` 的 `transfer_distance`（60 个 evaluation task），已验证它对其余两套来源的 **451 处 task 引用零缺失**（HermesNative 91 + mem0 360）→ 作为 join 键。**规范源在 family config YAML 的 episode `transfer_distance` 字段**。 |
+| 2026-09-16 03:12 | 审计方 | 已把复现命令与两个坑写进 `docs/current_experiment_results.md`，并在原表下新增「复现」小节，使该表从**手工维护**转为**工具生成 + fixture 冻结**。**遗留（不影响当前复现）**：那 15 个陈旧聚合文件仍在原地；建议归档而不是删除（保留 provenance），但**需先确认没有别的 reader 在用短 slug 命名**。 |
+| 2026-09-16 04:00 | 审计方 | ⛔⛔ **决定性发现：goal item (4)「接入 1 个外部 RSI 方法」在剩余 ~25 天内不可达，建议正式 descope。** 核实运行时接缝后，我此前"实现一个 `BaseMemoryProvider` 即可"的估算是**低估**。**RSIMem 目前唯一的扩展点是一个文本策略钩子**：`benchmarks/past-bench/src/past_bench/runtime/adapters/hermes.py:1080-1081` 的 `agent._rsimem_native_semantic_extraction_prompt = binding.render_review_prompt()`；而 `writer` 被硬校验为 `hermes_native_memory_tool`（`hermes.py:1038-1039`），`semantic_writeback_mode` **只允许** `{"disabled","static"}`（`self_evolve.py:150-151`，另一值已退役）。另实测 **agent 包里没有任何记忆后端抽象**（`grep memory_backend\|MemoryBackend\|memory_provider\|MemoryProvider` over `benchmarks/past-bench/agents/hermes-agent/agent` → **空**）。 |
+| 2026-09-16 04:02 | 审计方 | **为什么这致命**：**AdaMem 能被接入，恰恰因为它的"策略"是一段文本**（`render_review_prompt()`），正好落在提示词钩子上。而 **MemEvolve（演化 Python 源码）/ MemQ（Q 值挂记忆条目）/ EvolveMem（42 字段检索配置）/ Recuris（记忆系统规格）全都需要代码/配置级接缝，而该接缝不存在**。接入 MemEvolve 的真实成本 = ①新增 writer 模式 `"provider"` 并改 `self_evolve.py` 校验链 + `hermes.py` 激活逻辑；②宿主侧加钩子把记忆读写路由到 `BaseMemoryProvider`；③MemEvolve 外层生成候选 provider 源码；④**每个候选都要在 PAST-Bench 跑一遍全 agent loop 评测**才能做 Pareto 选择。**⚠️ 且这给出论文的诚实边界：现阶段 RSIMem 只能承载提示词级 RSI 方法。**（按 §3.1.1 不变量，加接缝不违规——加通道 ≠ 限制输出——但那是工程量不是设计问题。） |
+| 2026-09-16 04:05 | 审计方 | **真实接缝下的三条路径已写入 `docs/main_table_roster.md` §3.1**：**D1（推荐）descope 外部方法**，论文以 AdaMem + 离线发现为主（成本 0）；D2 让 EvolveMem **独立跑在它自己的 LoCoMo/MemBench** 上做 replication（不进主表，弱但真实的第二数据点；只在 L3 出结果后有余量时才考虑）；D3 新增 provider 接缝（数周，不建议）。**主表唯一确定能加的新行回到 L2 `HermesNative + AdaMem`（5h，零 adapter）。** |
+| 2026-09-16 05:10 | 审计方 | ⚠️ **用户纠偏，我此前的 descope 结论撤回。** 用户指出：「接入其他方法的过程刚好可以把两层结构实现起来；其他暂时跑不了是因为我们根本没尝试适配他们；第一层甚至只有两个 component」——**三点全部成立**。我错在把"我们还没造接缝"当成"接不了"。**核实第一层真实状态**（`component_policy.py:296-305`）：`extraction` 可更新（两条路线）；`persistence` mem0-flat 可更新、**hermes-native 只读**（`native_persistence_policy_hook_unavailable`）；**`organization`/`retrieval`/`exposure`/`use` 只有 thin 声明**（`observation_only_policy_hook_unavailable`）；`:178` 明说 "only extraction and persistence have fixed policy contracts" → **原生路线上真正可更新的 component 只有 1 个**。**但四个 thin 的"操作空间"与"证据字段"已经写好**（`_THIN_COMPONENT_OPERATIONS` / `_THIN_EVIDENCE_FIELDS`）→ **接缝是"已画好但没接线"**，提升为可更新 = 契约 + capability 翻转 + 一个运行时 hook。**这不是额外开销，就是框架实现本身。** |
+| 2026-09-16 05:15 | 审计方 | ⭐ **由此得到正确的接入映射（`docs/main_table_roster.md` §3.0.1），并发现一个高杠杆点**：**EvolveMem 与 EvolveLab 的 14 个算子需要的是同一对 component —— `retrieval` + `exposure`。做一次，解锁 15 个方法。** 其余映射：AdaMem→extraction（已有）；MemQ→persistence（原生只读）+ 缺口 B provenance 边；Recuris→organization + 缺口 D `CampaignLedger`；MemEvolve→四组件全开 + provider 接缝。**且 `retrieval`/`exposure` 的 hook 比 `extraction` 更容易**——它们是**数据级**的（一个配置 dict、一个选择决策），不像抽取那样要改 agent 行为；EvolveMem 本身就证明了这点（它的整个"架构"是一个 42 字段 config dict）。**接入顺序已改为按解锁面排序**：① 补 L2 空行 ② `retrieval`+`exposure` hook（解锁 15 个）③ persistence+缺口B（MemQ）④ organization+缺口D（Recuris）⑤ MemEvolve。**仍不做**：MemPro（更新器不在仓库）、ALMA/MemCoE/Janus（无标识符）。 |
+| 2026-09-16 06:00 | 审计方 | ✅ **用户拍板最终名册与主表结构**：RSI 方法 = **AdaMem / MemQ / Recuris / MemEvolve 四个**；主表 = no memory(1) + native memory(1) + 四个方法(4) + 我们的方法×4(4) = **10 行**。已写入 `docs/main_table_roster.md` §7。旧 mem0 路线的两行（`Mem0Static` / `Mem0+AdaMem`）不在新表内，但冻结数据保留。 |
+| 2026-09-16 06:02 | 审计方 | ⚠️ **由 10 行结构强制推出的新架构要求（重要）**：要让 4 个 L3 行存在，**每个方法适配器必须同时暴露两个可替换槽位** —— ①更新算子（挂到某个 component policy）+ ②**验收决策（挂成可替换的 `AcceptanceRule`）**。②是新要求，因为 L3 行 = "同一方法、只换验收决策"，意味着**方法自带的门必须能被摘掉**。各方法自带门与摘除难度：AdaMem **无门** 🟢 / MemQ **无门** 🟢 / Recuris 固定 bootstrap+`reg_cap` 🟡 / MemEvolve 无阈值配对比较 + 固定判据冒烟门 🟠（两处都要换）。**必须在适配时就设计成可摘，不能事后再拆——否则 L3 行做不出来。** |
+| 2026-09-16 06:05 | 审计方 | **成本分布（诚实提示）**：AdaMem 🟢 0（已通）／MemQ 🟡 中（`persistence` policy + 缺口 B provenance 边）／Recuris 🟡 中（`organization` hook + 缺口 D `CampaignLedger`）／**MemEvolve 🔴 大**——它是唯一形状不同的：演化**代码**，需要"生成候选 → 评测候选 → 选择"的外层循环 + provider 接缝 + 四组件全开，而其余三个只需把更新算子插进一个 component 槽位。**建议前三个作为承诺集（8 行），MemEvolve 作为 reach 目标（凑满 10 行）。** |
+| 2026-09-16 06:40 | 审计方 | ✅ **用户定案：暂缓 MemEvolve，承诺前三个（AdaMem / MemQ / Recuris），并要一份两轨清单。** 产出 **`docs/execution_checklist_20260916.md`**（当前计划，权威）：**轨 A = 跑 AdaMem**（A0 前置→A1 冻结 manifest→A2 物化+闸门校验→A3 正式跑 ~5h→A4 契约校验→A5 聚合→A6 填主表，每步带命令与判据）；**轨 B = 架构完善**（B1 把 4 个 thin component 提升为可更新，**B1.1+B1.2 retrieval+exposure 优先**因为一次解锁 15 个方法；B2 layer 2 五个契约；B3 词汇表统一；B4 三个方法适配器）。**主表目标改为 8 行**（MemEvolve 暂缓后）。已在 `docs/implementation_handoff_checklist.md` 顶部加取代声明，明确其 §2/§3/§4/§5/§7.1 **仍然有效**，被取代的只是 §6/§7.3/§8。 |
+| 2026-09-16 06:45 | 审计方 | **清单中明确了几条硬约束供执行方遵守**：①输入侧收窄不干预输出（§3.1.1），且**新增 component hook 不违规**（加通道 ≠ 限制输出）；②两代 artifact 不得混算（已知两处：`trajectory_only` vs `full_trajectory`；`outputs/base_memory_formal_20260909/` 的 41 文件对 26 family 两代聚合）；③不得改变 `request_digest`；④**每个适配器必须暴露两个可替换槽位**且门的可摘性**必须在适配时设计**；⑤验收 = 全量 pytest（**当前 910 passed**）+ `compileall` + `git diff --check`。另在排期里写了关键提醒：**瓶颈是写作不是算力**（历史同类跑 4.3h），第 4 周才动笔太晚 → 建议第 1 周起就把实证写成论文素材。 |
+| 2026-09-16 06:48 | 审计方 | **轨 A 的一个执行风险已写入清单**：manifest 会记录 `code_revision`，聚合会强制它一致，因此**跑动中不得修改 `experiments/adamem/*` 或 `src/rsimem/**`**（并发 Agent 改代码会导致各 batch revision 不一致 → 聚合 fail-closed）。当前工作树为 `dirty`，可跑但不适合作为论文冻结 revision，A0 要求先与主线确认没有在途的实验代码改动。**中断是安全的**：已有 accepted `batch_result.json` 的 batch 会被跳过。 |
+| 2026-09-16 07:20 | 审计方 | ✅ **轨 A 的 A1+A2 已在真实 26-family manifest 上跑通（provider-free）。** A1 冻结 manifest：digest `89e0be8f…`，26 family / 2 条件 / 3 replicate，revision `06835ad`（**dirty**）；`audit-manifest` accepted。A2 物化：**156 identities，8.7 秒**；`verify` 返回 **`accepted: true`、`gated_b2_run_count: 0`、`declared_metadata_abstentions: 0`**（与旧世代的 `78 gated / 57 abstentions` 形成双向对照）。产物 `outputs/hermes_native_adamem_formal_20260916_06835ad_preflight/`（8.0MB，`outputs/` 已在 `.gitignore:194`）。**⚠️ 这是 preflight 不是正式 run**——冻结时工作树 dirty，不构成可引用 revision；**正式 A1 必须在代码冻结后重做**。A0 已核实：最近 2 小时改动全是我自己的，主线未在途改实验代码。 |
+| 2026-09-16 07:25 | 审计方 | ⚠️ **执行中挖出一个 provenance 缺陷：revision 校验是循环的。** 链路：`formal_manifest.code_revision` → `run_formal_suite` → `run_replicate_batch(code_revision=...)`（`replicate_batch.py:64` 是**入参而非计算值**）→ `run_manifest.json`；聚合 `_run_record` 只比较 `run_manifest["code_revision"] != formal_manifest["code_revision"]`——**拿 manifest 与它自己传下去的值比，从不与实时 git 状态比**。后果：**dirty tree 与跑动中改代码都检测不到**；我们声称的 fail-closed provenance 在这条边上**是信任而非校验**。**建议修法（不破坏冻结 artifact）**：**新增** `observed_code_revision`，在 batch 启动时实时读 git 写入，聚合校验它、保留 `code_revision` 为"声明值"，不一致即判 provenance 失败。**归属**：`experiments/adamem/*` + `experiments/replicate_batch.py` 属主线区域，动前须登记。已写入 `docs/execution_checklist_20260916.md` §A0.1。 |
+| 2026-09-16 07:50 | 审计方 | ⚠️ **用户反馈：清单里看不到"具体要做的内容"在哪。** 两个原因，都已修：①**文档太多（8 份）分不清权威**——已在 `docs/execution_checklist_20260916.md` 顶部加**文档地图**，逐份标明权威范围；②**Track B 只写了"补哪个 component"，没写"具体补什么"**——已补 **§B1.1/B1.2 可实现级规格**。 |
+| 2026-09-16 07:55 | 审计方 | ⭐ **B1.1/B1.2 规格的关键发现：retrieval/exposure 的接缝在 `src/rsimem/hosts/hermes/hermes_integration.py`，且证据钩子已存在、只缺 policy 钩子**（正好对应 thin 声明的 `policy_hook=False, evidence_hook=True`）。现状：`_native_semantic`(`:272`) **全量注入无 top-k**；`_native_episodic`(`:285`) 有真检索（SQLite FTS5 + `bm25()`，`ORDER BY rank_score` `:300`）；procedural(`:1010-1070`) 有 `all_ids`→`selected`。三处**都已发 `candidate_artifact_ids`/`selected_artifact_ids` 证据**，与 `_THIN_EVIDENCE_FIELDS[RETRIEVAL]` 一致。**⚠️ 另发现当前缺的一环：`ComponentPolicy` 只有 `allowed_operations`，没有参数载荷**（extraction 的策略体在 `hermes_adamem_policy.py` 的提示词里）→ retrieval/exposure 需要各自的**内容安全参数体**（`RetrievalPolicyBody` / `ExposurePolicyBody`）。 |
+| 2026-09-16 07:58 | 审计方 | ⭐ **并发现 EvolveMem 的 42 字段 θ 正好映射到这两个 component**：`k_sem/k_kw/k_str`→`retrieval.QUERY` 的 top-k；`fusion`+`{w_v}`→`retrieval.ROUTE`；`max_context`/`B_ctx`→`exposure.SELECT` 的注入预算；`answer_style`/verification→`exposure.RENDER`。**⇒ 这两个 hook 做完，EvolveMem 只差"把 θ 序列化成一个 policy artifact"，且同时解锁 EvolveLab 的 14 个算子。** 规格已含 5 组测试要求（动作空间 reject / content-safe reject / 钩子真生效 / **无 policy 时 == 现状的回归保护** / capability 翻转）。 |
+| 2026-09-16 08:20 | 审计方 | ⚠️ **用户指出：我一直没「派单」。确实如此** —— 此前只在本文件追加 Log、并写了多份计划文档，但**协议里没有派单节，另一个 Agent 不会自动去读审计方的计划文档**。已在本文件**顶部新增 §0 派单**（审计方 → 主线），这是当前唯一的待办清单：**W0** 提交当前工作区（W1 的前置，因为 manifest 需干净 revision）/ **W1** 跑 AdaMem（轨 A，产出主表 L2 行，含 CLI 入口与全部注意事项）/ **W2** `retrieval`+`exposure` policy hook（轨 B，解锁面最大：EvolveMem + EvolveLab 14 算子）/ **W3（可选）** 修循环 revision 校验。每条都给了「参考文档 / 涉及文件 / 验收判据 / 注意」，并附「明确不做」与「不可违反」。 |
+| 2026-09-16 08:22 | 审计方 | **派单的分工依据**：W1/W2/W3 全部落在**主线的活动区**（`experiments/adamem/*`、`src/rsimem/hosts/hermes/*`、`src/rsimem/memory/component_*.py`、`experiments/replicate_batch.py`），所以派给主线是正确的，审计方不改这些文件。**顺序理由**：W0 先提交 → W1 的 manifest 才记录到干净 revision，其数值才能进论文；W2 会改 `hermes_integration.py`，若先做则 W1 的 revision 立刻被取代，所以 W1 排在 W2 前。（W2 的规格已含"无 policy 时 == 现状"的回归保护，所以二者语义上不冲突，只是 revision 稳定性考虑。） |

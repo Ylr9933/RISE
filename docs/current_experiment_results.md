@@ -20,3 +20,33 @@ replicate 纳入的 evaluation task 数。空白条件尚未运行。
 Sources: `outputs/all_memory_off_formal_20260911/`,
 `outputs/base_memory_formal_20260909/`, and
 `outputs/adamem_mem0_full_trajectory_26family_20260912/provider_runs/validation_aggregate.json`.
+
+## 复现（2026-09-16 起）
+
+本表的**每一行**都由工具生成，不再手工维护。全部 4 行 × 10 列（40 个单元格）
+已逐一验证与上表**精确一致**（`tests/experiments/test_main_table.py` 把上表数值冻结为
+fixture，任何漂移都会失败）：
+
+```bash
+.venv/bin/python -m experiments.analysis.main_table \
+    --ledger outputs/all_memory_off_formal_20260911/all_memory_off_result_ledger.json \
+    --hermes-native-root outputs/base_memory_formal_20260909 \
+    --adamem-aggregate outputs/adamem_mem0_full_trajectory_26family_20260912/provider_runs/validation_aggregate.json \
+    --markdown
+```
+
+**复现时踩到的两个坑（都会给出错的表，已由工具 fail-closed 挡住）**：
+
+1. **聚合文件里现成的 `near.sd` / `far.sd` 字段用的是另一种口径**（跨 family 的离散度），
+   **不是**本表文档所述的口径（三个 replicate 均值的 sample SD）。直接读那些字段会得到
+   错一位的 SD（如 Episodic Near 会得 `±0.0793` 而非 `±0.0065`）。**本表数值必须按
+   文档口径从 per-task 分数重算。**
+2. `outputs/base_memory_formal_20260909/` 里**同一族聚合有两代命名，41 个文件对应 26 个 family**
+   （短 slug `ep01-…` 与长 slug `ep01-prior-case-recall-…` 并存）。裸 `glob` 会把两代
+   **混算**（正是 §3.3 禁止的跨代聚合）。工具改为按 family slug 精确选取，并把忽略的
+   **15 个陈旧文件**列在 `ignored_stale_aggregates` 里。
+
+⚠️ **任务 ID 命名不规则**（`EP01_I04_eval_near` / `V2_F01_I04` / `FC02_I03b` /
+`PG01_EVAL_NEAR_1` …），**距离不能从 ID 解析**。权威映射取
+`all_memory_off_result_ledger.json` 的 `transfer_distance`（60 个 evaluation task），
+它对其余两套来源的 **451 处 task 引用零缺失**，因此作为 join 键。

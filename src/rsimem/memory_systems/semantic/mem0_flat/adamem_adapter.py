@@ -72,10 +72,16 @@ class AdaMemFeedbackView(StrEnum):
 
     ``FULL_TRAJECTORY`` is retained read-only for artifacts frozen before
     2026-09-15.  It is never produced by new runs.
+
+    ``OUTCOME_ONLY`` is the bottom rung of the feedback ladder: the updater sees
+    only the terminal outcome of the prefix episodes -- which tasks passed and
+    which failed -- and nothing about how the agent behaved.  Together with
+    ``TRAJECTORY_ONLY`` it forms the controlled feedback-channel ablation.
     """
 
     TRAJECTORY_ONLY = "trajectory_only"
     FULL_TRAJECTORY = "full_trajectory"
+    OUTCOME_ONLY = "outcome_only"
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +261,11 @@ def build_feedback_request(
     allowed = {
         AdaMemFeedbackView.TRAJECTORY_ONLY: {
             "messages", "tool_calls", "visible_output",
+        },
+        # The ladder's F1 rung.  Deliberately NOT the raw grading payload: only
+        # pass/fail identity survives, so no grader internals ride along.
+        AdaMemFeedbackView.OUTCOME_ONLY: {
+            "terminal_outcome",
         },
         # Read-only compatibility for requests frozen before 2026-09-15.
         AdaMemFeedbackView.FULL_TRAJECTORY: {

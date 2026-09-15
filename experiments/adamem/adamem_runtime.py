@@ -179,23 +179,69 @@ def materialize_static_manifest(source: Mapping[str, object]) -> dict[str, objec
     return document
 
 
+def _graded_outcomes(trace_paths: Sequence[Path]) -> list[dict[str, object]]:
+    """Read only the terminal verdict of each graded episode.
+
+    The probe deliberately keeps just the task identity and the pass/fail bit.
+    The grader's own per-dimension numbers and any free-text failure detail stay
+    out: an outcome-only arm must not smuggle grader internals through a field
+    name the key-based content guard does not list.
+    """
+    outcomes: list[dict[str, object]] = []
+    for path in trace_paths:
+        for raw in path.read_text(encoding="utf-8").splitlines():
+            event = json.loads(raw)
+            if not isinstance(event, Mapping) or event.get("type") != "grading_result":
+                continue
+            passed = event.get("passed")
+            if not isinstance(passed, bool):
+                raise ValueError("grading result must declare a boolean pass verdict")
+            task_id = event.get("task_id")
+            if not isinstance(task_id, str) or not task_id:
+                raise ValueError("grading result must carry a task identity")
+            outcomes.append({"task_id": task_id, "passed": passed})
+    if not outcomes:
+        raise ValueError("outcome-only feedback requires at least one graded episode")
+    return outcomes
+
+
+def build_outcome_only_feedback(*, trace_paths: Sequence[Path]) -> dict[str, object]:
+    """Terminal outcome only -- the F1 rung of the feedback ladder."""
+    outcomes = _graded_outcomes(trace_paths)
+    passed = sum(1 for item in outcomes if item["passed"])
+    result: dict[str, object] = {
+        "terminal_outcome": {
+            "graded_episode_count": len(outcomes),
+            "passed_count": passed,
+            "failed_count": len(outcomes) - passed,
+            "outcomes": outcomes,
+        }
+    }
+    _assert_content_safe(result)
+    return result
+
+
 def build_pure_process_feedback(
     *, feedback_view: AdaMemFeedbackView, trace_paths: Sequence[Path],
 ) -> dict[str, object]:
-    """Collect only the model-visible task execution as updater feedback.
+    """Collect the feedback an updater receives for one view.
 
-    The updater must see only what it would have seen running the task itself:
-    RSIMem instrumentation (memory operations, hook events, state summaries) is
+    ``TRAJECTORY_ONLY`` yields only the model-visible task execution: RSIMem
+    instrumentation (memory operations, hook events, state summaries) is
     deliberately excluded, so that narrowing the input stays the single variable
-    under test.
+    under test.  ``OUTCOME_ONLY`` is its counterpart on the feedback ladder --
+    the same episodes reduced to pass/fail identity and nothing about behaviour.
 
-    PAST's grader appends a ``grading_result`` event to the same trace.  It is
-    intentionally skipped before any feedback object is constructed.
+    PAST's grader appends a ``grading_result`` event to the same trace.  The
+    trajectory view skips it before any feedback object is constructed; the
+    outcome view consumes nothing else.
     """
 
     view = AdaMemFeedbackView(feedback_view)
+    if view is AdaMemFeedbackView.OUTCOME_ONLY:
+        return build_outcome_only_feedback(trace_paths=trace_paths)
     if view is not AdaMemFeedbackView.TRAJECTORY_ONLY:
-        raise ValueError("only trajectory_only feedback may be produced")
+        raise ValueError("only trajectory_only and outcome_only feedback may be produced")
     messages: list[dict[str, object]] = []
     tool_calls: list[dict[str, object]] = []
     visible_output: list[str] = []
@@ -255,7 +301,7 @@ class AdaMemPolicyReceipt:
         _require_identifier(self.candidate_policy_version, "AdaMem candidate policy version")
         if self.feedback_view is not None:
             object.__setattr__(self, "feedback_view", AdaMemFeedbackView(self.feedback_view))
-        if self.outcome not in {"updated", "no_update", "static", "not_applicable"}:
+        if self.outcome not in {"updated", "no_update", "static"}:
             raise ValueError("AdaMem policy receipt outcome is invalid")
         if self.activation not in {"activated", "retained"}:
             raise ValueError("AdaMem policy receipt activation is invalid")
@@ -275,13 +321,15 @@ class AdaMemPolicyReceipt:
     def static(cls, *, split: AdaMemTrajectorySplit, policy: AdaMemPolicy) -> "AdaMemPolicyReceipt":
         return cls(split.split_id, None, policy.version, policy.version, None, None, "static", "updater_disabled", "retained")
 
-    @classmethod
-    def not_applicable(cls, *, split: AdaMemTrajectorySplit, policy: AdaMemPolicy) -> "AdaMemPolicyReceipt":
-        """Record a declared surface mismatch without synthesizing a policy patch."""
-        return cls(
-            split.split_id, None, policy.version, policy.version, None, None,
-            "not_applicable", "semantic_extraction_surface_unavailable", "retained",
-        )
+    # There is deliberately no ``not_applicable`` receipt here.  AdaMem has no
+    # capability-based reason to abstain, so the only way this experiment could
+    # produce one is by reading benchmark-declared task metadata
+    # (``expected_persistence_signal``) and suppressing the update because the
+    # family "was not designed" for semantic memory.  That is an intervention on
+    # the method's output decision, which the framework must never make: RSIMem
+    # narrows what a method can *see*, not what it is allowed to *do*.
+    # Measured on the frozen 26-family set, that gate cost -0.0171 while the
+    # families it skipped carried essentially all of the method's benefit.
 
     def payload(self) -> dict[str, object]:
         return {
@@ -296,6 +344,7 @@ class AdaMemPolicyReceipt:
 
 
 __all__ = [
-    "AdaMemPolicyReceipt", "AdaMemTrajectorySplit", "SCHEMA", "build_pure_process_feedback",
-    "materialize_phase_manifest", "materialize_static_manifest", "split_family_manifest",
+    "AdaMemPolicyReceipt", "AdaMemTrajectorySplit", "SCHEMA", "build_outcome_only_feedback",
+    "build_pure_process_feedback", "materialize_phase_manifest", "materialize_static_manifest",
+    "split_family_manifest",
 ]

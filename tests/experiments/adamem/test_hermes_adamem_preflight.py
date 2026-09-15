@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from experiments.adamem.hermes_native_smoke_audit import audit_native_batch
 from experiments.adamem.hermes_adamem_preflight import build_preflight, render_report
 
@@ -54,7 +56,8 @@ def test_native_batch_audit_requires_binding_and_complete_usage(tmp_path) -> Non
     assert report["binding_receipts"] == 3
 
 
-def test_native_batch_audit_accepts_uniform_not_applicable_receipts(tmp_path) -> None:
+def test_native_batch_audit_rejects_declared_metadata_abstention(tmp_path) -> None:
+    """A declared-metadata abstention is an output-side intervention, not a valid outcome."""
     run_ids = ["run.one", "run.two", "run.three"]
     (tmp_path / "batch_manifest.json").write_text(json.dumps({
         "condition": "HermesNative + AdaMem", "run_ids": run_ids,
@@ -83,6 +86,5 @@ def test_native_batch_audit_accepts_uniform_not_applicable_receipts(tmp_path) ->
             (phase_root / "sequence_results.json").write_text(json.dumps({
                 "episodes": [{"token_usage": {"model_usage_complete": True}}],
             }))
-    report = audit_native_batch(tmp_path, expected_condition="HermesNative + AdaMem")
-    assert report["accepted"] is True
-    assert report["binding_receipts"] == 0
+    with pytest.raises(ValueError, match="benchmark-declared task metadata"):
+        audit_native_batch(tmp_path, expected_condition="HermesNative + AdaMem")

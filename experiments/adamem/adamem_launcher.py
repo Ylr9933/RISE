@@ -61,21 +61,33 @@ def _trace_paths(root: Path) -> list[Path]:
     )
 
 
-def _native_semantic_extraction_applicable(source: Mapping[str, object]) -> bool:
-    """Whether the frozen family exposes the native semantic memory surface."""
+def _declared_persistence_surfaces(source: Mapping[str, object]) -> tuple[tuple[str, ...], bool]:
+    """Benchmark-declared persistence surfaces for a family, as a pure label.
+
+    ``expected_persistence_signal`` describes *how the task was designed*, not
+    what the method under test is capable of.  It is recorded so that outcomes
+    can be attributed after the fact, and it must never decide whether an
+    update may be attempted: RSIMem narrows what a method can *see*, never what
+    it is allowed to *do*.  Any inapplicability a method reports has to come
+    from its own capability registry instead.
+
+    For the same reason this never raises on a missing or partial declaration:
+    letting benchmark metadata abort a run would be just another output-side
+    gate.  Completeness is reported alongside the values instead.
+
+    Returns the sorted declared surfaces and whether every episode declared one.
+    """
     episodes = source.get("episodes")
     if not isinstance(episodes, list) or not episodes:
         raise ValueError("AdaMem source sequence requires episodes")
-    signals = {
+    declared = [
         item.get("expected_persistence_signal")
         for item in episodes if isinstance(item, Mapping)
-    }
-    if not signals or not all(isinstance(signal, str) and signal for signal in signals):
-        raise ValueError("AdaMem family must declare persistence signals")
-    # Mixed/proactive families may intentionally expose more than one native
-    # surface. A semantic extraction patch must abstain for the whole family
-    # instead of selecting one surface implicitly.
-    return signals == {"memory"}
+    ]
+    complete = bool(declared) and all(
+        isinstance(signal, str) and signal for signal in declared
+    )
+    return tuple(sorted({signal for signal in declared if isinstance(signal, str) and signal})), complete
 
 
 def _require_accepted_phase(root: Path) -> None:
@@ -243,9 +255,7 @@ def run_trajectory(
     )
     post_cutover = episodes[cutover_index + 1:] if cutover_index is not None else []
     has_post_update_learning = any(item.get("bucket") == "learn" for item in post_cutover)
-    native_semantic_applicable = (
-        not native_hermes or _native_semantic_extraction_applicable(source)
-    )
+    declared_surfaces, declared_surfaces_complete = _declared_persistence_surfaces(source)
     split = split_family_manifest(
         source, cutover_label=cutover_label,
         require_post_update_learning=(
@@ -280,7 +290,10 @@ def run_trajectory(
         "policy_update_space": "versioned_semantic_extraction_policy_only",
         "mem0_backend": "hermes-native-semantic-v1" if native_hermes else "mem0-flat-hermes-v1",
         "method_id": "hermes-native" if native_hermes else "mem0-flat",
-        "native_semantic_extraction_applicable": native_semantic_applicable,
+        "declared_persistence_surfaces": list(declared_surfaces),
+        "declared_persistence_surfaces_complete": declared_surfaces_complete,
+        "declared_surface_is_semantic_only": declared_surfaces == ("memory",),
+        "output_decision_gate": "none",
         "surface_policy": RuntimeSurfacePolicy.from_hermes_flags(
             memory_enabled=True,
             user_profile_enabled=True,
@@ -355,17 +368,22 @@ def run_trajectory(
 
     feedback_view = feedback_view_for_condition(condition)
     policy = policy_root
-    if native_hermes and not native_semantic_applicable:
-        receipt = AdaMemPolicyReceipt.not_applicable(split=split, policy=policy_root)
-    elif feedback_view is None:
+    # Every condition that declares a feedback view gets a real update attempt.
+    # The family's declared persistence surface is recorded, never enforced.
+    if feedback_view is None:
         receipt = AdaMemPolicyReceipt.static(split=split, policy=policy_root)
     else:
         if dry_run:
-            feedback = {
-                "messages": [],
-                "tool_calls": [],
-                "visible_output": [],
-            }
+            feedback = (
+                {
+                    "terminal_outcome": {
+                        "graded_episode_count": 0, "passed_count": 0,
+                        "failed_count": 0, "outcomes": [],
+                    }
+                }
+                if feedback_view is AdaMemFeedbackView.OUTCOME_ONLY
+                else {"messages": [], "tool_calls": [], "visible_output": []}
+            )
         else:
             feedback = build_pure_process_feedback(
                 feedback_view=feedback_view, trace_paths=_trace_paths(prefix_root),
@@ -405,15 +423,7 @@ def run_trajectory(
     policy_file = run_root / "policies" / "policy_active.json"
     _write_json(policy_file, policy.payload())
     policy_updated = receipt.outcome == "updated"
-    if native_hermes and not native_semantic_applicable:
-        _write_json(run_root / "policy_binding.json", {
-            "binding_source": "not_applicable",
-            "component": "extraction",
-            "memory_kind": "semantic",
-            "adamem_policy_applied": False,
-            "reason_code": receipt.reason_code,
-        })
-    elif not policy_updated and not native_hermes:
+    if not policy_updated and not native_hermes:
         _write_json(run_root / "policy_binding.json", {
             "binding_source": "mem0-flat-root",
             "policy_version": "root-v1",
@@ -456,11 +466,7 @@ def run_trajectory(
                 past_bin=past_bin, past_root=past_root, sequence=suffix_manifest_file,
                 trace_dir=suffix_root, config=config, registry=registry, model=base_model,
                 base_url=base_url,
-                policy_path=(
-                    policy_file
-                    if (policy_updated or (native_hermes and native_semantic_applicable))
-                    else None
-                ),
+                policy_path=(policy_file if (policy_updated or native_hermes) else None),
                 port_offset=port_offset,
                 state_dir=run_root / run.state_directory / "suffix",
                 hermes_home_dir=run_root / "hermes_home" / "suffix",
