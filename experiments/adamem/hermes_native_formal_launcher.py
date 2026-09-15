@@ -18,6 +18,22 @@ def _batch_id(index: int, family_id: str, condition: AdaMemCondition) -> str:
     return f"{index:02d}-{family_id.lower()}-{condition.value.lower()}-hermes-native-formal"
 
 
+def _record_failure(
+    *, progress: dict[str, object], output_root: Path, family_id: str,
+    condition: str, batch_root: Path | None, error: Exception,
+) -> None:
+    """Persist a terminal, provenance-preserving stop instead of stale progress."""
+    progress.update({
+        "status": "failed",
+        "failed_family": family_id,
+        "failed_condition": condition,
+        "failure_type": type(error).__name__,
+        "failure_message": str(error),
+        "failed_batch_root": str(batch_root.resolve()) if batch_root else None,
+    })
+    write(output_root / "formal_progress.json", progress)
+
+
 def run_formal_suite(
     *, manifest_path: Path, output_root: Path, past_bin: Path, past_root: Path,
     config: Path, registry: Path, api_key: str | None,
@@ -39,25 +55,39 @@ def run_formal_suite(
         for condition, label in ((AdaMemCondition.MEM0_STATIC, "HermesNative_static"), (AdaMemCondition.ADAMEM_FULL_TRAJECTORY, "HermesNative + AdaMem")):
             batch_id = _batch_id(index, family_id, condition)
             root = output_root / batch_id
-            if (root / "batch_result.json").is_file():
-                result = json.loads((root / "batch_result.json").read_text(encoding="utf-8"))
+            try:
+                if (root / "batch_result.json").is_file():
+                    result = json.loads((root / "batch_result.json").read_text(encoding="utf-8"))
+                    if result.get("accepted") is not True:
+                        raise ValueError(f"existing native formal batch is not accepted: {family_id}/{label}")
+                else:
+                    result = run_replicate_batch(
+                        source_sequence=Path(str(family["config"])), family_id=family_id,
+                        condition=condition, output_root=output_root, past_bin=past_bin,
+                        past_root=past_root, config=config, registry=registry,
+                        base_url=str(manifest["base_url"]), api_key=api_key, batch_id=batch_id,
+                        cutover_label=str(family["cutover_label"]),
+                        base_model=str(manifest["base_model"]), meta_agent_model=str(manifest["meta_agent_model"]),
+                        max_workers=1, code_revision=code_revision, native_hermes=True,
+                        condition_label=label,
+                    )
                 if result.get("accepted") is not True:
-                    raise ValueError(f"existing native formal batch is not accepted: {family_id}/{label}")
-            else:
-                result = run_replicate_batch(
-                    source_sequence=Path(str(family["config"])), family_id=family_id,
-                    condition=condition, output_root=output_root, past_bin=past_bin,
-                    past_root=past_root, config=config, registry=registry,
-                    base_url=str(manifest["base_url"]), api_key=api_key, batch_id=batch_id,
-                    cutover_label=str(family["cutover_label"]),
-                    base_model=str(manifest["base_model"]), meta_agent_model=str(manifest["meta_agent_model"]),
-                    max_workers=1, code_revision=code_revision, native_hermes=True,
-                    condition_label=label,
+                    raise ValueError(f"native formal batch failed: {family_id}/{label}")
+            except Exception as exc:
+                _record_failure(
+                    progress=progress, output_root=output_root, family_id=family_id,
+                    condition=label, batch_root=root, error=exc,
                 )
-            if result.get("accepted") is not True:
-                raise ValueError(f"native formal batch failed: {family_id}/{label}")
+                raise
             roots[label] = root
-        audit = audit_matched_native_family(family_id=family_id, b0_root=roots["HermesNative_static"], b2_root=roots["HermesNative + AdaMem"])
+        try:
+            audit = audit_matched_native_family(family_id=family_id, b0_root=roots["HermesNative_static"], b2_root=roots["HermesNative + AdaMem"])
+        except Exception as exc:
+            _record_failure(
+                progress=progress, output_root=output_root, family_id=family_id,
+                condition="matched_audit", batch_root=None, error=exc,
+            )
+            raise
         write(output_root / f"{index:02d}-{family_id.lower()}-matched-audit.json", audit)
         progress["families"].append({"family_id": family_id, "accepted": True, "b0": str(roots["HermesNative_static"]), "b2": str(roots["HermesNative + AdaMem"])})
         write(output_root / "formal_progress.json", progress)
