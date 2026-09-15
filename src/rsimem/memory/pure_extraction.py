@@ -1509,11 +1509,11 @@ class PureExtractionSourceProjector:
         from .executor import MutationExecutionStatus
         from .ingestion import InternalMemoryAction, MemoryIngestStatus
         from .live_writeback import ExtractionRuntimeBinding, StaticSemanticBoundaryResult
-        from ..memory_systems.static_writeback.policy import Mem0FlatSemanticPolicy
+        from ..memory_systems.static_writeback.policy import StaticSemanticPolicy
 
         if not isinstance(boundary, StaticSemanticBoundaryResult):
             raise TypeError("pure extraction projector boundary has the wrong type")
-        if not isinstance(policy, Mem0FlatSemanticPolicy):
+        if not isinstance(policy, StaticSemanticPolicy):
             raise TypeError("pure extraction projector policy has the wrong type")
         if not isinstance(runtime_binding, ExtractionRuntimeBinding):
             raise TypeError("pure extraction projector runtime binding has the wrong type")

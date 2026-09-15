@@ -23,14 +23,14 @@ from rsimem.memory.prompt_components import (
     PromptComponentArtifact,
 )
 from rsimem.memory_systems.static_writeback import (
-    MEM0_FLAT_EXTRACTION_MAX_BODY_CHARS,
-    MEM0_FLAT_EXTRACTION_SLOT,
-    MEM0_FLAT_EXTRACTION_SLOT_ID,
+    STATIC_WRITEBACK_EXTRACTION_MAX_BODY_CHARS,
+    STATIC_WRITEBACK_EXTRACTION_SLOT,
+    STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
     POLICY_FACT_EXTRACTION_FROZEN_WRAPPER,
     POLICY_FACT_EXTRACTION_ROOT_BODY,
     FakeCompletionClient,
-    Mem0FlatPromptAdapter,
-    Mem0FlatSemanticPolicy,
+    StaticPromptAdapter,
+    StaticSemanticPolicy,
     compile_policy_fact_extraction_template,
 )
 
@@ -42,7 +42,7 @@ EXPECTED_ROOT_COMPONENT_ID = (
 
 class _FakeExtractionArtifactLoader:
     def load(self, artifact: ExtractionPromptPolicyArtifact) -> tuple[str, str]:
-        component = artifact.to_prompt_component(MEM0_FLAT_EXTRACTION_SLOT)
+        component = artifact.to_prompt_component(STATIC_WRITEBACK_EXTRACTION_SLOT)
         rendered = POLICY_FACT_EXTRACTION_FROZEN_WRAPPER.replace(
             "$policy_body",
             component.policy_body,
@@ -68,12 +68,12 @@ def _generation_provenance() -> ExtractionGenerationProvenance:
 
 
 def _bound_policy(
-    adapter: Mem0FlatPromptAdapter,
+    adapter: StaticPromptAdapter,
     registry: PromptAdapterRegistry,
     artifact: PromptComponentArtifact,
 ):
-    fingerprint = registry.bind(MEM0_FLAT_EXTRACTION_SLOT_ID, artifact)
-    policy = Mem0FlatSemanticPolicy(
+    fingerprint = registry.bind(STATIC_WRITEBACK_EXTRACTION_SLOT_ID, artifact)
+    policy = StaticSemanticPolicy(
         FakeCompletionClient({}),
         fact_prompt=adapter.bound_template(fingerprint),
         extraction_binding=fingerprint,
@@ -82,13 +82,13 @@ def _bound_policy(
 
 
 def test_mem0_adapter_binds_root_and_independent_extraction_replacement() -> None:
-    adapter = Mem0FlatPromptAdapter()
+    adapter = StaticPromptAdapter()
     registry = PromptAdapterRegistry()
     registry.register(adapter)
-    root = registry.root_artifact(MEM0_FLAT_EXTRACTION_SLOT_ID)
+    root = registry.root_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT_ID)
     root_binding, root_policy = _bound_policy(adapter, registry, root)
     child = PromptComponentArtifact.create(
-        slot=MEM0_FLAT_EXTRACTION_SLOT,
+        slot=STATIC_WRITEBACK_EXTRACTION_SLOT,
         version="candidate-v2",
         policy_body=(
             "Extract stable user-provided preferences, facts, and constraints. "
@@ -115,50 +115,50 @@ def test_mem0_adapter_binds_root_and_independent_extraction_replacement() -> Non
 
 
 def test_mem0_adapter_requires_registration_slot_and_actual_bound_template() -> None:
-    adapter = Mem0FlatPromptAdapter()
+    adapter = StaticPromptAdapter()
     registry = PromptAdapterRegistry()
     with pytest.raises(KeyError, match="unregistered prompt slot"):
-        registry.root_artifact(MEM0_FLAT_EXTRACTION_SLOT_ID)
+        registry.root_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT_ID)
     registry.register(adapter)
-    root = registry.root_artifact(MEM0_FLAT_EXTRACTION_SLOT_ID)
+    root = registry.root_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT_ID)
     with pytest.raises(KeyError, match="unregistered prompt slot"):
         registry.bind("python.module:POLICY_FACT_EXTRACTION_PROMPT", root)
     with pytest.raises(ValueError, match="artifact ID mismatch"):
         registry.bind(
-            MEM0_FLAT_EXTRACTION_SLOT_ID,
+            STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
             replace(root, source_provenance="python.module:source-only"),
         )
 
-    registry.bind(MEM0_FLAT_EXTRACTION_SLOT_ID, root)
-    other_adapter = Mem0FlatPromptAdapter()
+    registry.bind(STATIC_WRITEBACK_EXTRACTION_SLOT_ID, root)
+    other_adapter = StaticPromptAdapter()
     other_registry = PromptAdapterRegistry()
     other_registry.register(other_adapter)
     child = PromptComponentArtifact.create(
-        slot=MEM0_FLAT_EXTRACTION_SLOT,
+        slot=STATIC_WRITEBACK_EXTRACTION_SLOT,
         version="other-v2",
         policy_body="Extract stable facts only.",
         parent_artifact_id=root.artifact_id,
     )
-    wrong_binding = other_registry.bind(MEM0_FLAT_EXTRACTION_SLOT_ID, child)
+    wrong_binding = other_registry.bind(STATIC_WRITEBACK_EXTRACTION_SLOT_ID, child)
     with pytest.raises(KeyError, match="binding is not active"):
         adapter.bound_template(wrong_binding)
 
 
 def test_mem0_policy_rejects_unbound_or_mismatched_extraction_fingerprint() -> None:
-    adapter = Mem0FlatPromptAdapter()
+    adapter = StaticPromptAdapter()
     registry = PromptAdapterRegistry()
     registry.register(adapter)
-    root = registry.root_artifact(MEM0_FLAT_EXTRACTION_SLOT_ID)
-    binding = registry.bind(MEM0_FLAT_EXTRACTION_SLOT_ID, root)
+    root = registry.root_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT_ID)
+    binding = registry.bind(STATIC_WRITEBACK_EXTRACTION_SLOT_ID, root)
     template = adapter.bound_template(binding)
 
     with pytest.raises(ValueError, match="does not match fact prompt"):
-        Mem0FlatSemanticPolicy(
+        StaticSemanticPolicy(
             FakeCompletionClient({}),
             extraction_binding=binding,
         )
     with pytest.raises(ValueError, match="does not match fact prompt"):
-        Mem0FlatSemanticPolicy(
+        StaticSemanticPolicy(
             FakeCompletionClient({}),
             fact_prompt=replace(template, binding_fingerprint=None),
             extraction_binding=binding,
@@ -166,14 +166,14 @@ def test_mem0_policy_rejects_unbound_or_mismatched_extraction_fingerprint() -> N
 
 
 def test_mem0_adapter_exports_reloadable_exact_root_policy() -> None:
-    adapter = Mem0FlatPromptAdapter()
-    root_component = adapter.root_artifact(MEM0_FLAT_EXTRACTION_SLOT_ID)
+    adapter = StaticPromptAdapter()
+    root_component = adapter.root_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT_ID)
     root_policy = adapter.export_root_policy_artifact(
-        MEM0_FLAT_EXTRACTION_SLOT_ID
+        STATIC_WRITEBACK_EXTRACTION_SLOT_ID
     )
 
     assert root_policy.compiled_body == POLICY_FACT_EXTRACTION_ROOT_BODY
-    assert root_policy.max_body_chars == MEM0_FLAT_EXTRACTION_MAX_BODY_CHARS
+    assert root_policy.max_body_chars == STATIC_WRITEBACK_EXTRACTION_MAX_BODY_CHARS
     assert tuple(rule.rule_id for rule in root_policy.spec.rules) == (
         "durable-candidates",
         "future-useful-scope",
@@ -193,7 +193,7 @@ def test_mem0_adapter_exports_reloadable_exact_root_policy() -> None:
         serialize_extraction_prompt_artifact(root_policy)
     ))
     fingerprint = adapter.bind_policy_artifact(
-        MEM0_FLAT_EXTRACTION_SLOT_ID,
+        STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
         loaded,
     )
     assert fingerprint.artifact_id == EXPECTED_ROOT_COMPONENT_ID
@@ -207,8 +207,8 @@ def test_mem0_adapter_exports_reloadable_exact_root_policy() -> None:
 
 
 def test_mem0_adapter_binds_rich_child_without_changing_frozen_components() -> None:
-    adapter = Mem0FlatPromptAdapter()
-    root = adapter.export_root_policy_artifact(MEM0_FLAT_EXTRACTION_SLOT_ID)
+    adapter = StaticPromptAdapter()
+    root = adapter.export_root_policy_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT_ID)
     child = ExtractionPromptPolicyArtifact.create_child(
         parent=root,
         policy_version="candidate-v2",
@@ -226,19 +226,19 @@ def test_mem0_adapter_binds_rich_child_without_changing_frozen_components() -> N
     )
 
     root_binding = adapter.bind_policy_artifact(
-        MEM0_FLAT_EXTRACTION_SLOT_ID,
+        STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
         root,
     )
     child_binding = adapter.bind_policy_artifact(
-        MEM0_FLAT_EXTRACTION_SLOT_ID,
+        STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
         child,
     )
-    root_policy = Mem0FlatSemanticPolicy(
+    root_policy = StaticSemanticPolicy(
         FakeCompletionClient({}),
         fact_prompt=adapter.bound_template(root_binding),
         extraction_binding=root_binding,
     )
-    child_policy = Mem0FlatSemanticPolicy(
+    child_policy = StaticSemanticPolicy(
         FakeCompletionClient({}),
         fact_prompt=adapter.bound_template(child_binding),
         extraction_binding=child_binding,
@@ -257,8 +257,8 @@ def test_mem0_adapter_binds_rich_child_without_changing_frozen_components() -> N
 
 
 def test_mem0_root_durability_rule_cannot_be_replaced() -> None:
-    root = Mem0FlatPromptAdapter().export_root_policy_artifact(
-        MEM0_FLAT_EXTRACTION_SLOT_ID
+    root = StaticPromptAdapter().export_root_policy_artifact(
+        STATIC_WRITEBACK_EXTRACTION_SLOT_ID
     )
     with pytest.raises(ValueError, match="protected"):
         ExtractionPromptPolicyArtifact.create_child(
@@ -278,8 +278,8 @@ def test_mem0_root_durability_rule_cannot_be_replaced() -> None:
 
 
 def test_mem0_active_child_renders_identically_after_store_restart(tmp_path) -> None:
-    adapter = Mem0FlatPromptAdapter()
-    root = adapter.export_root_policy_artifact(MEM0_FLAT_EXTRACTION_SLOT_ID)
+    adapter = StaticPromptAdapter()
+    root = adapter.export_root_policy_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT_ID)
     child = ExtractionPromptPolicyArtifact.create_child(
         parent=root,
         policy_version="candidate-restart-v2",
@@ -298,7 +298,7 @@ def test_mem0_active_child_renders_identically_after_store_restart(tmp_path) -> 
     store = JsonExtractionPolicyStore(
         store_path,
         trusted_root=root,
-        slot=MEM0_FLAT_EXTRACTION_SLOT,
+        slot=STATIC_WRITEBACK_EXTRACTION_SLOT,
     )
     store.register(child)
     store.transition(
@@ -308,7 +308,7 @@ def test_mem0_active_child_renders_identically_after_store_restart(tmp_path) -> 
         reason_code="validation_passed",
     )
     before_binding = adapter.bind_policy_artifact(
-        MEM0_FLAT_EXTRACTION_SLOT_ID,
+        STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
         child,
     )
     before_template = adapter.bound_template(before_binding)
@@ -316,11 +316,11 @@ def test_mem0_active_child_renders_identically_after_store_restart(tmp_path) -> 
     restarted_store = JsonExtractionPolicyStore(
         store_path,
         trusted_root=root,
-        slot=MEM0_FLAT_EXTRACTION_SLOT,
+        slot=STATIC_WRITEBACK_EXTRACTION_SLOT,
     )
-    restarted_adapter = Mem0FlatPromptAdapter()
+    restarted_adapter = StaticPromptAdapter()
     after_binding = restarted_adapter.bind_policy_artifact(
-        MEM0_FLAT_EXTRACTION_SLOT_ID,
+        STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
         restarted_store.active_or_root(),
     )
     after_template = restarted_adapter.bound_template(after_binding)
@@ -333,17 +333,17 @@ def test_mem0_active_child_renders_identically_after_store_restart(tmp_path) -> 
 
 
 def test_mem0_policy_artifact_bridge_fails_closed_on_contract_drift() -> None:
-    adapter = Mem0FlatPromptAdapter()
-    root = adapter.export_root_policy_artifact(MEM0_FLAT_EXTRACTION_SLOT_ID)
+    adapter = StaticPromptAdapter()
+    root = adapter.export_root_policy_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT_ID)
     wrong_slot = replace(
-        MEM0_FLAT_EXTRACTION_SLOT,
+        STATIC_WRITEBACK_EXTRACTION_SLOT,
         frozen_wrapper_digest="9" * 64,
     )
     wrong_artifact = ExtractionPromptPolicyArtifact.create_root(
         slot=wrong_slot,
         policy_version="root-v1",
         spec=root.spec,
-        max_body_chars=MEM0_FLAT_EXTRACTION_MAX_BODY_CHARS,
+        max_body_chars=STATIC_WRITEBACK_EXTRACTION_MAX_BODY_CHARS,
         source_provenance="fixture-wrong-wrapper",
     )
 
@@ -351,11 +351,11 @@ def test_mem0_policy_artifact_bridge_fails_closed_on_contract_drift() -> None:
         adapter.export_root_policy_artifact("other.semantic.extraction")
     with pytest.raises(ValueError, match="runtime slot"):
         adapter.bind_policy_artifact(
-            MEM0_FLAT_EXTRACTION_SLOT_ID,
+            STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
             wrong_artifact,
         )
     with pytest.raises(TypeError, match="wrong type"):
         adapter.bind_policy_artifact(
-            MEM0_FLAT_EXTRACTION_SLOT_ID,
-            adapter.root_artifact(MEM0_FLAT_EXTRACTION_SLOT_ID),  # type: ignore[arg-type]
+            STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
+            adapter.root_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT_ID),  # type: ignore[arg-type]
         )

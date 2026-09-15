@@ -21,7 +21,7 @@ from rsimem.hosts.hermes.runtime import build_past_environment
 
 from rsimem.memory_systems.adamem.adapter import (
     AdaMemPolicy,
-    bind_to_mem0_flat,
+    bind_to_static_writeback,
     resolve_feedback_channels,
     update_policy,
 )
@@ -447,7 +447,7 @@ def run_trajectory(
                 "adamem_policy_applied": True,
             })
         else:
-            binding = bind_to_mem0_flat(policy)
+            binding = bind_to_static_writeback(policy)
             _write_json(run_root / "policy_binding.json", {
                 "binding_source": "adamem",
                 "policy_version": binding.policy_version,

@@ -57,7 +57,7 @@ def test_memory_systems_are_organised_by_system_not_by_memory_kind() -> None:
     taxonomy the project retired -- so the layout is asserted, not just imports.
     """
     from rsimem.memory.contracts import MemoryKind
-    from rsimem.memory_systems.registry import HERMES_NATIVE_CAPABILITY, MEM0_FLAT_CAPABILITY
+    from rsimem.memory_systems.registry import HERMES_NATIVE_CAPABILITY, STATIC_WRITEBACK_CAPABILITY
 
     for relative in (
         "memory_systems/registry.py",
@@ -72,7 +72,7 @@ def test_memory_systems_are_organised_by_system_not_by_memory_kind() -> None:
             f"memory_systems/{kind_directory}/ reintroduces memory kind as an "
             "organising principle; declare it as capability data instead"
         )
-    assert MEM0_FLAT_CAPABILITY.memory_kinds == (MemoryKind.SEMANTIC,)
+    assert STATIC_WRITEBACK_CAPABILITY.memory_kinds == (MemoryKind.SEMANTIC,)
     assert HERMES_NATIVE_CAPABILITY.supports(MemoryKind.SEMANTIC)
     assert HERMES_NATIVE_CAPABILITY.supports(MemoryKind.EPISODIC)
     assert HERMES_NATIVE_CAPABILITY.supports(MemoryKind.PROCEDURAL)

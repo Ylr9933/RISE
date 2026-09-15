@@ -82,7 +82,7 @@ from rsimem.memory.use_attribution import (
     resolve_memory_use,
 )
 from rsimem.memory.adaptive_policy import AdaptiveParameterName
-from rsimem.memory.adaptive_mem0_binding import TrustedAdaptiveMem0Parameter
+from rsimem.memory.adaptive_static_binding import TrustedAdaptiveParameter
 from rsimem.memory_systems.static_writeback import (
     FakeCompletionClient,
     POLICY_FACT_EXTRACTION_PROMPT,

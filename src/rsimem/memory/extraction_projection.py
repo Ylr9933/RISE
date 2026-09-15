@@ -35,7 +35,7 @@ from .live_writeback import ExtractionRuntimeBinding, StaticSemanticBoundaryResu
 from .prompt_components import SemanticPolicyManifest
 from ..memory_systems.static_writeback.policy import (
     ExtractionInvocationFingerprint,
-    Mem0FlatSemanticPolicy,
+    StaticSemanticPolicy,
 )
 
 
@@ -912,7 +912,7 @@ class JsonLiveExtractionFeedbackRecordLog:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
-class Mem0FlatExtractionSourceProjector:
+class StaticExtractionSourceProjector:
     """Build content-free source evidence from the actual policy and executor trace."""
 
     def __init__(self, registry: FeedbackContractRegistry | None = None) -> None:
@@ -921,7 +921,7 @@ class Mem0FlatExtractionSourceProjector:
     def project(
         self,
         boundary: StaticSemanticBoundaryResult,
-        policy: Mem0FlatSemanticPolicy,
+        policy: StaticSemanticPolicy,
         *,
         family_id: str,
         available_semantic_keys: tuple[str, ...],
@@ -1039,7 +1039,7 @@ class Mem0FlatExtractionSourceProjector:
     def project_record(
         self,
         boundary: StaticSemanticBoundaryResult,
-        policy: Mem0FlatSemanticPolicy,
+        policy: StaticSemanticPolicy,
         runtime_binding: ExtractionRuntimeBinding,
         *,
         family_id: str,

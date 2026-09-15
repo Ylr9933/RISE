@@ -28,11 +28,11 @@ from .prompts import (
 )
 
 
-MEM0_FLAT_PROMPT_ADAPTER_ID = "mem0-flat-prompt-adapter-v1"
-MEM0_FLAT_EXTRACTION_SLOT_ID = "mem0-flat.semantic.extraction"
-MEM0_FLAT_EXTRACTION_MAX_BODY_CHARS = 8_000
-MEM0_FLAT_EXTRACTION_ROOT_POLICY_VERSION = "root-v1"
-MEM0_FLAT_EXTRACTION_ROOT_SOURCE = "pinned-membase-mem0-root"
+STATIC_WRITEBACK_PROMPT_ADAPTER_ID = "mem0-flat-prompt-adapter-v1"
+STATIC_WRITEBACK_EXTRACTION_SLOT_ID = "mem0-flat.semantic.extraction"
+STATIC_WRITEBACK_EXTRACTION_MAX_BODY_CHARS = 8_000
+STATIC_WRITEBACK_EXTRACTION_ROOT_POLICY_VERSION = "root-v1"
+STATIC_WRITEBACK_EXTRACTION_ROOT_SOURCE = "pinned-membase-mem0-root"
 
 
 def _schema_digest(name: str) -> str:
@@ -40,15 +40,15 @@ def _schema_digest(name: str) -> str:
     return content_digest(record[name])
 
 
-MEM0_FLAT_EXTRACTION_SLOT = PromptSlotDescriptor(
-    slot_id=MEM0_FLAT_EXTRACTION_SLOT_ID,
+STATIC_WRITEBACK_EXTRACTION_SLOT = PromptSlotDescriptor(
+    slot_id=STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
     memory_kind=MemoryKind.SEMANTIC,
     policy_stage=PromptPolicyStage.EXTRACTION,
     input_schema_digest=_schema_digest("input_schema"),
     output_schema_digest=_schema_digest("output_schema"),
     frozen_wrapper_digest=text_digest(POLICY_FACT_EXTRACTION_FROZEN_WRAPPER),
     model_profile=POLICY_FACT_EXTRACTION_PROMPT.artifact.model_profile,
-    owner_adapter_id=MEM0_FLAT_PROMPT_ADAPTER_ID,
+    owner_adapter_id=STATIC_WRITEBACK_PROMPT_ADAPTER_ID,
     required_placeholders=tuple(sorted((
         "exit_evidence",
         "policy_body",
@@ -77,24 +77,24 @@ def _root_policy_spec() -> ExtractionPolicySpec:
     ))
 
 
-class Mem0FlatPromptAdapter(MemoryPromptAdapter):
-    adapter_id = MEM0_FLAT_PROMPT_ADAPTER_ID
+class StaticPromptAdapter(MemoryPromptAdapter):
+    adapter_id = STATIC_WRITEBACK_PROMPT_ADAPTER_ID
 
     def __init__(self) -> None:
         self._root_policy = ExtractionPromptPolicyArtifact.create_root(
-            slot=MEM0_FLAT_EXTRACTION_SLOT,
-            policy_version=MEM0_FLAT_EXTRACTION_ROOT_POLICY_VERSION,
+            slot=STATIC_WRITEBACK_EXTRACTION_SLOT,
+            policy_version=STATIC_WRITEBACK_EXTRACTION_ROOT_POLICY_VERSION,
             spec=_root_policy_spec(),
-            max_body_chars=MEM0_FLAT_EXTRACTION_MAX_BODY_CHARS,
-            source_provenance=MEM0_FLAT_EXTRACTION_ROOT_SOURCE,
+            max_body_chars=STATIC_WRITEBACK_EXTRACTION_MAX_BODY_CHARS,
+            source_provenance=STATIC_WRITEBACK_EXTRACTION_ROOT_SOURCE,
         )
         self._root = self._root_policy.to_prompt_component(
-            MEM0_FLAT_EXTRACTION_SLOT
+            STATIC_WRITEBACK_EXTRACTION_SLOT
         )
         self._templates: dict[str, PromptTemplate] = {}
 
     def list_slots(self) -> tuple[PromptSlotDescriptor, ...]:
-        return (MEM0_FLAT_EXTRACTION_SLOT,)
+        return (STATIC_WRITEBACK_EXTRACTION_SLOT,)
 
     def root_artifact(self, slot_id: str) -> PromptComponentArtifact:
         self._require_slot(slot_id)
@@ -115,7 +115,7 @@ class Mem0FlatPromptAdapter(MemoryPromptAdapter):
         self._require_slot(slot_id)
         if not isinstance(artifact, ExtractionPromptPolicyArtifact):
             raise TypeError("Mem0-flat extraction policy artifact has the wrong type")
-        component = artifact.to_prompt_component(MEM0_FLAT_EXTRACTION_SLOT)
+        component = artifact.to_prompt_component(STATIC_WRITEBACK_EXTRACTION_SLOT)
         return self.bind(slot_id, component)
 
     def validate_replacement(
@@ -128,9 +128,9 @@ class Mem0FlatPromptAdapter(MemoryPromptAdapter):
             raise ValueError("Mem0-flat prompt artifact belongs to another slot")
         if artifact.owner_adapter_id != self.adapter_id:
             raise ValueError("Mem0-flat prompt artifact owner differs")
-        if artifact.slot_contract_digest != MEM0_FLAT_EXTRACTION_SLOT.contract_digest:
+        if artifact.slot_contract_digest != STATIC_WRITEBACK_EXTRACTION_SLOT.contract_digest:
             raise ValueError("Mem0-flat prompt artifact contract differs")
-        if len(artifact.policy_body) > MEM0_FLAT_EXTRACTION_MAX_BODY_CHARS:
+        if len(artifact.policy_body) > STATIC_WRITEBACK_EXTRACTION_MAX_BODY_CHARS:
             raise ValueError("Mem0-flat extraction policy body is oversized")
         compile_policy_fact_extraction_template(artifact.policy_body)
 
@@ -152,7 +152,7 @@ class Mem0FlatPromptAdapter(MemoryPromptAdapter):
         fingerprint = PromptBindingFingerprint.create(
             adapter_id=self.adapter_id,
             slot_id=slot_id,
-            slot_contract_digest=MEM0_FLAT_EXTRACTION_SLOT.contract_digest,
+            slot_contract_digest=STATIC_WRITEBACK_EXTRACTION_SLOT.contract_digest,
             artifact_id=artifact.artifact_id,
             artifact_body_digest=artifact.body_digest,
             rendered_template_digest=prompt_artifact.template_digest,
@@ -180,5 +180,5 @@ class Mem0FlatPromptAdapter(MemoryPromptAdapter):
 
     @staticmethod
     def _require_slot(slot_id: str) -> None:
-        if slot_id != MEM0_FLAT_EXTRACTION_SLOT_ID:
+        if slot_id != STATIC_WRITEBACK_EXTRACTION_SLOT_ID:
             raise KeyError(f"unknown Mem0-flat prompt slot: {slot_id}")

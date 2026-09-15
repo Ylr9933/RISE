@@ -24,8 +24,8 @@ from rsimem.memory.operation_graph import (
     materialize_operation_graph,
 )
 from rsimem.memory.utility import (
-    MEM0_CONSOLIDATION_UPDATE_PARAMETER_ID,
-    MEM0_UTILITY_PARAMETER_IDS,
+    CONSOLIDATION_UPDATE_PARAMETER_ID,
+    UTILITY_PARAMETER_IDS,
     UtilityTarget,
 )
 from rsimem.memory.attribution import DeterministicFirstAttributor, FailureCategory
@@ -38,13 +38,13 @@ from rsimem.memory.validation import (
 from rsimem.memory_systems.static_writeback import (
     FACT_EXTRACTION_PROMPT,
     INTERNAL_OPERATION_PROMPT,
-    MEM0_FLAT_POLICY_SCHEMA_VERSION,
+    STATIC_WRITEBACK_POLICY_SCHEMA_VERSION,
     FakeCompletionClient,
     FlatRetrievalConfig,
     FlatSemanticCandidateReader,
-    Mem0FlatSemanticPolicy,
-    FrozenMem0UtilityConfig,
-    FrozenMem0UtilityGate,
+    StaticSemanticPolicy,
+    FrozenUtilityConfig,
+    FrozenUtilityGate,
     build_validation_candidate,
 )
 from rsimem.memory.utility import (
@@ -120,7 +120,7 @@ def _setup(
     if operation is not None:
         responses[INTERNAL_OPERATION_PROMPT.artifact.prompt_id] = operation
     client = FakeCompletionClient(responses, usage=usage)
-    policy = Mem0FlatSemanticPolicy(
+    policy = StaticSemanticPolicy(
         client,
         operation_recorder=operation_recorder,
         utility_gate=utility_gate,
@@ -159,7 +159,7 @@ def _provenance(result, request, operation_index=0):
 
 
 def test_sm01_fact_extraction_generates_minimal_add_candidate(tmp_path) -> None:
-    assert MEM0_FLAT_POLICY_SCHEMA_VERSION == 1
+    assert STATIC_WRITEBACK_POLICY_SCHEMA_VERSION == 1
     (
         backend,
         _,
@@ -242,7 +242,7 @@ def test_flat_retrieval_contract_is_restart_stable_and_revision_bound(tmp_path) 
 def test_frozen_utility_gate_preserves_cadence_and_accepts_high_utility_add(
     tmp_path,
 ) -> None:
-    gate = FrozenMem0UtilityGate()
+    gate = FrozenUtilityGate()
     setup = _setup(
         tmp_path,
         operation=_operation_response(InternalMemoryAction.ADD, use_candidate=False),
@@ -264,7 +264,7 @@ def test_frozen_utility_gate_preserves_cadence_and_accepts_high_utility_add(
 
 
 def test_frozen_utility_gate_defers_low_utility_without_skipping_prompts(tmp_path) -> None:
-    gate = FrozenMem0UtilityGate()
+    gate = FrozenUtilityGate()
     setup = _setup(
         tmp_path,
         operation=_operation_response(InternalMemoryAction.ADD, use_candidate=False),
@@ -301,7 +301,7 @@ def test_frozen_utility_gate_defers_low_utility_without_skipping_prompts(tmp_pat
 
 
 def test_frozen_utility_gate_ranks_related_with_shared_objective(tmp_path) -> None:
-    gate = FrozenMem0UtilityGate()
+    gate = FrozenUtilityGate()
     high = "Always use TSV with four columns."
     medium = "Always use CSV with four columns."
     low = "Always " + " ".join(f"unrelated{index}" for index in range(10))
@@ -349,7 +349,7 @@ def test_frozen_utility_gate_ranks_related_with_shared_objective(tmp_path) -> No
 
 
 def test_frozen_utility_gate_replay_is_deterministic_and_content_free(tmp_path) -> None:
-    gate = FrozenMem0UtilityGate()
+    gate = FrozenUtilityGate()
     setup = _setup(
         tmp_path,
         entries=("Always use CSV with four columns.",),
@@ -376,7 +376,7 @@ def test_operation_graph_binds_stable_runtime_owned_utility_parameters(
     setup = _setup(
         tmp_path,
         operation=_operation_response(InternalMemoryAction.ADD, use_candidate=False),
-        utility_gate=FrozenMem0UtilityGate(),
+        utility_gate=FrozenUtilityGate(),
         operation_recorder=AtomicOperationRecorder(log),
     )
     setup[-1].ingest(setup[5], setup[6])
@@ -387,38 +387,38 @@ def test_operation_graph_binds_stable_runtime_owned_utility_parameters(
         if artifact.kind == ArtifactKind.POLICY_PARAMETER
     }
     expected = {
-        *MEM0_UTILITY_PARAMETER_IDS.values(),
-        MEM0_CONSOLIDATION_UPDATE_PARAMETER_ID,
+        *UTILITY_PARAMETER_IDS.values(),
+        CONSOLIDATION_UPDATE_PARAMETER_ID,
     }
     assert expected.issubset(parameters)
     assert all(parameters[value].provenance_ref == value for value in expected)
     by_kind = {operation.kind: operation for operation in graph.operations}
-    assert MEM0_UTILITY_PARAMETER_IDS[UtilityTarget.GENERATION] in (
+    assert UTILITY_PARAMETER_IDS[UtilityTarget.GENERATION] in (
         by_kind[OperationKind.FACT_EXTRACTION].input_artifact_ids
     )
-    assert MEM0_UTILITY_PARAMETER_IDS[UtilityTarget.RETRIEVAL] in (
+    assert UTILITY_PARAMETER_IDS[UtilityTarget.RETRIEVAL] in (
         by_kind[OperationKind.RELATED_MEMORY_RETRIEVAL].input_artifact_ids
     )
     decision_inputs = by_kind[
         OperationKind.INTERNAL_OPERATION_DECISION
     ].input_artifact_ids
-    assert MEM0_UTILITY_PARAMETER_IDS[UtilityTarget.INTERNAL_OPERATION] in (
+    assert UTILITY_PARAMETER_IDS[UtilityTarget.INTERNAL_OPERATION] in (
         decision_inputs
     )
-    assert MEM0_CONSOLIDATION_UPDATE_PARAMETER_ID in decision_inputs
+    assert CONSOLIDATION_UPDATE_PARAMETER_ID in decision_inputs
 
 
 def test_utility_policy_version_does_not_change_route_or_invocation_count(tmp_path) -> None:
     first = _setup(
         tmp_path / "first",
         operation=_operation_response(InternalMemoryAction.ADD, use_candidate=False),
-        utility_gate=FrozenMem0UtilityGate(),
+        utility_gate=FrozenUtilityGate(),
         policy_version="static-policy-a",
     )
     second = _setup(
         tmp_path / "second",
         operation=_operation_response(InternalMemoryAction.ADD, use_candidate=False),
-        utility_gate=FrozenMem0UtilityGate(),
+        utility_gate=FrozenUtilityGate(),
         policy_version="static-policy-b",
     )
     first_result = first[-1].ingest(first[5], first[6])
@@ -433,16 +433,16 @@ def test_utility_policy_version_does_not_change_route_or_invocation_count(tmp_pa
     threshold = _setup(
         tmp_path / "threshold",
         operation=_operation_response(InternalMemoryAction.ADD, use_candidate=False),
-        utility_gate=FrozenMem0UtilityGate(
+        utility_gate=FrozenUtilityGate(
             policy=StaticUtilityPolicy(accept_threshold=0.4),
         ),
     )
     assert threshold[4].descriptor.policy_version != first[4].descriptor.policy_version
     assert threshold[5].fixed_route == first[5].fixed_route
     with pytest.raises(FrozenInstanceError):
-        FrozenMem0UtilityConfig().recency = 0.0
+        FrozenUtilityConfig().recency = 0.0
     with pytest.raises(FrozenInstanceError):
-        first[4].utility_gate.config = FrozenMem0UtilityConfig(recency=0.5)
+        first[4].utility_gate.config = FrozenUtilityConfig(recency=0.5)
     with pytest.raises(FrozenInstanceError):
         first[4].utility_gate.policy = StaticUtilityPolicy(accept_threshold=0.4)
 

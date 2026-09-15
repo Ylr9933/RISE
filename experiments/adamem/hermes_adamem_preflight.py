@@ -47,7 +47,7 @@ def build_preflight() -> dict[str, object]:
         and '"native_semantic_extraction"' in runner_source
         and '"hermes_native_adamem_policy.json"' in runner_source
     )
-    mem0_binding_present = "bind_to_mem0_flat" in bridge_source
+    static_writeback_binding_present = "bind_to_static_writeback" in bridge_source
     accepted = (
         capability.available
         and native_adapter_hook_present
@@ -84,7 +84,7 @@ def build_preflight() -> dict[str, object]:
             "runtime_adapter_hook_detected": native_adapter_hook_present,
             "agent_review_hook_detected": native_agent_hook_present,
             "immutable_policy_transport_detected": immutable_transport_present,
-            "legacy_bridge_mem0_flat_binding_detected": mem0_binding_present,
+            "legacy_bridge_static_writeback_binding_detected": static_writeback_binding_present,
         },
         "block_reasons": reasons,
         "next_action": (
@@ -119,7 +119,7 @@ def render_report(report: dict[str, object]) -> str:
         f" `{report['current_binding']['agent_review_hook_detected']}`、"
         f"`{report['current_binding']['immutable_policy_transport_detected']}`。",
         "- legacy bridge 是否仍包含 Mem0Flat AdaMem binding 仅作隔离检查："
-        f"`{report['current_binding']['legacy_bridge_mem0_flat_binding_detected']}`。"
+        f"`{report['current_binding']['legacy_bridge_static_writeback_binding_detected']}`。"
         " 原生 condition 不经过该 bridge binding。",
         "",
         "## Required Before Smoke",

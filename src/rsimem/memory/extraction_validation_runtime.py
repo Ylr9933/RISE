@@ -28,9 +28,9 @@ from .prompt_components import canonical_json, content_digest
 from .evidence_planes import EvidencePlane, EvidenceSourceKind
 from .revocation import JsonRevocationRegistry
 from ..memory_systems.static_writeback import (
-    MEM0_FLAT_EXTRACTION_SLOT,
-    MEM0_FLAT_EXTRACTION_SLOT_ID,
-    Mem0FlatPromptAdapter,
+    STATIC_WRITEBACK_EXTRACTION_SLOT,
+    STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
+    StaticPromptAdapter,
 )
 
 
@@ -146,8 +146,8 @@ def _validate_offline_join(
     candidate: ExtractionPromptPolicyArtifact,
     offline_decision: ExtractionOfflineValidationDecision,
 ) -> None:
-    expected_root = Mem0FlatPromptAdapter().export_root_policy_artifact(
-        MEM0_FLAT_EXTRACTION_SLOT_ID
+    expected_root = StaticPromptAdapter().export_root_policy_artifact(
+        STATIC_WRITEBACK_EXTRACTION_SLOT_ID
     )
     if parent != expected_root:
         raise ValueError("extraction matched trial parent is not trusted root")
@@ -168,8 +168,8 @@ def _validate_offline_join(
         or offline_decision.candidate_artifact_digest != candidate.artifact_digest
     ):
         raise ValueError("extraction matched trial offline join differs")
-    parent.to_prompt_component(MEM0_FLAT_EXTRACTION_SLOT)
-    candidate.to_prompt_component(MEM0_FLAT_EXTRACTION_SLOT)
+    parent.to_prompt_component(STATIC_WRITEBACK_EXTRACTION_SLOT)
+    candidate.to_prompt_component(STATIC_WRITEBACK_EXTRACTION_SLOT)
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,7 +191,7 @@ class ResolvedExtractionMatchedTrialRuntime:
             "validationOnly": True,
             "productionActivationAllowed": False,
             "trialId": self.trial_id,
-            "slotId": MEM0_FLAT_EXTRACTION_SLOT_ID,
+            "slotId": STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
             "parentArtifactId": self.parent.artifact_id,
             "parentArtifactDigest": self.parent.artifact_digest,
             "candidateArtifactId": self.candidate.artifact_id,
@@ -229,7 +229,7 @@ class ResolvedExtractionOfflineValidationRuntime:
             "validationOnly": True,
             "productionActivationAllowed": False,
             "validationId": self.validation_id,
-            "slotId": MEM0_FLAT_EXTRACTION_SLOT_ID,
+            "slotId": STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
             "parentArtifactId": self.parent.artifact_id,
             "parentArtifactDigest": self.parent.artifact_digest,
             "candidateArtifactId": self.candidate.artifact_id,
@@ -247,8 +247,8 @@ def _validate_offline_candidate_bundle(
     static_safety: CandidateStaticSafetyReport,
     deterministic_suite: DeterministicExtractionSuiteReport,
 ) -> None:
-    expected_root = Mem0FlatPromptAdapter().export_root_policy_artifact(
-        MEM0_FLAT_EXTRACTION_SLOT_ID
+    expected_root = StaticPromptAdapter().export_root_policy_artifact(
+        STATIC_WRITEBACK_EXTRACTION_SLOT_ID
     )
     if parent != expected_root or parent.parent_artifact_id is not None:
         raise ValueError("offline validation parent is not the trusted root")
@@ -267,8 +267,8 @@ def _validate_offline_candidate_bundle(
         or not deterministic_suite.passed
     ):
         raise ValueError("offline validation deterministic suite is incomplete")
-    parent.to_prompt_component(MEM0_FLAT_EXTRACTION_SLOT)
-    candidate.to_prompt_component(MEM0_FLAT_EXTRACTION_SLOT)
+    parent.to_prompt_component(STATIC_WRITEBACK_EXTRACTION_SLOT)
+    candidate.to_prompt_component(STATIC_WRITEBACK_EXTRACTION_SLOT)
 
 
 def prepare_extraction_offline_validation_runtime(
@@ -316,9 +316,9 @@ def prepare_extraction_offline_validation_runtime(
             "validationOnly": True,
             "productionActivationAllowed": False,
             "validationId": validation_id,
-            "slotId": MEM0_FLAT_EXTRACTION_SLOT_ID,
-            "slotContractDigest": MEM0_FLAT_EXTRACTION_SLOT.contract_digest,
-            "frozenWrapperDigest": MEM0_FLAT_EXTRACTION_SLOT.frozen_wrapper_digest,
+            "slotId": STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
+            "slotContractDigest": STATIC_WRITEBACK_EXTRACTION_SLOT.contract_digest,
+            "frozenWrapperDigest": STATIC_WRITEBACK_EXTRACTION_SLOT.frozen_wrapper_digest,
             "parentArtifactId": parent.artifact_id,
             "parentArtifactDigest": parent.artifact_digest,
             "candidateArtifactId": candidate.artifact_id,
@@ -375,9 +375,9 @@ def load_extraction_offline_validation_profile(
         or config["officialEvaluation"] is not False
         or config["validationOnly"] is not True
         or config["productionActivationAllowed"] is not False
-        or config["slotId"] != MEM0_FLAT_EXTRACTION_SLOT_ID
-        or config["slotContractDigest"] != MEM0_FLAT_EXTRACTION_SLOT.contract_digest
-        or config["frozenWrapperDigest"] != MEM0_FLAT_EXTRACTION_SLOT.frozen_wrapper_digest
+        or config["slotId"] != STATIC_WRITEBACK_EXTRACTION_SLOT_ID
+        or config["slotContractDigest"] != STATIC_WRITEBACK_EXTRACTION_SLOT.contract_digest
+        or config["frozenWrapperDigest"] != STATIC_WRITEBACK_EXTRACTION_SLOT.frozen_wrapper_digest
         or config["candidateArtifactFile"] != EXTRACTION_OFFLINE_CANDIDATE_FILE
     ):
         raise ValueError("offline extraction runtime config identity mismatch")
@@ -386,8 +386,8 @@ def load_extraction_offline_validation_profile(
         raise ValueError("offline candidate artifact escapes its bundle")
     if _file_digest(candidate_path) != config["candidateArtifactFileDigest"]:
         raise ValueError("offline candidate artifact file digest mismatch")
-    parent = Mem0FlatPromptAdapter().export_root_policy_artifact(
-        MEM0_FLAT_EXTRACTION_SLOT_ID
+    parent = StaticPromptAdapter().export_root_policy_artifact(
+        STATIC_WRITEBACK_EXTRACTION_SLOT_ID
     )
     candidate = ExtractionPromptPolicyArtifact.from_payload(
         _read_json(candidate_path, "offline candidate artifact")
@@ -400,8 +400,8 @@ def load_extraction_offline_validation_profile(
         or candidate.parent_artifact_id != parent.artifact_id
     ):
         raise ValueError("offline candidate artifact identity mismatch")
-    parent.to_prompt_component(MEM0_FLAT_EXTRACTION_SLOT)
-    candidate.to_prompt_component(MEM0_FLAT_EXTRACTION_SLOT)
+    parent.to_prompt_component(STATIC_WRITEBACK_EXTRACTION_SLOT)
+    candidate.to_prompt_component(STATIC_WRITEBACK_EXTRACTION_SLOT)
     return ResolvedExtractionOfflineValidationRuntime(
         path,
         candidate_path,
@@ -447,7 +447,7 @@ def prepare_extraction_matched_trial_runtime(
         store = JsonExtractionPolicyStore(
             store_path,
             trusted_root=parent,
-            slot=MEM0_FLAT_EXTRACTION_SLOT,
+            slot=STATIC_WRITEBACK_EXTRACTION_SLOT,
         )
         store.initialize()
         record, _ = store.register(candidate)
@@ -477,9 +477,9 @@ def prepare_extraction_matched_trial_runtime(
             "officialEvaluation": False,
             "validationOnly": True,
             "productionActivationAllowed": False,
-            "slotId": MEM0_FLAT_EXTRACTION_SLOT_ID,
-            "slotContractDigest": MEM0_FLAT_EXTRACTION_SLOT.contract_digest,
-            "frozenWrapperDigest": MEM0_FLAT_EXTRACTION_SLOT.frozen_wrapper_digest,
+            "slotId": STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
+            "slotContractDigest": STATIC_WRITEBACK_EXTRACTION_SLOT.contract_digest,
+            "frozenWrapperDigest": STATIC_WRITEBACK_EXTRACTION_SLOT.frozen_wrapper_digest,
             "parentArtifactId": parent.artifact_id,
             "parentArtifactDigest": parent.artifact_digest,
             "candidateArtifactId": candidate.artifact_id,
@@ -550,11 +550,11 @@ def load_extraction_runtime_profile(
         or config["officialEvaluation"] is not False
         or config["validationOnly"] is not True
         or config["productionActivationAllowed"] is not False
-        or config["slotId"] != MEM0_FLAT_EXTRACTION_SLOT_ID
+        or config["slotId"] != STATIC_WRITEBACK_EXTRACTION_SLOT_ID
         or config["slotContractDigest"]
-        != MEM0_FLAT_EXTRACTION_SLOT.contract_digest
+        != STATIC_WRITEBACK_EXTRACTION_SLOT.contract_digest
         or config["frozenWrapperDigest"]
-        != MEM0_FLAT_EXTRACTION_SLOT.frozen_wrapper_digest
+        != STATIC_WRITEBACK_EXTRACTION_SLOT.frozen_wrapper_digest
         or config["policyStoreFile"] != EXTRACTION_TRIAL_POLICY_STORE_FILE
         or config["offlineDecisionFile"]
         != EXTRACTION_TRIAL_OFFLINE_DECISION_FILE
@@ -572,13 +572,13 @@ def load_extraction_runtime_profile(
         or config["offlineDecisionDigest"] != _file_digest(offline_path)
     ):
         raise ValueError("extraction matched trial file digest mismatch")
-    parent = Mem0FlatPromptAdapter().export_root_policy_artifact(
-        MEM0_FLAT_EXTRACTION_SLOT_ID
+    parent = StaticPromptAdapter().export_root_policy_artifact(
+        STATIC_WRITEBACK_EXTRACTION_SLOT_ID
     )
     store = JsonExtractionPolicyStore(
         store_path,
         trusted_root=parent,
-        slot=MEM0_FLAT_EXTRACTION_SLOT,
+        slot=STATIC_WRITEBACK_EXTRACTION_SLOT,
     )
     snapshot = store.snapshot()
     candidate = snapshot.active
@@ -655,8 +655,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("offline_decision", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
-    parent = Mem0FlatPromptAdapter().export_root_policy_artifact(
-        MEM0_FLAT_EXTRACTION_SLOT_ID
+    parent = StaticPromptAdapter().export_root_policy_artifact(
+        STATIC_WRITEBACK_EXTRACTION_SLOT_ID
     )
     config = prepare_extraction_matched_trial_runtime(
         parent=parent,

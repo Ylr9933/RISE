@@ -21,7 +21,7 @@ class MemorySystemCapability:
         return MemoryKind(kind) in self.memory_kinds
 
 
-MEM0_FLAT_CAPABILITY = MemorySystemCapability(
+STATIC_WRITEBACK_CAPABILITY = MemorySystemCapability(
     "mem0_flat", (MemoryKind.SEMANTIC,)
 )
 HERMES_NATIVE_CAPABILITY = MemorySystemCapability(
@@ -33,7 +33,7 @@ HERMES_NATIVE_CAPABILITY = MemorySystemCapability(
 
 def capability_for(system_id: str) -> MemorySystemCapability:
     values = {
-        MEM0_FLAT_CAPABILITY.system_id: MEM0_FLAT_CAPABILITY,
+        STATIC_WRITEBACK_CAPABILITY.system_id: STATIC_WRITEBACK_CAPABILITY,
         HERMES_NATIVE_CAPABILITY.system_id: HERMES_NATIVE_CAPABILITY,
     }
     try:
@@ -53,6 +53,6 @@ def build_hermes_native_registry(hermes_home: Path) -> MemoryBackendRegistry:
 
 
 __all__ = [
-    "HERMES_NATIVE_CAPABILITY", "MEM0_FLAT_CAPABILITY", "MemorySystemCapability",
+    "HERMES_NATIVE_CAPABILITY", "STATIC_WRITEBACK_CAPABILITY", "MemorySystemCapability",
     "build_hermes_native_registry", "capability_for",
 ]

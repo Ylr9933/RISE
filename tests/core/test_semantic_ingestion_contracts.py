@@ -51,7 +51,7 @@ from rsimem.memory.ingestion import (
     SemanticPolicyRegistry,
     build_completed_task_semantic_ingest_request,
     build_semantic_ingest_request,
-    mem0_flat_policy,
+    static_writeback_policy,
 )
 from rsimem.memory.extraction_source import ExtractionSourceProjector
 
@@ -312,7 +312,7 @@ def test_fake_and_mem0_flat_are_interchangeable_behind_policy_interface() -> Non
         ),),
     )
     fake = BoundSemanticPolicy(_descriptor(), lambda request, candidates: decision)
-    mem0 = mem0_flat_policy(
+    mem0 = static_writeback_policy(
         lambda request, candidates: decision,
         policy_version="policy-v1",
         framework_version="framework-v1",

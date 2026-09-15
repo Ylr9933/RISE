@@ -21,8 +21,8 @@ from rsimem.memory.extraction_policy_artifact import (
 )
 from rsimem.memory.prompt_components import PromptBindingFingerprint, PromptComponentArtifact
 from rsimem.memory_systems.static_writeback.prompt_adapter import (
-    MEM0_FLAT_EXTRACTION_SLOT,
-    Mem0FlatPromptAdapter,
+    STATIC_WRITEBACK_EXTRACTION_SLOT,
+    StaticPromptAdapter,
 )
 
 
@@ -283,7 +283,7 @@ class AdaMemUpdateResult:
 
 
 @dataclass(frozen=True, slots=True)
-class AdaMemMem0Binding:
+class AdaMemStaticBinding:
     """The only permitted AdaMem effect on Mem0Static extraction."""
 
     policy_version: str
@@ -300,7 +300,7 @@ class AdaMemMem0Binding:
             raise ValueError("AdaMem policy artifact version differs")
         if self.extraction_policy_artifact.source_provenance != self.policy_digest:
             raise ValueError("AdaMem policy artifact provenance differs")
-        if self.extraction_component.slot_id != MEM0_FLAT_EXTRACTION_SLOT.slot_id:
+        if self.extraction_component.slot_id != STATIC_WRITEBACK_EXTRACTION_SLOT.slot_id:
             raise ValueError("AdaMem binding uses an unexpected extraction slot")
         if self.binding.artifact_id != self.extraction_component.artifact_id:
             raise ValueError("AdaMem binding component identity differs")
@@ -322,14 +322,14 @@ def render_extraction_instructions(policy: AdaMemPolicy) -> str:
     )
 
 
-def bind_to_mem0_flat(policy: AdaMemPolicy) -> AdaMemMem0Binding:
+def bind_to_static_writeback(policy: AdaMemPolicy) -> AdaMemStaticBinding:
     """Bind policy rendering to Mem0 extraction without changing retrieval."""
 
-    adapter = Mem0FlatPromptAdapter()
+    adapter = StaticPromptAdapter()
     policy_digest = policy.digest
-    root = adapter.export_root_policy_artifact(MEM0_FLAT_EXTRACTION_SLOT.slot_id)
+    root = adapter.export_root_policy_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT.slot_id)
     artifact = ExtractionPromptPolicyArtifact.create_root(
-        slot=MEM0_FLAT_EXTRACTION_SLOT,
+        slot=STATIC_WRITEBACK_EXTRACTION_SLOT,
         policy_version=policy.version,
         spec=ExtractionPolicySpec(
             root.spec.rules + (
@@ -342,9 +342,9 @@ def bind_to_mem0_flat(policy: AdaMemPolicy) -> AdaMemMem0Binding:
         max_body_chars=root.max_body_chars,
         source_provenance=policy_digest,
     )
-    component = artifact.to_prompt_component(MEM0_FLAT_EXTRACTION_SLOT)
-    binding = adapter.bind(MEM0_FLAT_EXTRACTION_SLOT.slot_id, component)
-    return AdaMemMem0Binding(policy.version, policy_digest, artifact, component, binding)
+    component = artifact.to_prompt_component(STATIC_WRITEBACK_EXTRACTION_SLOT)
+    binding = adapter.bind(STATIC_WRITEBACK_EXTRACTION_SLOT.slot_id, component)
+    return AdaMemStaticBinding(policy.version, policy_digest, artifact, component, binding)
 
 
 def build_feedback_request(
@@ -440,7 +440,7 @@ def update_policy(
 __all__ = [
     "ADAMEM_FEEDBACK_CHANNELS", "ADAMEM_FEEDBACK_CHANNEL_FIELDS", "ADAMEM_SCHEMA",
     "ADAMEM_UPSTREAM_COMMIT", "AdaMemFeedbackView", "AdaMemPolicy",
-    "AdaMemMem0Binding", "AdaMemUpdateResult", "adamem_channel_fields", "apply_policy_patch",
-    "bind_to_mem0_flat", "build_feedback_request", "feedback_view_fields",
+    "AdaMemStaticBinding", "AdaMemUpdateResult", "adamem_channel_fields", "apply_policy_patch",
+    "bind_to_static_writeback", "build_feedback_request", "feedback_view_fields",
     "render_extraction_instructions", "resolve_feedback_channels", "update_policy",
 ]

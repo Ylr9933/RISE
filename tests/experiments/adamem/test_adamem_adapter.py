@@ -6,7 +6,7 @@ from rsimem.memory_systems.adamem.adapter import (
     AdaMemFeedbackView,
     AdaMemPolicy,
     apply_policy_patch,
-    bind_to_mem0_flat,
+    bind_to_static_writeback,
     build_feedback_request,
     render_extraction_instructions,
     update_policy,
@@ -88,7 +88,7 @@ def test_malformed_patch_is_rejected() -> None:
 
 def test_mem0_binding_changes_only_extraction_component() -> None:
     root = AdaMemPolicy.root()
-    binding = bind_to_mem0_flat(root)
+    binding = bind_to_static_writeback(root)
     assert binding.policy_version == root.version
     assert binding.extraction_component.slot_id == "mem0-flat.semantic.extraction"
     assert binding.extraction_component.source_provenance == root.digest

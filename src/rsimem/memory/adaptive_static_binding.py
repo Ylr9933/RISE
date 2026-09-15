@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 import math
 
-from ..memory_systems.static_writeback.utility_gate import FrozenMem0UtilityGate
+from ..memory_systems.static_writeback.utility_gate import FrozenUtilityGate
 from .adaptive_policy import (
     ADAPTIVE_POLICY_ARTIFACT_SCHEMA,
     ADAPTIVE_POLICY_OBJECTIVE,
@@ -23,8 +23,8 @@ from .feedback_dataset import (
     DELAYED_FEEDBACK_WINDOW_VERSION,
 )
 from .utility import (
-    MEM0_CONSOLIDATION_UPDATE_PARAMETER_ID,
-    MEM0_UTILITY_PARAMETER_IDS,
+    CONSOLIDATION_UPDATE_PARAMETER_ID,
+    UTILITY_PARAMETER_IDS,
     STATIC_UTILITY_FEATURE_SCHEMA,
     STATIC_UTILITY_POLICY_VERSION,
     StaticUtilityPolicy,
@@ -34,7 +34,7 @@ from .utility import (
 
 
 @dataclass(frozen=True, slots=True)
-class TrustedAdaptiveMem0Parameter:
+class TrustedAdaptiveParameter:
     """Runtime-owned identity for one threshold the learner may update."""
 
     parameter_id: str
@@ -56,27 +56,27 @@ class TrustedAdaptiveMem0Parameter:
         object.__setattr__(self, "baseline_value", float(self.baseline_value))
 
 
-TRUSTED_ADAPTIVE_MEM0_PARAMETERS = (
-    TrustedAdaptiveMem0Parameter(
-        parameter_id=MEM0_UTILITY_PARAMETER_IDS[UtilityTarget.GENERATION],
+TRUSTED_ADAPTIVE_PARAMETERS = (
+    TrustedAdaptiveParameter(
+        parameter_id=UTILITY_PARAMETER_IDS[UtilityTarget.GENERATION],
         name=AdaptiveParameterName.EXTRACTION_ACCEPT_THRESHOLD,
         prompt_ref="mem0-flat.generation",
         baseline_value=0.35,
     ),
-    TrustedAdaptiveMem0Parameter(
-        parameter_id=MEM0_UTILITY_PARAMETER_IDS[UtilityTarget.INTERNAL_OPERATION],
+    TrustedAdaptiveParameter(
+        parameter_id=UTILITY_PARAMETER_IDS[UtilityTarget.INTERNAL_OPERATION],
         name=AdaptiveParameterName.INTERNAL_OPERATION_ACCEPT_THRESHOLD,
         prompt_ref="mem0-flat.internal-operation",
         baseline_value=0.35,
     ),
-    TrustedAdaptiveMem0Parameter(
-        parameter_id=MEM0_CONSOLIDATION_UPDATE_PARAMETER_ID,
+    TrustedAdaptiveParameter(
+        parameter_id=CONSOLIDATION_UPDATE_PARAMETER_ID,
         name=AdaptiveParameterName.CONSOLIDATION_UPDATE_THRESHOLD,
         prompt_ref="mem0-flat.consolidation-update",
         baseline_value=0.35,
     ),
-    TrustedAdaptiveMem0Parameter(
-        parameter_id=MEM0_UTILITY_PARAMETER_IDS[UtilityTarget.RETRIEVAL],
+    TrustedAdaptiveParameter(
+        parameter_id=UTILITY_PARAMETER_IDS[UtilityTarget.RETRIEVAL],
         name=AdaptiveParameterName.RETRIEVAL_ACCEPT_THRESHOLD,
         prompt_ref="mem0-flat.retrieval",
         baseline_value=0.35,
@@ -85,8 +85,8 @@ TRUSTED_ADAPTIVE_MEM0_PARAMETERS = (
 
 
 @dataclass(frozen=True, slots=True)
-class AdaptiveMem0Binding:
-    gate: FrozenMem0UtilityGate
+class AdaptiveStaticBinding:
+    gate: FrozenUtilityGate
     adaptive: bool
     actual_policy_version: str
     artifact_id: str | None
@@ -104,7 +104,7 @@ class AdaptiveMem0Binding:
 
 
 @dataclass(frozen=True, slots=True)
-class AdaptiveMem0EndToEndAudit:
+class AdaptiveEndToEndAudit:
     ok: bool
     issues: tuple[str, ...]
     dataset_id: str
@@ -119,15 +119,15 @@ class AdaptiveMem0EndToEndAudit:
     adaptive_disposition: str
 
 
-def audit_adaptive_mem0_loop(
+def audit_adaptive_loop(
     *,
     store: JsonAdaptivePolicyStore,
-    binding: AdaptiveMem0Binding,
+    binding: AdaptiveStaticBinding,
     offline_decision: AdaptiveValidationDecision,
     matched_decision: MatchedValidationDecision,
     parent_future_decision: UtilityDecision,
     adaptive_future_decision: UtilityDecision,
-) -> AdaptiveMem0EndToEndAudit:
+) -> AdaptiveEndToEndAudit:
     issues = set()
     active = store.snapshot().active
     if active is None:
@@ -166,7 +166,7 @@ def audit_adaptive_mem0_loop(
         issues.add("adaptive_future_version_mismatch")
     if parent_future_decision.disposition == adaptive_future_decision.disposition:
         issues.add("future_decision_unchanged")
-    return AdaptiveMem0EndToEndAudit(
+    return AdaptiveEndToEndAudit(
         ok=not issues,
         issues=tuple(sorted(issues)),
         dataset_id=active.dataset_id,
@@ -182,12 +182,12 @@ def audit_adaptive_mem0_loop(
     )
 
 
-class ActiveAdaptiveMem0Binder:
+class ActiveAdaptiveBinder:
     """Apply only allowlisted threshold values from the unique active artifact."""
 
     def __init__(
         self,
-        trusted_parameters: tuple[TrustedAdaptiveMem0Parameter, ...],
+        trusted_parameters: tuple[TrustedAdaptiveParameter, ...],
     ) -> None:
         self.trusted_parameters = tuple(trusted_parameters)
         parameter_ids = tuple(item.parameter_id for item in self.trusted_parameters)
@@ -202,15 +202,15 @@ class ActiveAdaptiveMem0Binder:
     def bind(
         self,
         store: JsonAdaptivePolicyStore,
-        base_gate: FrozenMem0UtilityGate = FrozenMem0UtilityGate(),
+        base_gate: FrozenUtilityGate = FrozenUtilityGate(),
         *,
         expected_parent_policy_version: str,
-    ) -> AdaptiveMem0Binding:
+    ) -> AdaptiveStaticBinding:
         if not expected_parent_policy_version.strip():
             raise ValueError("adaptive Mem0 parent policy identity is required")
         active = store.snapshot().active
         if active is None:
-            return AdaptiveMem0Binding(
+            return AdaptiveStaticBinding(
                 gate=base_gate,
                 adaptive=False,
                 actual_policy_version=expected_parent_policy_version,
@@ -303,7 +303,7 @@ class ActiveAdaptiveMem0Binder:
                 update_policy = policy
             else:  # pragma: no cover - enum normalization owns this boundary.
                 raise ValueError("unsupported adaptive Mem0 parameter")
-        gate = FrozenMem0UtilityGate(
+        gate = FrozenUtilityGate(
             config=base_gate.config,
             policy=runtime_policy,
             target_policies=tuple(sorted(
@@ -312,7 +312,7 @@ class ActiveAdaptiveMem0Binder:
             )),
             update_policy=update_policy,
         )
-        return AdaptiveMem0Binding(
+        return AdaptiveStaticBinding(
             gate=gate,
             adaptive=True,
             actual_policy_version=active.policy_version,

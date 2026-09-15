@@ -813,7 +813,7 @@ class BoundSemanticPolicy:
         return self._decide(request, candidates)
 
 
-def mem0_flat_policy(
+def static_writeback_policy(
     decide: Callable[
         [SemanticIngestRequest, ExistingMemoryCandidateReader],
         SemanticPolicyDecision,

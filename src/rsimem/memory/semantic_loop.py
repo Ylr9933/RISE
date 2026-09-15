@@ -26,7 +26,7 @@ from .operation_graph import (
 from .validation import TrustedValidationContext, ValidationProvenance
 from ..memory_systems.static_writeback.policy import (
     FlatSemanticCandidateReader,
-    Mem0FlatSemanticPolicy,
+    StaticSemanticPolicy,
     build_validation_candidate,
 )
 
@@ -76,7 +76,7 @@ class SemanticWritebackLoop:
     def __init__(
         self,
         coordinator: SemanticIngestionCoordinator,
-        policy: Mem0FlatSemanticPolicy,
+        policy: StaticSemanticPolicy,
         candidates: FlatSemanticCandidateReader,
         executor: TransactionalMutationExecutor,
         observer: MemoryObserver | None = None,

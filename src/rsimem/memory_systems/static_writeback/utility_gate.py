@@ -25,7 +25,7 @@ from ...memory.utility import (
 )
 
 
-FROZEN_MEM0_UTILITY_GATE_VERSION = "mem0-flat-static-utility-gate-v1"
+FROZEN_UTILITY_GATE_VERSION = "mem0-flat-static-utility-gate-v1"
 
 
 def _digest(value: object) -> str:
@@ -38,8 +38,8 @@ def _digest(value: object) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class FrozenMem0UtilityConfig:
-    version: str = FROZEN_MEM0_UTILITY_GATE_VERSION
+class FrozenUtilityConfig:
+    version: str = FROZEN_UTILITY_GATE_VERSION
     recency: float = 1.0
     add_conflict_risk: float = 0.05
     update_conflict_risk: float = 0.25
@@ -113,10 +113,10 @@ class FrozenMem0UtilityConfig:
         })
 
 @dataclass(frozen=True, slots=True)
-class FrozenMem0UtilityGate:
+class FrozenUtilityGate:
     """Apply a frozen scorer without changing Mem0 prompt invocation cadence."""
 
-    config: FrozenMem0UtilityConfig = FrozenMem0UtilityConfig()
+    config: FrozenUtilityConfig = FrozenUtilityConfig()
     policy: StaticUtilityPolicy = StaticUtilityPolicy()
     target_policies: tuple[tuple[UtilityTarget, StaticUtilityPolicy], ...] = ()
     update_policy: StaticUtilityPolicy | None = None

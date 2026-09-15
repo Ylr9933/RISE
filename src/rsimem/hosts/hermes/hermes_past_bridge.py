@@ -115,7 +115,7 @@ from rsimem.memory.extraction_projection import (
     JsonLiveExtractionFeedbackRecordLog,
     JsonExtractionSourceRecordStore,
     LiveExtractionFeedbackRecord,
-    Mem0FlatExtractionSourceProjector,
+    StaticExtractionSourceProjector,
 )
 from rsimem.memory.operation_graph import OperationContext, OperationStatus
 from rsimem.memory.operation_graph import materialize_operation_graph
@@ -134,7 +134,7 @@ from rsimem.memory.pure_extraction import (
 )
 from rsimem.memory.pure_process import JsonPureProcessEventArchive, PureProcessCorpus
 from rsimem.memory.revocation import JsonRevocationRegistry
-from rsimem.memory_systems.static_writeback import CompletionClient, FrozenMem0UtilityGate
+from rsimem.memory_systems.static_writeback import CompletionClient, FrozenUtilityGate
 from rsimem.benchmarks.past.adapter_contracts import (
     AdapterStatus,
     CanonicalHostEvent,
@@ -435,9 +435,9 @@ class HermesPastBenchBridge:
                     raise ValueError("AdaMem policy must stay inside capture artifacts")
                 try:
                     import json
-                    from rsimem.memory_systems.adamem.adapter import AdaMemPolicy, bind_to_mem0_flat
+                    from rsimem.memory_systems.adamem.adapter import AdaMemPolicy, bind_to_static_writeback
 
-                    adamem_binding = bind_to_mem0_flat(
+                    adamem_binding = bind_to_static_writeback(
                         AdaMemPolicy.from_payload(json.loads(policy_path.read_text(encoding="utf-8")))
                     )
                 except (OSError, ValueError, json.JSONDecodeError) as exc:
@@ -532,7 +532,7 @@ class HermesPastBenchBridge:
                 observer=self.ledger,
                 ingestion_observer=static_ingestion_observer,
                 utility_gate=(
-                    FrozenMem0UtilityGate()
+                    FrozenUtilityGate()
                     if static_writeback_config.utility_enabled
                     else None
                 ),
@@ -601,7 +601,7 @@ class HermesPastBenchBridge:
                 )
                 feedback_registry = self.semantic_feedback_resolver.registry
                 self.extraction_source_projector = (
-                    Mem0FlatExtractionSourceProjector(feedback_registry)
+                    StaticExtractionSourceProjector(feedback_registry)
                 )
                 self.extraction_source_store = JsonExtractionSourceRecordStore(
                     Path(hermes_home) / ".rsimem" / "extraction_sources.jsonl"

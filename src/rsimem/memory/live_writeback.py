@@ -19,10 +19,10 @@ from ..lifecycle import (
     HermesLifecycleDryRunResult,
     PlanMemoryAction,
 )
-from .adaptive_mem0_binding import (
-    ActiveAdaptiveMem0Binder,
-    AdaptiveMem0Binding,
-    TrustedAdaptiveMem0Parameter,
+from .adaptive_static_binding import (
+    ActiveAdaptiveBinder,
+    AdaptiveStaticBinding,
+    TrustedAdaptiveParameter,
 )
 from .adaptive_policy_store import JsonAdaptivePolicyStore
 from ..memory_systems.registry import build_hermes_native_registry
@@ -59,14 +59,14 @@ from .semantic_loop import SemanticWritebackLoop, SemanticWritebackLoopResult
 from .validation import MutationValidator
 from ..memory_systems.static_writeback.policy import (
     FlatSemanticCandidateReader,
-    Mem0FlatSemanticPolicy,
+    StaticSemanticPolicy,
 )
 from ..memory_systems.static_writeback.prompt_adapter import (
-    MEM0_FLAT_EXTRACTION_SLOT_ID,
-    Mem0FlatPromptAdapter,
+    STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
+    StaticPromptAdapter,
 )
 from ..memory_systems.static_writeback.prompts import CompletionClient
-from ..memory_systems.static_writeback.utility_gate import FrozenMem0UtilityGate
+from ..memory_systems.static_writeback.utility_gate import FrozenUtilityGate
 
 
 STATIC_SEMANTIC_WRITEBACK_SCHEMA_VERSION = 2
@@ -424,7 +424,7 @@ class StaticSemanticWritebackConfig:
     max_output_tokens: int = 4096
     adaptive_policy_store_path: str | None = None
     adaptive_trusted_roots: tuple[str, ...] = ()
-    adaptive_parameters: tuple[TrustedAdaptiveMem0Parameter, ...] = ()
+    adaptive_parameters: tuple[TrustedAdaptiveParameter, ...] = ()
     feedback_contract: SemanticFeedbackContract = SemanticFeedbackContract.DISABLED
     extraction_runtime_scope: ExtractionPromptRuntimeScope = (
         ExtractionPromptRuntimeScope.ROOT_STATIC
@@ -576,7 +576,7 @@ class StaticSemanticWritebackConfig:
                 "baseline_value",
             }:
                 raise ValueError("adaptive semantic parameter fields are invalid")
-            parameters.append(TrustedAdaptiveMem0Parameter(
+            parameters.append(TrustedAdaptiveParameter(
                 parameter_id=str(item["parameter_id"]),
                 name=str(item["name"]),
                 prompt_ref=str(item["prompt_ref"]),
@@ -668,9 +668,9 @@ class StaticSemanticWritebackRuntime:
         compilation_receipt_path: Path | None = None,
         observer: MemoryObserver | None = None,
         ingestion_observer: Any | None = None,
-        utility_gate: FrozenMem0UtilityGate | None = None,
+        utility_gate: FrozenUtilityGate | None = None,
         adaptive_policy_store: JsonAdaptivePolicyStore | None = None,
-        adaptive_parameters: tuple[TrustedAdaptiveMem0Parameter, ...] = (),
+        adaptive_parameters: tuple[TrustedAdaptiveParameter, ...] = (),
         require_adaptive_policy: bool = False,
         extraction_policy_artifact: ExtractionPromptPolicyArtifact | None = None,
         expected_extraction_policy_artifact_id: str | None = None,
@@ -696,18 +696,18 @@ class StaticSemanticWritebackRuntime:
         self.operation_recorder = AtomicOperationRecorder(self.operation_log)
         base_gate = utility_gate
         if adaptive_policy_store is not None and base_gate is None:
-            base_gate = FrozenMem0UtilityGate()
+            base_gate = FrozenUtilityGate()
         self.prompt_registry = PromptAdapterRegistry()
-        self.prompt_adapter = Mem0FlatPromptAdapter()
+        self.prompt_adapter = StaticPromptAdapter()
         prompt_slot(
-            MEM0_FLAT_EXTRACTION_SLOT_ID,
+            STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
             registry=self.prompt_registry,
             adapter=self.prompt_adapter,
         )
         extraction_policy_artifact = (
             extraction_policy_artifact
             or self.prompt_adapter.export_root_policy_artifact(
-                MEM0_FLAT_EXTRACTION_SLOT_ID
+                STATIC_WRITEBACK_EXTRACTION_SLOT_ID
             )
         )
         if (
@@ -732,10 +732,10 @@ class StaticSemanticWritebackRuntime:
                 "matched extraction runtime requires expected artifact identity"
             )
         extraction_artifact = extraction_policy_artifact.to_prompt_component(
-            self.prompt_registry.descriptor(MEM0_FLAT_EXTRACTION_SLOT_ID)
+            self.prompt_registry.descriptor(STATIC_WRITEBACK_EXTRACTION_SLOT_ID)
         )
         self.extraction_binding = self.prompt_registry.bind(
-            MEM0_FLAT_EXTRACTION_SLOT_ID,
+            STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
             extraction_artifact,
         )
         self.extraction_policy_artifact = extraction_policy_artifact
@@ -746,7 +746,7 @@ class StaticSemanticWritebackRuntime:
             binding=self.extraction_binding,
             trial_id=extraction_trial_id,
         )
-        base_policy = Mem0FlatSemanticPolicy(
+        base_policy = StaticSemanticPolicy(
             completion_client,
             fact_prompt=self.prompt_adapter.bound_template(
                 self.extraction_binding
@@ -755,16 +755,16 @@ class StaticSemanticWritebackRuntime:
             utility_gate=base_gate,
             extraction_binding=self.extraction_binding,
         )
-        self.adaptive_binding: AdaptiveMem0Binding | None = None
+        self.adaptive_binding: AdaptiveStaticBinding | None = None
         if adaptive_policy_store is None:
             self.utility_gate = base_gate
             self.policy = base_policy
         else:
-            self.adaptive_binding = ActiveAdaptiveMem0Binder(
+            self.adaptive_binding = ActiveAdaptiveBinder(
                 adaptive_parameters
             ).bind(
                 adaptive_policy_store,
-                base_gate or FrozenMem0UtilityGate(),
+                base_gate or FrozenUtilityGate(),
                 expected_parent_policy_version=(
                     base_policy.descriptor.policy_version
                 ),
@@ -773,7 +773,7 @@ class StaticSemanticWritebackRuntime:
                 raise ValueError("adaptive semantic writeback requires an active policy")
             self.utility_gate = self.adaptive_binding.gate
             self.policy = (
-                Mem0FlatSemanticPolicy(
+                StaticSemanticPolicy(
                     completion_client,
                     fact_prompt=self.prompt_adapter.bound_template(
                         self.extraction_binding

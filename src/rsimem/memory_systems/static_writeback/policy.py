@@ -29,8 +29,8 @@ from ...memory.ingestion import (
 )
 from ...memory.runtime import MemoryBackendRegistry
 from ...memory.utility import (
-    MEM0_CONSOLIDATION_UPDATE_PARAMETER_ID,
-    MEM0_UTILITY_PARAMETER_IDS,
+    CONSOLIDATION_UPDATE_PARAMETER_ID,
+    UTILITY_PARAMETER_IDS,
     UtilityTarget,
 )
 from ...memory.operation_graph import (
@@ -61,10 +61,10 @@ from .prompts import (
     PromptTemplate,
     RenderedPrompt,
 )
-from .utility_gate import FrozenMem0UtilityGate
+from .utility_gate import FrozenUtilityGate
 
 
-MEM0_FLAT_POLICY_SCHEMA_VERSION = 1
+STATIC_WRITEBACK_POLICY_SCHEMA_VERSION = 1
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 _TOKEN = re.compile(r"[\w]+", re.UNICODE)
 _TEMPORARY = re.compile(
@@ -391,7 +391,7 @@ class ExtractionInvocationFingerprint:
 
 
 @dataclass(frozen=True, slots=True)
-class Mem0FlatOperationTrace:
+class StaticOperationTrace:
     context: OperationContext
     source_operation_id: str
     source_artifact_id: str
@@ -410,7 +410,7 @@ class _RejectedDecision(Exception):
         super().__init__(reason_code)
 
 
-class Mem0FlatSemanticPolicy(SemanticMemoryPolicy):
+class StaticSemanticPolicy(SemanticMemoryPolicy):
     """Two-prompt Mem0-flat policy with deterministic trusted projections."""
 
     def __init__(
@@ -425,7 +425,7 @@ class Mem0FlatSemanticPolicy(SemanticMemoryPolicy):
         framework_version: str = "mem0-flat-framework-v1",
         feature_schema_version: str = "semantic-fact-features-v1",
         operation_recorder: AtomicOperationRecorder | None = None,
-        utility_gate: FrozenMem0UtilityGate | None = None,
+        utility_gate: FrozenUtilityGate | None = None,
         extraction_binding: PromptBindingFingerprint | None = None,
     ) -> None:
         if fact_prompt.artifact.model_profile != operation_prompt.artifact.model_profile:
@@ -501,7 +501,7 @@ class Mem0FlatSemanticPolicy(SemanticMemoryPolicy):
         )
         self._facts: dict[str, ExtractedSemanticFact] = {}
         self._target_namespaces: dict[str, str] = {}
-        self._operation_traces: dict[str, Mem0FlatOperationTrace] = {}
+        self._operation_traces: dict[str, StaticOperationTrace] = {}
         self._extraction_invocations: dict[
             str, ExtractionInvocationFingerprint
         ] = {}
@@ -516,7 +516,7 @@ class Mem0FlatSemanticPolicy(SemanticMemoryPolicy):
     def namespace_for_target(self, artifact_id: str | None) -> str | None:
         return self._target_namespaces.get(artifact_id or "")
 
-    def operation_trace(self, request_id: str) -> Mem0FlatOperationTrace | None:
+    def operation_trace(self, request_id: str) -> StaticOperationTrace | None:
         return self._operation_traces.get(request_id)
 
     def extraction_invocation(
@@ -634,9 +634,9 @@ class Mem0FlatSemanticPolicy(SemanticMemoryPolicy):
             else self.utility_gate.policy_for(target)
         )
         parameter_id = (
-            MEM0_CONSOLIDATION_UPDATE_PARAMETER_ID
+            CONSOLIDATION_UPDATE_PARAMETER_ID
             if update
-            else MEM0_UTILITY_PARAMETER_IDS[target]
+            else UTILITY_PARAMETER_IDS[target]
         )
         return self._record_parameter_artifact(
             context,
@@ -719,7 +719,7 @@ class Mem0FlatSemanticPolicy(SemanticMemoryPolicy):
         if trace_state is None:
             return
         context, source_operation_id, source_artifact_id, extraction_spec = trace_state
-        self._operation_traces[request.idempotency_key] = Mem0FlatOperationTrace(
+        self._operation_traces[request.idempotency_key] = StaticOperationTrace(
             context,
             source_operation_id,
             source_artifact_id,
@@ -1248,7 +1248,7 @@ class Mem0FlatSemanticPolicy(SemanticMemoryPolicy):
 def build_validation_candidate(
     result: MemoryIngestResult,
     operation_index: int,
-    policy: Mem0FlatSemanticPolicy,
+    policy: StaticSemanticPolicy,
     provenance: ValidationProvenance,
 ) -> UntrustedMemoryCandidate:
     if not 0 <= operation_index < len(result.operations):

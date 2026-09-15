@@ -44,7 +44,7 @@ from rsimem.memory_systems.static_writeback import (
     POLICY_INTERNAL_OPERATION_PROMPT,
     FakeCompletionClient,
     FlatSemanticCandidateReader,
-    Mem0FlatSemanticPolicy,
+    StaticSemanticPolicy,
 )
 from test_semantic_ingestion_contracts import _ingestion_fixture
 
@@ -83,7 +83,7 @@ def _loop_environment(tmp_path, *, enabled=True, fact_response=None):
             duration_ms=2,
         ),
     )
-    policy = Mem0FlatSemanticPolicy(client)
+    policy = StaticSemanticPolicy(client)
     candidates = FlatSemanticCandidateReader(
         registry,
         ownership=receipt_store,

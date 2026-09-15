@@ -32,7 +32,7 @@ from rsimem.memory.live_writeback import (
     StaticSemanticWritebackRuntime,
     JsonSemanticCompilationReceiptStore,
 )
-from rsimem.memory.adaptive_mem0_binding import TrustedAdaptiveMem0Parameter
+from rsimem.memory.adaptive_static_binding import TrustedAdaptiveParameter
 from rsimem.memory.adaptive_policy import AdaptiveParameterName
 from rsimem.memory.adaptive_policy_store import JsonAdaptivePolicyStore
 from rsimem.memory.operation_graph import (
@@ -42,10 +42,10 @@ from rsimem.memory.operation_graph import (
 )
 from rsimem.memory.receipts import MutationReceiptStatus
 from rsimem.memory_systems.static_writeback import (
-    MEM0_FLAT_EXTRACTION_SLOT_ID,
-    Mem0FlatPromptAdapter,
+    STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
+    StaticPromptAdapter,
     FakeCompletionClient,
-    FrozenMem0UtilityGate,
+    FrozenUtilityGate,
     POLICY_FACT_EXTRACTION_PROMPT,
     POLICY_INTERNAL_OPERATION_PROMPT,
 )
@@ -200,8 +200,8 @@ def test_static_config_is_default_disabled_and_strict() -> None:
 def test_matched_extraction_runtime_binds_candidate_and_is_restart_stable(
     tmp_path,
 ) -> None:
-    parent = Mem0FlatPromptAdapter().export_root_policy_artifact(
-        MEM0_FLAT_EXTRACTION_SLOT_ID
+    parent = StaticPromptAdapter().export_root_policy_artifact(
+        STATIC_WRITEBACK_EXTRACTION_SLOT_ID
     )
     candidate = _candidate(parent=parent)
     bindings = []
@@ -241,8 +241,8 @@ def test_matched_extraction_runtime_binds_candidate_and_is_restart_stable(
 
 
 def test_offline_extraction_runtime_binds_candidate_without_trial_activation(tmp_path) -> None:
-    parent = Mem0FlatPromptAdapter().export_root_policy_artifact(
-        MEM0_FLAT_EXTRACTION_SLOT_ID
+    parent = StaticPromptAdapter().export_root_policy_artifact(
+        STATIC_WRITEBACK_EXTRACTION_SLOT_ID
     )
     candidate = _candidate(parent=parent)
     runtime = StaticSemanticWritebackRuntime(
@@ -284,8 +284,8 @@ def test_extraction_runtime_identity_mismatch_fails_before_model_call(
     trial_id,
     message,
 ) -> None:
-    adapter = Mem0FlatPromptAdapter()
-    root = adapter.export_root_policy_artifact(MEM0_FLAT_EXTRACTION_SLOT_ID)
+    adapter = StaticPromptAdapter()
+    root = adapter.export_root_policy_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT_ID)
     candidate = _candidate(parent=root)
     artifact = root if actual == "root" else candidate
     resolved_id = (
@@ -323,7 +323,7 @@ def test_explicit_adaptive_runtime_rejects_empty_store_before_model_call(
         tmp_path / "adaptive-policies.json",
         trusted_root_policy_versions=("mem0-flat.parent-v1",),
     )
-    parameter = TrustedAdaptiveMem0Parameter(
+    parameter = TrustedAdaptiveParameter(
         parameter_id="parameter.retrieval",
         name=AdaptiveParameterName.RETRIEVAL_ACCEPT_THRESHOLD,
         prompt_ref="mem0-flat.retrieval",
@@ -355,7 +355,7 @@ def test_static_utility_runtime_preserves_boundary_and_invocation_count(
 ) -> None:
     lifecycle = _lifecycle(tmp_path)
     client = _client()
-    gate = FrozenMem0UtilityGate()
+    gate = FrozenUtilityGate()
     observer = LifecycleLedgerObserver(
         variant="static-utility",
         trace_id="trace-static",
@@ -409,7 +409,7 @@ def test_static_and_utility_modes_share_route_boundary_and_raw_usage(
         mutation_receipt_path=(
             tmp_path / "utility" / "hermes-home" / "rsimem-receipts.json"
         ),
-        utility_gate=FrozenMem0UtilityGate(),
+        utility_gate=FrozenUtilityGate(),
     )
 
     baseline_result = baseline.process(baseline_lifecycle)[0]
