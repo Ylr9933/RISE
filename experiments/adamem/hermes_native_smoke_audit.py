@@ -91,7 +91,7 @@ def _audit_native_runs(
     binding_count = 0
     for run_root in run_roots:
         manifest = _load(run_root / "run_manifest.json")
-        run_id = manifest.get("run_id")
+        run_id = manifest.get("run_id") or run_root.name
         if not isinstance(run_id, str) or run_id not in outcomes:
             raise ValueError("HermesNative audit outcome identity is missing")
         if manifest.get("condition") != expected_condition:
@@ -132,7 +132,7 @@ def _audit_native_runs(
             raise ValueError("HermesNative B0 receipt is not static")
         if expected_condition == "HermesNative_static":
             _assert_complete_usage(run_root, is_static=True)
-        identities.append(manifest)
+        identities.append({**manifest, "run_id": run_id})
 
     for field in ("state_directory", "trace_directory", "artifact_directory", "port_offset"):
         values = [item.get(field) for item in identities]
