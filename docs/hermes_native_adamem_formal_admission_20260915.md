@@ -81,6 +81,13 @@ then probed five times with the same model and request shape. All five returned
 HTTP 503 with incomplete usage, so it is also ineligible and produced no
 formal-run artifact.
 
+Increasing the stable-route client timeout from 60 to 180 seconds improved its
+subsequent five-request probe to four HTTP 200 responses with complete usage
+(17.19 to 53.26 seconds). The remaining request still received a provider-side
+HTTP 504 after 60.55 seconds with incomplete usage, demonstrating that the
+failure is an upstream gateway limit rather than a local client timeout. This
+is partial recovery, not full-suite admission; no new batch was launched.
+
 ## Decision
 
 The repository code and provider-free protocol are ready, but the cheap route
