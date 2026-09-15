@@ -456,47 +456,24 @@ class StaticSemanticWritebackConfig:
             "extraction_runtime_scope",
             ExtractionPromptRuntimeScope(self.extraction_runtime_scope),
         )
+        if self.mode in {
+            StaticSemanticWritebackMode.STATIC_UTILITY,
+            StaticSemanticWritebackMode.ADAPTIVE_UTILITY,
+        }:
+            raise ValueError("legacy utility writeback modes are retired")
+        if self.extraction_runtime_scope is not ExtractionPromptRuntimeScope.ROOT_STATIC:
+            raise ValueError("legacy extraction validation scopes are retired")
         adaptive_fields = bool(
             self.adaptive_policy_store_path
             or self.adaptive_trusted_roots
             or self.adaptive_parameters
         )
-        if self.adaptive_enabled and (
-            not self.adaptive_policy_store_path
-            or not self.adaptive_trusted_roots
-            or not self.adaptive_parameters
-        ):
-            raise ValueError("adaptive semantic writeback configuration is incomplete")
-        if not self.adaptive_enabled and adaptive_fields:
-            raise ValueError("adaptive semantic fields require adaptive_utility mode")
+        if adaptive_fields:
+            raise ValueError("adaptive semantic writeback is retired")
         if not self.enabled and self.feedback_contract != SemanticFeedbackContract.DISABLED:
             raise ValueError("semantic feedback contract requires writeback mode")
-        if self.validated_extraction_enabled:
-            if self.mode != StaticSemanticWritebackMode.STATIC:
-                raise ValueError(
-                    "validated extraction runtime requires plain static writeback"
-                )
-            if not isinstance(self.extraction_runtime_config_path, str) or not (
-                self.extraction_runtime_config_path.strip()
-            ):
-                raise ValueError(
-                    "validated extraction runtime requires an explicit config path"
-                )
-            if self.revocation_registry_path is not None and not (
-                isinstance(self.revocation_registry_path, str)
-                and self.revocation_registry_path.strip()
-            ):
-                raise ValueError(
-                    "validated extraction runtime revocation registry path must be non-empty"
-                )
-        elif self.extraction_runtime_config_path is not None:
-            raise ValueError(
-                "extraction runtime config path requires matched_validation scope"
-            )
-        elif self.revocation_registry_path is not None:
-            raise ValueError(
-                "revocation registry path requires validated extraction runtime"
-            )
+        if self.extraction_runtime_config_path is not None or self.revocation_registry_path is not None:
+            raise ValueError("legacy extraction validation runtime is retired")
         if self.adamem_policy_path is not None and not (
             self.mode == StaticSemanticWritebackMode.STATIC
             and not self.validated_extraction_enabled

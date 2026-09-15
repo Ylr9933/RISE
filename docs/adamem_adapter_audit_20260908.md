@@ -1,4 +1,7 @@
-# AdaMem Upstream And Hermes Adaptation Audit
+# AdaMem Upstream And Hermes Adaptation Audit (Historical)
+
+> Historical / retired / not current protocol. The active B0/B2 contract and
+> HermesNative adapter boundary are defined by `implementation_handoff_checklist.md`.
 
 Status: `reference`  
 Date: 2026-09-08  

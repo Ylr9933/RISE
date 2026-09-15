@@ -1,0 +1,26 @@
+{
+  "accepted": true,
+  "block_reasons": [],
+  "condition_name_allowed": "HermesNative + AdaMem",
+  "current_binding": {
+    "agent_review_hook_detected": true,
+    "immutable_policy_transport_detected": true,
+    "legacy_bridge_mem0_flat_binding_detected": true,
+    "runtime_adapter_hook_detected": true
+  },
+  "native_capability": {
+    "backend_id": "hermes-native-semantic-v1",
+    "evidence_hook": true,
+    "method_id": "hermes-native",
+    "policy_hook": true,
+    "reason_code": "supported"
+  },
+  "next_action": "run the four-family provider smoke",
+  "provider_free": true,
+  "required_target": {
+    "component": "extraction",
+    "memory_kind": "semantic",
+    "patch_space": "versioned_hermes_semantic_extraction_policy_only"
+  },
+  "schema": "rsimem-hermes-adamem-preflight-v1"
+}

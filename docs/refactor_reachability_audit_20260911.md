@@ -1,55 +1,38 @@
 # Refactor Reachability Audit
 
-Status: `completed after canonical migration`
-Date: `2026-09-12`
+Status: `Stage 5 active-surface audit accepted`
+Date: `2026-09-15`
 
-This audit records the post-freeze migration boundary. Historical protocol
-implementations remain under `experiments/legacy/`; only their temporary
-top-level forwarding modules were removed.
+## Active Surface
 
-## Legacy Source Mapping
+The executable experiment surface is limited to `experiments.base_memory`,
+`experiments.adamem`, and the generic `experiments.replicate_batch` /
+`experiments.replicate_batch_audit` infrastructure. AdaMem has exactly B0
+(`Mem0Static`) and B2 (`Mem0 + AdaMem full trajectory`) conditions.
 
-| Protocol group | New implementation path | Former public path |
-| --- | --- | --- |
-| AdaMem active protocol | `experiments/adamem/` | removed `rsimem.adamem_*` shims |
-| Base Memory active protocol | `experiments/base_memory/` | removed `rsimem.base_memory_*` shims |
-| Adaptive historical route | `experiments/legacy/adaptive/` | removed `rsimem.adaptive_*` shims |
-| Extraction historical route | `experiments/legacy/extraction/` | removed `rsimem.extraction_*` shims; reusable runtime is `rsimem.memory.extraction_validation_runtime` |
-| Native-attribution historical route | `experiments/legacy/native/` | removed `rsimem.native_*` shims |
-| Sensitivity/static-utility historical route | `experiments/legacy/sensitivity/` | removed the old sensitivity/static-utility shims |
-
-All active callers now import the canonical owners directly. No root-level
-experiment, benchmark, Hermes, evaluation, or historical-route shim remains;
-the architecture test scans the package for accidental imports of the
-repository-level `experiments` package.
-
-## Command Reachability
-
-All `pyproject.toml` console scripts resolve through `rsimem.cli.*` wrappers.
-Historical commands are retained through their canonical
-`experiments.legacy.*` modules because they have at least one of the following:
-
-- direct RSIMem regression coverage;
-- a documented historical/reproducibility reference; or
-- an accepted evidence artifact whose replay path uses the command's module.
-
-The old `python -m rsimem.<legacy_module>` paths are no longer supported or
-documented. Explicit historical replay uses the canonical module path or the
-named `rsimem-*` console command.
-
-## Shared Runtime Exceptions
-
-`rsimem.memory.extraction_validation_runtime` remains a reusable runtime
-component consumed by the active Hermes host boundary. The AdaMem policy
-adapter is owned by the concrete semantic system at
-`rsimem.memory_systems.semantic.mem0_flat.adamem_adapter`; there is no
-root-level forwarding facade for it.
+`pyproject.toml` no longer packages `experiments.legacy.*` or exposes their
+console scripts. The deleted `experiments/legacy/` tree contained sensitivity,
+oracle shortcut, adaptive, extraction optimizer, and native attribution/
+repair/scheduler protocols. `tests/legacy/` and tests with direct legacy
+imports were removed; active fixture imports are local to their owner tests.
 
 ## Verification
 
-- Legacy focused tests remain under the canonical `experiments.legacy.*`
-  imports.
-- `tests/test_architecture_boundaries.py` now verifies canonical ownership and
-  absence of root-level compatibility shims.
-- No output, task fixture, grader, provider configuration, or historical
-  evidence artifact was modified during the migration.
+- Static import search finds no `experiments.legacy`, B1 condition, or old
+  `adamem_batch_launcher`/`adamem_batch_audit` production import.
+- PAST-Bench no longer registers sensitivity state/home aliases, full-HOME
+  oracle seeds, adaptive manifest modes, or extraction validation CLI options.
+  The remaining legacy config fields are explicit fail-closed guards and are
+  not forwarded to the runner.
+- The active manifest API accepts only `native`, `native+ledger`, and
+  `native+adapter+ledger`; adaptive method/profile resolvers were removed.
+- `874` active tests pass after the deletion and migration.
+- `python -m compileall -q src experiments benchmarks/past-bench/src` and
+  `git diff --check` pass.
+- Provider-free HermesNative materialization passed for 26 families, two
+  conditions, three replicates, and 156 isolated run identities at
+  `outputs/hermes_native_adamem_formal_20260915/materialization/formal_materialization.json`.
+
+Historical artifacts remain read-only under `outputs/` and dated documents.
+Deprecated component-policy symbols may remain in focused fail-closed tests or
+historical evidence schemas; they are not active experiment or CLI routes.

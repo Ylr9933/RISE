@@ -28,6 +28,32 @@ from .hook_contract import (
     MemoryHookPoint,
     MemoryHookType,
 )
+from .component_policy import (
+    COMPONENT_POLICY_SCHEMA,
+    COMPONENT_POLICY_SCHEMA_VERSION,
+    COMPONENT_LIFECYCLE_STAGES,
+    ComponentCapability,
+    ComponentCapabilityRegistry,
+    ComponentEnvelope,
+    ComponentEvidence,
+    ComponentObservationEvidence,
+    ComponentObservationRuntime,
+    ComponentOperation,
+    ComponentPolicy,
+    ComponentPolicyBinding,
+    ComponentRuntime,
+    ComponentStatus,
+    LifecycleStage,
+    MemoryComponent,
+    reference_component_capabilities,
+    reference_thin_component_envelopes,
+    semantic_extraction_reference_policy,
+    semantic_persistence_reference_policy,
+    write_reference_policies,
+)
+from .component_observation import observe_process_event
+from .component_audit import ComponentAuditReport, audit_component_observations
+from .component_boundary import audit_component_boundary, require_clean_component_boundary
 from .surface_policy import (
     RUNTIME_SURFACE_POLICY_SCHEMA,
     RUNTIME_SURFACE_POLICY_SCHEMA_VERSION,

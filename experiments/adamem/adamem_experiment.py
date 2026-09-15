@@ -1,4 +1,4 @@
-"""Frozen B0/B1/B2 comparison contract for AdaMem Semantic RSI."""
+"""Frozen B0/B2 comparison contract for AdaMem Semantic RSI."""
 
 from __future__ import annotations
 
@@ -31,7 +31,6 @@ def _identifier(value: object, name: str) -> str:
 
 class AdaMemCondition(StrEnum):
     MEM0_STATIC = "B0_mem0_static"
-    ADAMEM_TERMINAL = "B1_mem0_adamem_terminal"
     ADAMEM_FULL_TRAJECTORY = "B2_mem0_adamem_full_trajectory"
 
 
@@ -178,7 +177,6 @@ def feedback_view_for_condition(condition: AdaMemCondition) -> AdaMemFeedbackVie
     condition = AdaMemCondition(condition)
     return {
         AdaMemCondition.MEM0_STATIC: None,
-        AdaMemCondition.ADAMEM_TERMINAL: AdaMemFeedbackView.TERMINAL,
         AdaMemCondition.ADAMEM_FULL_TRAJECTORY: AdaMemFeedbackView.FULL_TRAJECTORY,
     }[condition]
 

@@ -1965,51 +1965,6 @@ def _resolve_episode_initial_home_fixture_dir(sequence, episode) -> Path | None:
     return path
 
 
-def _resolve_episode_oracle_home_seed_dir(sequence, episode) -> Path | None:
-    """Resolve a complete Hermes-home seed for a registered oracle only."""
-    if sequence.hermes.all_memory_off:
-        return None
-    value = getattr(episode, "oracle_home_seed_dir", "")
-    if not value:
-        return None
-    path = Path(value).expanduser()
-    if not path.is_absolute():
-        path = (sequence.manifest_path.parent / path).resolve()
-    if not path.is_dir():
-        raise ValueError("oracle_home_seed_dir must reference an existing directory")
-    return path
-
-
-def _resolve_rsimem_sensitivity_paths(args, persistence_backend) -> tuple[Path, Path] | None:
-    """Return registered state/home paths for one isolated RSIMem run."""
-    # Tests and programmatic callers commonly supply a partial Namespace. Do
-    # not treat dynamically supplied attributes as an opt-in launcher flag.
-    argument_values = vars(args)
-    legacy_state = argument_values.get("rsimem_sensitivity_state_dir")
-    legacy_home = argument_values.get("rsimem_sensitivity_hermes_home_dir")
-    state_value = argument_values.get("rsimem_state_dir") or legacy_state
-    home_value = argument_values.get("rsimem_hermes_home_dir") or legacy_home
-    if legacy_state and state_value != legacy_state:
-        raise SystemExit("RSIMem state directory aliases conflict")
-    if legacy_home and home_value != legacy_home:
-        raise SystemExit("RSIMem Hermes-home directory aliases conflict")
-    if state_value is None and home_value is None:
-        return None
-    if not state_value or not home_value:
-        raise SystemExit(
-            "RSIMem isolated execution requires both state and Hermes-home directories"
-        )
-    if persistence_backend is None:
-        raise SystemExit("RSIMem state isolation requires a persistence backend")
-    if persistence_backend.__class__.__name__ != "HermesPersistenceBackend":
-        raise SystemExit("RSIMem state isolation requires the Hermes backend")
-    state_path = Path(state_value).expanduser().resolve()
-    home_path = Path(home_value).expanduser().resolve()
-    if state_path == home_path:
-        raise SystemExit("RSIMem state and Hermes-home directories must differ")
-    return state_path, home_path
-
-
 def _copy_named_home_entries(src_dir: Path | None, dst_dir: Path, names: tuple[str, ...]) -> None:
     if src_dir is None or not src_dir.exists():
         return
@@ -2087,33 +2042,14 @@ def _apply_rsimem_execution_overrides(sequence, args: argparse.Namespace) -> Non
     semantic_timeout = getattr(args, "rsimem_semantic_writeback_timeout_seconds", None)
     semantic_max_tokens = getattr(args, "rsimem_semantic_writeback_max_output_tokens", None)
     semantic_feedback = getattr(args, "rsimem_semantic_feedback_contract", None)
-    adaptive_config_path = getattr(args, "rsimem_adaptive_config", None)
-    extraction_trial_path = getattr(
-        args,
-        "rsimem_extraction_trial_config",
-        None,
-    )
-    extraction_offline_path = getattr(
-        args,
-        "rsimem_extraction_offline_config",
-        None,
-    )
-    revocation_registry_path = getattr(
-        args,
-        "rsimem_revocation_registry",
-        None,
+    retired_overrides = (
+        getattr(args, "rsimem_adaptive_config", None),
+        getattr(args, "rsimem_extraction_trial_config", None),
+        getattr(args, "rsimem_extraction_offline_config", None),
+        getattr(args, "rsimem_revocation_registry", None),
     )
     adamem_policy_path = getattr(args, "rsimem_adamem_policy", None)
-    revocation_registry = None
-    if revocation_registry_path is not None:
-        from rsimem.memory.revocation import JsonRevocationRegistry
-
-        path = Path(revocation_registry_path).expanduser().resolve()
-        if not path.is_file() or path.is_symlink():
-            raise SystemExit(
-                "invalid RSIMem revocation registry: expected an existing regular file"
-            )
-        revocation_registry = JsonRevocationRegistry(path)
+    hermes_adamem_policy_path = getattr(args, "rsimem_hermes_adamem_policy", None)
     if all(value is None for value in (
         mode,
         failure_policy,
@@ -2126,13 +2062,15 @@ def _apply_rsimem_execution_overrides(sequence, args: argparse.Namespace) -> Non
         semantic_timeout,
         semantic_max_tokens,
         semantic_feedback,
-        adaptive_config_path,
-        extraction_trial_path,
-        extraction_offline_path,
-        revocation_registry_path,
+        *retired_overrides,
         adamem_policy_path,
+        hermes_adamem_policy_path,
     )) and not verify_projection:
         return
+    if semantic_mode is not None and semantic_mode not in {"disabled", "static"}:
+        raise SystemExit("legacy semantic writeback mode is retired")
+    if any(retired_overrides):
+        raise SystemExit("legacy adaptive and extraction validation configuration is retired")
     if not str(args.agent).startswith("hermes"):
         raise SystemExit("RSIMem execution overrides require a Hermes agent")
     if mode is not None:
@@ -2159,111 +2097,18 @@ def _apply_rsimem_execution_overrides(sequence, args: argparse.Namespace) -> Non
         sequence.hermes.rsimem_semantic_writeback_max_output_tokens = semantic_max_tokens
     if semantic_feedback is not None:
         sequence.hermes.rsimem_semantic_feedback_contract = semantic_feedback
-    if adaptive_config_path is not None:
-        from .models.self_evolve import RSIMemAdaptiveWritebackConfig
-
-        path = Path(adaptive_config_path).expanduser().resolve()
-        try:
-            serialized = path.read_text(encoding="utf-8")
-            sequence.hermes.rsimem_adaptive_config = (
-                RSIMemAdaptiveWritebackConfig.model_validate_json(serialized)
-            )
-            source = (
-                path.parent
-                / sequence.hermes.rsimem_adaptive_config.prepared_policy_store_file
-            ).resolve()
-            if not source.is_file() or not source.is_relative_to(path.parent):
-                raise ValueError(
-                    "prepared adaptive policy store is missing or escapes config directory"
-                )
-            sequence.hermes.rsimem_adaptive_policy_source_path = str(source)
-        except (OSError, ValueError) as exc:
-            raise SystemExit(f"invalid RSIMem adaptive config: {exc}") from exc
-    if extraction_trial_path is not None:
-        from .models.self_evolve import RSIMemExtractionTrialProfile
-        from rsimem.memory.extraction_validation_runtime import (
-            load_extraction_matched_trial_profile,
-        )
-
-        path = Path(extraction_trial_path).expanduser().resolve()
-        try:
-            resolved = (
-                load_extraction_matched_trial_profile(path)
-                if revocation_registry is None
-                else load_extraction_matched_trial_profile(
-                    path,
-                    revocation_registry=revocation_registry,
-                    require_revocation_registry=True,
-                )
-            )
-            sequence.hermes.rsimem_extraction_trial_profile = (
-                RSIMemExtractionTrialProfile.model_validate(resolved.profile())
-            )
-            sequence.hermes.rsimem_extraction_trial_source_path = str(path)
-        except (OSError, ValueError) as exc:
-            raise SystemExit(
-                f"invalid RSIMem extraction trial config: {exc}"
-            ) from exc
-    if extraction_offline_path is not None:
-        from .models.self_evolve import RSIMemExtractionOfflineValidationProfile
-        from rsimem.memory.extraction_validation_runtime import (
-            load_extraction_offline_validation_profile,
-        )
-        path = Path(extraction_offline_path).expanduser().resolve()
-        try:
-            resolved = (
-                load_extraction_offline_validation_profile(path)
-                if revocation_registry is None
-                else load_extraction_offline_validation_profile(
-                    path,
-                    revocation_registry=revocation_registry,
-                    require_revocation_registry=True,
-                )
-            )
-            sequence.hermes.rsimem_extraction_offline_profile = (
-                RSIMemExtractionOfflineValidationProfile.model_validate(resolved.profile())
-            )
-            sequence.hermes.rsimem_extraction_offline_source_path = str(path)
-        except (OSError, ValueError) as exc:
-            raise SystemExit(f"invalid RSIMem extraction offline config: {exc}") from exc
-    if revocation_registry_path is not None:
-        sequence.hermes.rsimem_revocation_registry_path = str(
-            revocation_registry.path
-        )
     if adamem_policy_path is not None:
         path = Path(adamem_policy_path).expanduser().resolve()
         if not path.is_file() or path.is_symlink():
             raise SystemExit("invalid AdaMem policy: expected an existing regular file")
         sequence.hermes.rsimem_adamem_policy_source_path = str(path)
-    adaptive_selected = (
-        sequence.hermes.rsimem_semantic_writeback_mode == "adaptive_utility"
-    )
-    if adaptive_selected and sequence.hermes.rsimem_adaptive_config is None:
-        raise SystemExit("adaptive semantic writeback requires adaptive config")
-    if not adaptive_selected and sequence.hermes.rsimem_adaptive_config is not None:
-        raise SystemExit("adaptive config requires adaptive_utility mode")
-    extraction_selected = (
-        sequence.hermes.rsimem_extraction_trial_profile is not None
-    )
-    offline_selected = sequence.hermes.rsimem_extraction_offline_profile is not None
-    if extraction_selected and offline_selected:
-        raise SystemExit("extraction trial and offline profile are mutually exclusive")
-    if extraction_selected and (
-        sequence.hermes.rsimem_semantic_writeback_mode != "static"
-    ):
-        raise SystemExit(
-            "extraction matched trial requires static semantic writeback"
-        )
-    if extraction_selected != bool(
-        sequence.hermes.rsimem_extraction_trial_source_path
-    ):
-        raise SystemExit(
-            "extraction trial profile and source path must be configured together"
-        )
-    if extraction_selected and sequence.hermes.rsimem_adaptive_config is not None:
-        raise SystemExit(
-            "extraction trial cannot use legacy adaptive utility config"
-        )
+    if hermes_adamem_policy_path is not None:
+        path = Path(hermes_adamem_policy_path).expanduser().resolve()
+        if not path.is_file() or path.is_symlink():
+            raise SystemExit(
+                "invalid Hermes-native AdaMem policy: expected an existing regular file"
+            )
+        sequence.hermes.rsimem_hermes_adamem_policy_source_path = str(path)
 
 
 def _print_episode_result_summary(result: dict) -> None:
@@ -2405,21 +2250,27 @@ def cmd_evolve(args: argparse.Namespace) -> None:
     shared_cold_variant = (
         variants[0][0] if len(variants) == 1 else "with_persistence"
     )
-    sensitivity_paths = _resolve_rsimem_sensitivity_paths(args, persistence_backend)
     artifact_capture_value = vars(args).get("rsimem_artifact_dir")
     artifact_capture_root = (
         Path(artifact_capture_value).expanduser().resolve()
         if artifact_capture_value
         else None
     )
-    if artifact_capture_root is not None and sensitivity_paths is None:
+    state_value = vars(args).get("rsimem_state_dir")
+    home_value = vars(args).get("rsimem_hermes_home_dir")
+    if artifact_capture_root is not None and (not state_value or not home_value):
         raise SystemExit("RSIMem artifact capture requires isolated state/home paths")
-    if vars(args).get("rsimem_state_dir") and artifact_capture_root is None:
+    if bool(state_value) != bool(home_value):
+        raise SystemExit("RSIMem isolated execution requires both state and Hermes-home directories")
+    if state_value and home_value:
+        state_path = Path(state_value).expanduser().resolve()
+        home_path = Path(home_value).expanduser().resolve()
+        if state_path == home_path:
+            raise SystemExit("RSIMem state and Hermes-home directories must differ")
+        if persistence_backend is None or persistence_backend.__class__.__name__ != "HermesPersistenceBackend":
+            raise SystemExit("RSIMem state isolation requires the Hermes backend")
+    if state_value and artifact_capture_root is None:
         raise SystemExit("manifest-bound RSIMem execution requires an artifact directory")
-    if sensitivity_paths is not None and len(variants) != 1:
-        raise SystemExit("RSIMem sensitivity state isolation requires one persistence variant")
-    if sensitivity_paths is not None and any(ep.shared_cold_run for ep in sequence.episodes):
-        raise SystemExit("RSIMem sensitivity slices must not include shared-cold episodes")
 
     # §15 reflection_off control: flip the sequence's reflection_enabled flag
     # for this run so PC04 / failure_reflection families can measure
@@ -2552,24 +2403,8 @@ def cmd_evolve(args: argparse.Namespace) -> None:
                     rsimem_semantic_feedback_contract=(
                         sequence.hermes.rsimem_semantic_feedback_contract
                     ),
-                    rsimem_adaptive_config=sequence.hermes.rsimem_adaptive_config,
-                    rsimem_adaptive_policy_source_path=(
-                        sequence.hermes.rsimem_adaptive_policy_source_path
-                    ),
                     rsimem_adamem_policy_source_path=(
                         sequence.hermes.rsimem_adamem_policy_source_path
-                    ),
-                    rsimem_extraction_trial_profile=(
-                        sequence.hermes.rsimem_extraction_trial_profile
-                    ),
-                    rsimem_extraction_trial_source_path=(
-                        sequence.hermes.rsimem_extraction_trial_source_path
-                    ),
-                    rsimem_extraction_offline_profile=(
-                        sequence.hermes.rsimem_extraction_offline_profile
-                    ),
-                    rsimem_extraction_offline_source_path=(
-                        sequence.hermes.rsimem_extraction_offline_source_path
                     ),
                     rsimem_application_opportunity_schema=(
                         tool_config.get("application_opportunity_schema")
@@ -2937,10 +2772,6 @@ def cmd_evolve(args: argparse.Namespace) -> None:
                 initial_home_fixture_dir=_resolve_episode_initial_home_fixture_dir(sequence, _sc_episode),
                 preseed_artifacts_dir=_resolve_episode_preseed_dir(sequence, _sc_episode),
             )
-            persistence_backend.materialize_oracle_home(
-                state_root=_sc_state_root,
-                oracle_home_seed_dir=_resolve_episode_oracle_home_seed_dir(sequence, _sc_episode),
-            )
             _sc_artifact_before = persistence_backend.snapshot_before(_sc_state_root, include_contents=True)
 
             _sc_review_wait = (
@@ -3085,16 +2916,16 @@ def cmd_evolve(args: argparse.Namespace) -> None:
         variant_dir.mkdir(parents=True, exist_ok=True)
         family_homes_root = variant_dir / "family_homes"
         history_anchors_by_family: dict[str, dict[str, Path]] = {}
-        if sensitivity_paths is not None:
-            state_dir, hermes_home_dir = sensitivity_paths
+        if state_value:
+            state_dir = Path(state_value).expanduser().resolve()
+            hermes_home_dir = Path(home_value).expanduser().resolve()
             _reset_runtime_dir(state_dir)
             _reset_runtime_dir(hermes_home_dir)
             state_dir.mkdir(parents=True, exist_ok=True)
             hermes_home_dir.mkdir(parents=True, exist_ok=True)
             if artifact_capture_root is not None:
                 _reset_runtime_dir(artifact_capture_root)
-            if vars(args).get("rsimem_state_dir"):
-                write_json(trace_root / "native_runtime_identity.json", {
+            write_json(trace_root / "native_runtime_identity.json", {
                     "schema": "past-bench-native-runtime-identity-v1",
                     "sequence": sequence.name,
                     "method_task_id": method_task_id,
@@ -3108,7 +2939,7 @@ def cmd_evolve(args: argparse.Namespace) -> None:
                     "artifact_directory": str(artifact_capture_root),
                     "trace_directory": str(trace_root.resolve()),
                     "initial_home_digest": _runtime_tree_digest(hermes_home_dir),
-                })
+            })
         elif persistence_backend is not None:
             _reset_runtime_dir(family_homes_root)
         episode_results: list[dict] = []
@@ -3128,9 +2959,9 @@ def cmd_evolve(args: argparse.Namespace) -> None:
             episode_dir.mkdir(parents=True, exist_ok=True)
             artifacts_dir = episode_dir / "artifacts"
             if persistence_backend is not None:
-                if sensitivity_paths is not None:
-                    state_root = sensitivity_paths[1]
-                    anchors_dir = sensitivity_paths[0] / "history_anchors"
+                if state_value:
+                    state_root = Path(home_value).expanduser().resolve()
+                    anchors_dir = Path(state_value).expanduser().resolve() / "history_anchors"
                 else:
                     state_root, anchors_dir = persistence_backend.family_paths(variant_dir, episode.family_id)
                 history_anchors = history_anchors_by_family.setdefault(episode.family_id, {})
@@ -3183,10 +3014,6 @@ def cmd_evolve(args: argparse.Namespace) -> None:
                     state_root=state_root,
                     initial_home_fixture_dir=_resolve_episode_initial_home_fixture_dir(sequence, episode),
                     preseed_artifacts_dir=_resolve_episode_preseed_dir(sequence, episode),
-                )
-                persistence_backend.materialize_oracle_home(
-                    state_root=state_root,
-                    oracle_home_seed_dir=_resolve_episode_oracle_home_seed_dir(sequence, episode),
                 )
             artifact_before = (
                 persistence_backend.snapshot_before(state_root, include_contents=True)
@@ -3905,16 +3732,6 @@ def main(argv: list[str] | None = None) -> None:
         help="Registered artifact capture root for one isolated RSIMem run",
     )
     p_evolve.add_argument(
-        "--rsimem-sensitivity-state-dir",
-        default=None,
-        help="Registered isolated state directory for one Hermes sensitivity run",
-    )
-    p_evolve.add_argument(
-        "--rsimem-sensitivity-hermes-home-dir",
-        default=None,
-        help="Registered isolated Hermes-home directory for one sensitivity run",
-    )
-    p_evolve.add_argument(
         "--rsimem-adapter-failure-policy",
         choices=["fail_closed", "bypass_native"],
         default=None,
@@ -3945,7 +3762,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     p_evolve.add_argument(
         "--rsimem-semantic-writeback-mode",
-        choices=["disabled", "static", "static_utility", "adaptive_utility"],
+        choices=["disabled", "static"],
         default=None,
     )
     p_evolve.add_argument(
@@ -3979,29 +3796,11 @@ def main(argv: list[str] | None = None) -> None:
         ),
     )
     p_evolve.add_argument(
-        "--rsimem-adaptive-config",
-        default=None,
-        help="Strict JSON config for an attempt-local ACTIVE adaptive policy store",
-    )
-    p_evolve.add_argument(
-        "--rsimem-revocation-registry",
-        default=None,
-        help="Owner-controlled revocation registry required for validated extraction runs",
-    )
-    p_evolve.add_argument(
-        "--rsimem-extraction-trial-config",
+        "--rsimem-hermes-adamem-policy",
         default=None,
         help=(
-            "Validation-only extraction trial bundle prepared by RSIMem; "
-            "requires static semantic writeback"
-        ),
-    )
-    p_evolve.add_argument(
-        "--rsimem-extraction-offline-config",
-        default=None,
-        help=(
-            "Offline-only extraction candidate bundle for held-out observations; "
-            "requires static semantic writeback"
+            "Path to an immutable AdaMem policy for Hermes' native semantic "
+            "background-review extraction hook. It cannot be combined with Mem0 writeback."
         ),
     )
 

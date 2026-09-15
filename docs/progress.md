@@ -1,4 +1,8 @@
-# RSIMem Progress
+# RSIMem Progress (Historical)
+
+> Historical / retired / not current protocol. This dated record may mention
+> B1, sensitivity, extraction optimizer, or native attribution routes removed
+> in Stage 5. Use `implementation_handoff_checklist.md` for active execution.
 
 ## 2026-09-13: Refactor Freeze And 26-Family B0/B2 Validation
 

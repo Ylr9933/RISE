@@ -1646,11 +1646,25 @@ class AIAgent:
         """
         import threading
 
-        # Pick the right prompt based on which triggers fired
+        # A bound RSIMem policy may narrow the native semantic review decision,
+        # but it never replaces Hermes' memory tool or storage implementation.
+        native_memory_prompt = getattr(
+            self, "_rsimem_native_semantic_extraction_prompt", None
+        )
         if review_memory and review_skills:
-            prompt = self._COMBINED_REVIEW_PROMPT
+            if isinstance(native_memory_prompt, str) and native_memory_prompt.strip():
+                # Keep the native semantic policy as the complete memory
+                # instruction. The generic combined prompt also authorizes
+                # profile writes, which are outside this binding's scope.
+                prompt = native_memory_prompt + "\n\n" + self._SKILL_REVIEW_PROMPT
+            else:
+                prompt = self._COMBINED_REVIEW_PROMPT
         elif review_memory:
-            prompt = self._MEMORY_REVIEW_PROMPT
+            prompt = (
+                native_memory_prompt
+                if isinstance(native_memory_prompt, str) and native_memory_prompt.strip()
+                else self._MEMORY_REVIEW_PROMPT
+            )
         else:
             prompt = self._SKILL_REVIEW_PROMPT
 
@@ -1677,9 +1691,17 @@ class AIAgent:
                     )
                     review_agent._memory_store = self._memory_store
                     review_agent._memory_enabled = self._memory_enabled
-                    review_agent._user_profile_enabled = self._user_profile_enabled
+                    review_agent._user_profile_enabled = (
+                        False
+                        if isinstance(native_memory_prompt, str)
+                        and native_memory_prompt.strip()
+                        else self._user_profile_enabled
+                    )
                     review_agent._memory_nudge_interval = 0
                     review_agent._skill_nudge_interval = 0
+                    review_agent._rsimem_native_semantic_extraction_prompt = (
+                        native_memory_prompt
+                    )
 
                     from agent.auxiliary_client import use_request_executors
 

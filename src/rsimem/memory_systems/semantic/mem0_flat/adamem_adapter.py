@@ -62,9 +62,7 @@ def _content_free(value: object) -> None:
 
 
 class AdaMemFeedbackView(StrEnum):
-    TERMINAL = "terminal"
     FULL_TRAJECTORY = "full_trajectory"
-    NATIVE = "native"
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,12 +240,10 @@ def build_feedback_request(
     _content_free(feedback)
     view = AdaMemFeedbackView(feedback_view)
     allowed = {
-        AdaMemFeedbackView.TERMINAL: {"outcome", "user_feedback", "environment_feedback"},
         AdaMemFeedbackView.FULL_TRAJECTORY: {
             "outcome", "user_feedback", "environment_feedback", "messages",
             "tool_calls", "memory_operations", "memory_state", "visible_output",
         },
-        AdaMemFeedbackView.NATIVE: {"messages", "user_feedback", "environment_feedback"},
     }[view]
     if set(feedback) - allowed:
         raise ValueError("AdaMem feedback view contains disallowed fields")

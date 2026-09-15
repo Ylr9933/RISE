@@ -1,4 +1,7 @@
-# SM01 AdaMem Trajectory Results
+# SM01 AdaMem Trajectory Results (Historical)
+
+> Historical / retired / not current protocol. It may mention B1, which no
+> longer exists in the active experiment surface.
 
 Status: `current result`  
 Date: 2026-09-08  

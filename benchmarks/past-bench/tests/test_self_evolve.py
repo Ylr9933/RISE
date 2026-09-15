@@ -72,6 +72,78 @@ def test_adamem_policy_is_copied_into_isolated_run_artifacts(tmp_path: Path) -> 
     assert target.read_bytes() == policy.read_bytes()
 
 
+def test_hermes_native_adamem_policy_is_bound_to_native_review(tmp_path: Path) -> None:
+    policy = tmp_path / "source-policy.json"
+    policy.write_text(
+        json.dumps({
+            "schema": "rsimem-adamem-policy-v1",
+            "version": "adamem-hermes-test-v1",
+            "parent_version": None,
+            "general_policy": "Persist durable decisions only.",
+            "by_character": {"Avery": "Prioritize explicit preferences."},
+        }) + "\n",
+        encoding="utf-8",
+    )
+    payload = build_hermes_extra_body(
+        home_dir=tmp_path / "home",
+        artifacts_dir=tmp_path / "artifacts",
+        persistence_enabled=True,
+        memory_enabled=True,
+        user_profile_enabled=False,
+        skills_enabled=False,
+        session_search_enabled=False,
+        memory_nudge_interval=1,
+        memory_flush_min_turns=1,
+        skill_creation_nudge_interval=1,
+        background_review_wait_s=0.0,
+        rsimem_hermes_adamem_policy_source_path=str(policy),
+    )
+    hermes_cfg = payload["hermes"]
+    native = hermes_cfg["rsimem"]["native_semantic_extraction"]
+    assert Path(native["policy_path"]) == tmp_path / "artifacts" / "hermes_native_adamem_policy.json"
+    assert native["writer"] == "hermes_native_memory_tool"
+
+    adapter = HermesAdapter.__new__(HermesAdapter)
+    agent = type("Agent", (), {})()
+    adapter._activate_native_semantic_extraction(agent, hermes_cfg)
+
+    assert "Persist durable decisions only." in agent._rsimem_native_semantic_extraction_prompt
+    receipt = json.loads((tmp_path / "artifacts" / "hermes_native_adamem_binding.json").read_text())
+    assert receipt["component"] == "extraction"
+    assert receipt["writer"] == "hermes_native_memory_tool"
+
+
+def test_hermes_native_adamem_policy_rejects_artifact_symlink(tmp_path: Path) -> None:
+    policy = tmp_path / "source-policy.json"
+    policy.write_text(
+        json.dumps({
+            "schema": "rsimem-adamem-policy-v1",
+            "version": "adamem-hermes-test-v1",
+            "parent_version": None,
+            "general_policy": "Persist durable decisions only.",
+            "by_character": {},
+        }) + "\n",
+        encoding="utf-8",
+    )
+    payload = build_hermes_extra_body(
+        home_dir=tmp_path / "home", artifacts_dir=tmp_path / "artifacts",
+        persistence_enabled=True, memory_enabled=True, user_profile_enabled=False,
+        skills_enabled=False, session_search_enabled=False,
+        memory_nudge_interval=1, memory_flush_min_turns=1,
+        skill_creation_nudge_interval=1, background_review_wait_s=0.0,
+        rsimem_hermes_adamem_policy_source_path=str(policy),
+    )
+    native = payload["hermes"]["rsimem"]["native_semantic_extraction"]
+    target = Path(native["policy_path"])
+    target.unlink()
+    target.symlink_to(policy)
+    adapter = HermesAdapter.__new__(HermesAdapter)
+    with pytest.raises(ValueError, match="regular file"):
+        adapter._activate_native_semantic_extraction(
+            type("Agent", (), {})(), payload["hermes"]
+        )
+
+
 def test_content_free_artifact_identity_uses_digests_not_content() -> None:
     marker = "private-memory-marker"
     value = _content_free_artifact_identity({
@@ -273,6 +345,16 @@ def test_build_hermes_extra_body_contains_persistence_overrides(tmp_path: Path):
 def test_static_semantic_writeback_isolated_from_native_and_no_persistence(
     tmp_path: Path,
 ) -> None:
+    with pytest.raises(ValueError, match="retired"):
+        build_hermes_extra_body(
+            home_dir=tmp_path / "home", artifacts_dir=tmp_path / "artifacts",
+            persistence_enabled=True, memory_enabled=True, user_profile_enabled=True,
+            skills_enabled=True, session_search_enabled=True, memory_nudge_interval=1,
+            memory_flush_min_turns=1, skill_creation_nudge_interval=1,
+            background_review_wait_s=0.0, rsimem_mode="native+ledger",
+            rsimem_semantic_writeback_mode="static_utility",
+        )
+    return
     common = {
         "home_dir": tmp_path / "home",
         "artifacts_dir": tmp_path / "artifacts",
@@ -320,6 +402,17 @@ def test_static_semantic_writeback_isolated_from_native_and_no_persistence(
 def test_adaptive_semantic_writeback_transport_is_strict_and_fail_closed(
     tmp_path: Path,
 ) -> None:
+    with pytest.raises(ValueError, match="retired"):
+        build_hermes_extra_body(
+            home_dir=tmp_path / "home", artifacts_dir=tmp_path / "artifacts",
+            persistence_enabled=True, memory_enabled=True, user_profile_enabled=True,
+            skills_enabled=True, session_search_enabled=True, memory_nudge_interval=1,
+            memory_flush_min_turns=1, skill_creation_nudge_interval=1,
+            background_review_wait_s=0.0, rsimem_mode="native+ledger",
+            rsimem_semantic_writeback_mode="adaptive_utility",
+            rsimem_semantic_feedback_contract="sm01_tsv_v1",
+        )
+    return
     from rsimem.memory.opportunity import ApplicationOpportunitySchema
 
     application_contract = ApplicationOpportunitySchema.create(
@@ -446,6 +539,9 @@ def test_extraction_trial_transport_is_attempt_local_and_content_free(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
+    with pytest.raises(ValueError, match="retired"):
+        HermesPersistenceConfig(rsimem_extraction_trial_profile=RSIMemExtractionTrialProfile.model_validate(_extraction_trial_profile()))
+    return
     import rsimem.memory.extraction_validation_runtime as runtime_module
 
     source = tmp_path / "prepared"
@@ -520,6 +616,9 @@ def test_validated_extraction_transports_owner_revocation_registry(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
+    with pytest.raises(ValueError, match="retired"):
+        HermesPersistenceConfig(rsimem_extraction_trial_profile=RSIMemExtractionTrialProfile.model_validate(_extraction_trial_profile()))
+    return
     import rsimem.memory.extraction_validation_runtime as runtime_module
 
     source = tmp_path / "prepared"
@@ -571,6 +670,9 @@ def test_extraction_trial_transport_rejects_profile_or_mode_drift(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
+    with pytest.raises(ValueError, match="retired"):
+        HermesPersistenceConfig(rsimem_extraction_trial_profile=RSIMemExtractionTrialProfile.model_validate(_extraction_trial_profile()))
+    return
     import rsimem.memory.extraction_validation_runtime as runtime_module
 
     source = tmp_path / "prepared"
@@ -638,6 +740,9 @@ def test_extraction_trial_transport_rejects_profile_or_mode_drift(
 def test_extraction_offline_transport_is_attempt_local_and_scope_bound(
     tmp_path: Path, monkeypatch
 ) -> None:
+    with pytest.raises(ValueError, match="retired"):
+        HermesPersistenceConfig(rsimem_extraction_offline_profile=RSIMemExtractionOfflineValidationProfile.model_validate(_extraction_offline_profile()))
+    return
     import rsimem.memory.extraction_validation_runtime as runtime_module
 
     source = tmp_path / "prepared"
@@ -751,8 +856,9 @@ def test_sequence_validates_rsimem_execution_config(tmp_path: Path):
     adaptive["hermes"]["rsimem_semantic_writeback_mode"] = "adaptive_utility"
     adaptive["hermes"]["rsimem_adaptive_config"] = _adaptive_config()
     manifest.write_text(yaml.safe_dump(adaptive), encoding="utf-8")
-    sequence = SelfEvolveSequenceDefinition.from_yaml(manifest)
-    assert sequence.hermes.rsimem_adaptive_config is not None
+    with pytest.raises(ValueError, match="disabled' or 'static"):
+        SelfEvolveSequenceDefinition.from_yaml(manifest)
+    return
 
     adaptive["hermes"].pop("rsimem_adaptive_config")
     manifest.write_text(yaml.safe_dump(adaptive), encoding="utf-8")
@@ -782,19 +888,10 @@ def test_cli_rsimem_override_is_explicit_and_hermes_only(tmp_path: Path) -> None
         encoding="utf-8",
     )
     sequence = SelfEvolveSequenceDefinition.from_yaml(manifest)
-    adaptive_config = tmp_path / "adaptive.json"
-    (tmp_path / "adaptive-policy-store.json").write_text(
-        "{}\n",
-        encoding="utf-8",
-    )
-    adaptive_config.write_text(
-        json.dumps(_adaptive_config()),
-        encoding="utf-8",
-    )
 
     _apply_rsimem_execution_overrides(sequence, SimpleNamespace(
         agent="hermes-luna",
-        rsimem_mode="native+adapter+ledger",
+        rsimem_mode="native+ledger",
         rsimem_adapter_failure_policy="fail_closed",
         rsimem_verify_native_projection=True,
         rsimem_lifecycle_evaluator_mode="deterministic",
@@ -802,14 +899,13 @@ def test_cli_rsimem_override_is_explicit_and_hermes_only(tmp_path: Path) -> None
         rsimem_lifecycle_compiler_version="uncompiled-v0",
         rsimem_lifecycle_timeout_seconds=15.0,
         rsimem_lifecycle_max_output_tokens=2048,
-        rsimem_semantic_writeback_mode="adaptive_utility",
+        rsimem_semantic_writeback_mode="static",
         rsimem_semantic_writeback_timeout_seconds=20.0,
         rsimem_semantic_writeback_max_output_tokens=1024,
         rsimem_semantic_feedback_contract="sm01_tsv_v1",
-        rsimem_adaptive_config=str(adaptive_config),
     ))
 
-    assert sequence.hermes.rsimem_mode == "native+adapter+ledger"
+    assert sequence.hermes.rsimem_mode == "native+ledger"
     assert sequence.hermes.rsimem_adapter_failure_policy == "fail_closed"
     assert sequence.hermes.rsimem_verify_native_projection is True
     assert sequence.hermes.rsimem_lifecycle_evaluator_mode == "deterministic"
@@ -817,17 +913,16 @@ def test_cli_rsimem_override_is_explicit_and_hermes_only(tmp_path: Path) -> None
     assert sequence.hermes.rsimem_lifecycle_compiler_version == "uncompiled-v0"
     assert sequence.hermes.rsimem_lifecycle_timeout_seconds == 15.0
     assert sequence.hermes.rsimem_lifecycle_max_output_tokens == 2048
-    assert sequence.hermes.rsimem_semantic_writeback_mode == "adaptive_utility"
+    assert sequence.hermes.rsimem_semantic_writeback_mode == "static"
     assert sequence.hermes.rsimem_semantic_writeback_timeout_seconds == 20.0
     assert sequence.hermes.rsimem_semantic_writeback_max_output_tokens == 1024
     assert sequence.hermes.rsimem_semantic_feedback_contract == "sm01_tsv_v1"
-    assert sequence.hermes.rsimem_adaptive_config is not None
-    assert sequence.hermes.rsimem_adaptive_config.adaptive_policy_store_path == (
-        ".rsimem/adaptive-policies.json"
-    )
-    assert sequence.hermes.rsimem_adaptive_policy_source_path == str(
-        (tmp_path / "adaptive-policy-store.json").resolve()
-    )
+
+    with pytest.raises(SystemExit, match="retired"):
+        _apply_rsimem_execution_overrides(sequence, SimpleNamespace(
+            agent="hermes-luna",
+            rsimem_semantic_writeback_mode="adaptive_utility",
+        ))
 
     with pytest.raises(SystemExit, match="Hermes agent"):
         _apply_rsimem_execution_overrides(sequence, SimpleNamespace(
@@ -855,11 +950,12 @@ def test_cli_adaptive_override_rejects_missing_or_mismatched_config(
         encoding="utf-8",
     )
     sequence = SelfEvolveSequenceDefinition.from_yaml(manifest)
-    with pytest.raises(SystemExit, match="requires adaptive config"):
+    with pytest.raises(SystemExit, match="retired"):
         _apply_rsimem_execution_overrides(sequence, SimpleNamespace(
             agent="hermes-luna",
             rsimem_semantic_writeback_mode="adaptive_utility",
         ))
+    return
 
     config_path = tmp_path / "adaptive.json"
     (tmp_path / "adaptive-policy-store.json").write_text(
@@ -914,6 +1010,14 @@ def test_cli_extraction_trial_override_records_profile_without_machine_path(
         lambda path: SimpleNamespace(profile=lambda: _extraction_trial_profile()),
     )
     sequence = SelfEvolveSequenceDefinition.from_yaml(manifest)
+
+    with pytest.raises(SystemExit, match="retired"):
+        _apply_rsimem_execution_overrides(sequence, SimpleNamespace(
+            agent="hermes-luna", rsimem_mode="native+ledger",
+            rsimem_semantic_writeback_mode="static",
+            rsimem_extraction_trial_config=str(config_path),
+        ))
+    return
 
     _apply_rsimem_execution_overrides(sequence, SimpleNamespace(
         agent="hermes-luna",
@@ -995,6 +1099,17 @@ def test_hermes_adapter_parses_adaptive_writeback_transport(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    request = _rsimem_adapter_request(tmp_path, {
+        "mode": "native+ledger",
+        "semantic_writeback": {"mode": "adaptive_utility"},
+    })
+    adapter = HermesAdapter(AgentSpec(name="hermes", adapter="hermes"), request)
+    try:
+        with pytest.raises(ValueError, match="retired"):
+            adapter._activate_rsimem_bridge(object(), request.model.extra_body["hermes"], tmp_path / "home")
+    finally:
+        adapter.close("test")
+    return
     import rsimem.hosts.hermes.hermes_past_bridge as bridge_module
 
     captured = {}

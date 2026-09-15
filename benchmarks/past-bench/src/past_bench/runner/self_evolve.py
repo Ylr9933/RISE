@@ -17,11 +17,6 @@ from typing import Any, Mapping
 
 from ..models.content import TextBlock
 from ..models.scoring import compute_task_score, is_pass
-from ..models.self_evolve import (
-    RSIMemAdaptiveWritebackConfig,
-    RSIMemExtractionOfflineValidationProfile,
-    RSIMemExtractionTrialProfile,
-)
 from ..models.task import Prompt, TaskDefinition
 from ..models.trace import TraceMessage
 from ..trace.reader import load_trace
@@ -127,14 +122,8 @@ def build_hermes_extra_body(
     rsimem_semantic_writeback_timeout_seconds: float = 30.0,
     rsimem_semantic_writeback_max_output_tokens: int = 4096,
     rsimem_semantic_feedback_contract: str = "disabled",
-    rsimem_adaptive_config: RSIMemAdaptiveWritebackConfig | dict | None = None,
-    rsimem_adaptive_policy_source_path: str = "",
-    rsimem_extraction_trial_profile: RSIMemExtractionTrialProfile | dict | None = None,
-    rsimem_extraction_trial_source_path: str = "",
-    rsimem_extraction_offline_profile: RSIMemExtractionOfflineValidationProfile | dict | None = None,
-    rsimem_extraction_offline_source_path: str = "",
-    rsimem_revocation_registry_path: str = "",
     rsimem_adamem_policy_source_path: str = "",
+    rsimem_hermes_adamem_policy_source_path: str = "",
     rsimem_application_opportunity_schema: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Return a ``model.extra_body`` override for the Hermes adapter."""
@@ -158,6 +147,8 @@ def build_hermes_extra_body(
     semantic_writeback_mode = (
         rsimem_semantic_writeback_mode if persistence_enabled else "disabled"
     )
+    if semantic_writeback_mode not in {"disabled", "static"}:
+        raise ValueError("legacy semantic writeback mode is retired")
     semantic_writeback = {
         "mode": semantic_writeback_mode,
         "timeout_seconds": rsimem_semantic_writeback_timeout_seconds,
@@ -177,26 +168,27 @@ def build_hermes_extra_body(
         target_policy = artifacts_dir / "adamem_policy.json"
         _copy_immutable_file(source_policy, target_policy)
         semantic_writeback["adamem_policy_path"] = str(target_policy)
-    attempt_revocation_registry: Path | None = None
-    if rsimem_revocation_registry_path:
-        if (
-            rsimem_extraction_trial_profile is None
-            and rsimem_extraction_offline_profile is None
-        ):
+    native_semantic_extraction = None
+    if rsimem_hermes_adamem_policy_source_path:
+        if semantic_writeback_mode != "disabled":
             raise ValueError(
-                "revocation registry requires validated extraction runtime"
+                "Hermes-native AdaMem policy cannot use static semantic writeback"
             )
-        # Keep the final component unresolved so symlinked owner state is
-        # rejected instead of silently copied from an unrelated target.
-        source_registry = Path(rsimem_revocation_registry_path).expanduser().absolute()
-        if source_registry.is_symlink() or not source_registry.is_file():
+        if not memory_enabled or not persistence_enabled:
             raise ValueError(
-                "RSIMem revocation registry must be an existing regular file"
+                "Hermes-native AdaMem policy requires native semantic memory"
             )
-        target_registry = home_dir / ".rsimem" / "revocations.jsonl"
-        _copy_immutable_file(source_registry, target_registry)
-        attempt_revocation_registry = target_registry
-        semantic_writeback["revocation_registry_path"] = ".rsimem/revocations.jsonl"
+        source_policy = Path(rsimem_hermes_adamem_policy_source_path).expanduser().absolute()
+        if source_policy.is_symlink() or not source_policy.is_file():
+            raise ValueError("Hermes-native AdaMem policy source must be an existing regular file")
+        target_policy = artifacts_dir / "hermes_native_adamem_policy.json"
+        _copy_immutable_file(source_policy, target_policy)
+        native_semantic_extraction = {
+            "policy_path": str(target_policy),
+            "component": "extraction",
+            "memory_kind": "semantic",
+            "writer": "hermes_native_memory_tool",
+        }
     application_schema = None
     if rsimem_application_opportunity_schema is not None:
         # The schema is public application metadata, not benchmark evidence.
@@ -212,89 +204,14 @@ def build_hermes_extra_body(
         raise ValueError(
             "semantic feedback requires a frozen application opportunity schema"
         )
-    if semantic_writeback_mode in {"static", "static_utility", "adaptive_utility"}:
+    if semantic_writeback_mode == "static":
         if rsimem_mode != "native+ledger":
             raise ValueError("static semantic writeback requires native+ledger mode")
-        if semantic_writeback_mode == "adaptive_utility":
-            if rsimem_adaptive_config is None:
-                raise ValueError("adaptive semantic writeback requires adaptive config")
-            adaptive = RSIMemAdaptiveWritebackConfig.model_validate(
-                rsimem_adaptive_config
-            )
-            source = Path(rsimem_adaptive_policy_source_path).expanduser()
-            if not rsimem_adaptive_policy_source_path or not source.is_file():
-                raise ValueError(
-                    "adaptive semantic writeback requires a prepared policy store"
-                )
-            source = source.resolve()
-            target = (
-                home_dir / adaptive.adaptive_policy_store_path
-            ).expanduser().resolve()
-            resolved_home = home_dir.expanduser().resolve()
-            if not target.is_relative_to(resolved_home):
-                raise ValueError("adaptive policy store escapes Hermes home")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            if target.exists():
-                if target.read_bytes() != source.read_bytes():
-                    raise ValueError(
-                        "attempt-local adaptive policy store conflicts with prepared store"
-                    )
-            else:
-                shutil.copy2(source, target)
-            semantic_writeback.update(adaptive.model_dump(
-                mode="json",
-                exclude={"schema_version", "prepared_policy_store_file"},
-            ))
-        elif rsimem_adaptive_config is not None:
-            raise ValueError("adaptive config requires adaptive_utility mode")
-        if rsimem_extraction_trial_profile is not None:
-            if semantic_writeback_mode != "static":
-                raise ValueError(
-                    "extraction matched trial requires static semantic writeback"
-                )
-            profile = RSIMemExtractionTrialProfile.model_validate(
-                rsimem_extraction_trial_profile
-            )
-            target_config = _materialize_extraction_trial_bundle(
-                source_config_path=rsimem_extraction_trial_source_path,
-                artifacts_dir=artifacts_dir,
-                expected_profile=profile,
-                revocation_registry_path=attempt_revocation_registry,
-            )
-            semantic_writeback.update({
-                "extraction_runtime_scope": "matched_validation",
-                "extraction_runtime_config_path": str(target_config),
-            })
-        elif rsimem_extraction_offline_profile is not None:
-            profile = RSIMemExtractionOfflineValidationProfile.model_validate(
-                rsimem_extraction_offline_profile
-            )
-            target_config = _materialize_extraction_offline_bundle(
-                source_config_path=rsimem_extraction_offline_source_path,
-                artifacts_dir=artifacts_dir,
-                expected_profile=profile,
-                revocation_registry_path=attempt_revocation_registry,
-            )
-            semantic_writeback.update({
-                "extraction_runtime_scope": "offline_validation",
-                "extraction_runtime_config_path": str(target_config),
-            })
-        elif rsimem_extraction_trial_source_path:
-            raise ValueError("extraction trial source requires a trial profile")
-        elif rsimem_extraction_offline_source_path:
-            raise ValueError("extraction offline source requires a profile")
         enabled_toolsets = [
             toolset for toolset in enabled_toolsets if toolset != "memory"
         ]
     elif rsimem_semantic_feedback_contract != "disabled" and persistence_enabled:
         raise ValueError("semantic feedback contract requires writeback mode")
-    elif (
-        rsimem_extraction_trial_profile is not None
-        or rsimem_extraction_trial_source_path
-        or rsimem_extraction_offline_profile is not None
-        or rsimem_extraction_offline_source_path
-    ) and persistence_enabled:
-        raise ValueError("extraction trial requires static semantic writeback")
 
     rsimem_payload = {
         "mode": rsimem_mode,
@@ -310,6 +227,8 @@ def build_hermes_extra_body(
         },
         "semantic_writeback": semantic_writeback,
     }
+    if native_semantic_extraction is not None:
+        rsimem_payload["native_semantic_extraction"] = native_semantic_extraction
     if application_schema is not None:
         rsimem_payload["application_opportunity_schema"] = application_schema
 
@@ -351,127 +270,6 @@ def _copy_immutable_file(source: Path, target: Path) -> None:
             )
         return
     shutil.copy2(source, target)
-
-
-def _materialize_extraction_trial_bundle(
-    *,
-    source_config_path: str,
-    artifacts_dir: Path,
-    expected_profile: RSIMemExtractionTrialProfile,
-    revocation_registry_path: Path | None = None,
-) -> Path:
-    if not source_config_path:
-        raise ValueError("extraction matched trial requires a source config")
-    source = Path(source_config_path).expanduser().resolve()
-    from rsimem.memory.extraction_validation_runtime import (
-        EXTRACTION_TRIAL_CONFIG_FILE,
-        EXTRACTION_TRIAL_OFFLINE_DECISION_FILE,
-        EXTRACTION_TRIAL_POLICY_STORE_FILE,
-        load_extraction_matched_trial_profile,
-    )
-    from rsimem.memory.revocation import JsonRevocationRegistry
-
-    revocation_registry = (
-        JsonRevocationRegistry(revocation_registry_path)
-        if revocation_registry_path is not None
-        else None
-    )
-
-    resolved = (
-        load_extraction_matched_trial_profile(source)
-        if revocation_registry is None
-        else load_extraction_matched_trial_profile(
-            source,
-            revocation_registry=revocation_registry,
-            require_revocation_registry=True,
-        )
-    )
-    actual_profile = RSIMemExtractionTrialProfile.model_validate(
-        resolved.profile()
-    )
-    if actual_profile != expected_profile:
-        raise ValueError("extraction trial source profile differs from manifest")
-    target_root = artifacts_dir.expanduser().resolve() / "rsimem_extraction_trial"
-    targets = {
-        resolved.config_path: target_root / EXTRACTION_TRIAL_CONFIG_FILE,
-        resolved.policy_store_path: target_root / EXTRACTION_TRIAL_POLICY_STORE_FILE,
-        resolved.offline_decision_path: (
-            target_root / EXTRACTION_TRIAL_OFFLINE_DECISION_FILE
-        ),
-    }
-    for source_path, target_path in targets.items():
-        _copy_immutable_file(source_path, target_path)
-    target_config = target_root / EXTRACTION_TRIAL_CONFIG_FILE
-    copied = (
-        load_extraction_matched_trial_profile(target_config)
-        if revocation_registry is None
-        else load_extraction_matched_trial_profile(
-            target_config,
-            revocation_registry=revocation_registry,
-            require_revocation_registry=True,
-        )
-    )
-    copied_profile = RSIMemExtractionTrialProfile.model_validate(copied.profile())
-    if copied_profile != expected_profile:
-        raise ValueError("attempt-local extraction trial profile differs")
-    return target_config
-
-
-def _materialize_extraction_offline_bundle(
-    *,
-    source_config_path: str,
-    artifacts_dir: Path,
-    expected_profile: RSIMemExtractionOfflineValidationProfile,
-    revocation_registry_path: Path | None = None,
-) -> Path:
-    if not source_config_path:
-        raise ValueError("extraction offline validation requires a source config")
-    source = Path(source_config_path).expanduser().resolve()
-    from rsimem.memory.extraction_validation_runtime import (
-        EXTRACTION_OFFLINE_CANDIDATE_FILE,
-        EXTRACTION_OFFLINE_CONFIG_FILE,
-        load_extraction_offline_validation_profile,
-    )
-    from rsimem.memory.revocation import JsonRevocationRegistry
-
-    revocation_registry = (
-        JsonRevocationRegistry(revocation_registry_path)
-        if revocation_registry_path is not None
-        else None
-    )
-    resolved = (
-        load_extraction_offline_validation_profile(source)
-        if revocation_registry is None
-        else load_extraction_offline_validation_profile(
-            source,
-            revocation_registry=revocation_registry,
-            require_revocation_registry=True,
-        )
-    )
-    actual = RSIMemExtractionOfflineValidationProfile.model_validate(resolved.profile())
-    if actual != expected_profile:
-        raise ValueError("extraction offline source profile differs from manifest")
-    target_root = artifacts_dir.expanduser().resolve() / "rsimem_extraction_offline"
-    targets = {
-        resolved.config_path: target_root / EXTRACTION_OFFLINE_CONFIG_FILE,
-        resolved.candidate_artifact_path: target_root / EXTRACTION_OFFLINE_CANDIDATE_FILE,
-    }
-    for source_path, target_path in targets.items():
-        _copy_immutable_file(source_path, target_path)
-    target_config = target_root / EXTRACTION_OFFLINE_CONFIG_FILE
-    copied = (
-        load_extraction_offline_validation_profile(target_config)
-        if revocation_registry is None
-        else load_extraction_offline_validation_profile(
-            target_config,
-            revocation_registry=revocation_registry,
-            require_revocation_registry=True,
-        )
-    )
-    copied_profile = RSIMemExtractionOfflineValidationProfile.model_validate(copied.profile())
-    if copied_profile != expected_profile:
-        raise ValueError("attempt-local extraction offline profile differs")
-    return target_config
 
 
 def materialize_task_hermes_seed(
@@ -808,15 +606,6 @@ class PersistenceBackend:
     ) -> None:
         raise NotImplementedError
 
-    def materialize_oracle_home(
-        self,
-        *,
-        state_root: Path,
-        oracle_home_seed_dir: Path | None,
-    ) -> None:
-        if oracle_home_seed_dir is not None:
-            raise ValueError("full Hermes oracle home seeds require the Hermes backend")
-
     def build_extra_body(
         self,
         *,
@@ -858,24 +647,6 @@ class HermesPersistenceBackend(PersistenceBackend):
             state_root,
             ("memories", "skills"),
             overlay=True,
-        )
-
-    def materialize_oracle_home(
-        self,
-        *,
-        state_root: Path,
-        oracle_home_seed_dir: Path | None,
-    ) -> None:
-        if oracle_home_seed_dir is None:
-            return
-        if not oracle_home_seed_dir.is_dir():
-            raise ValueError("oracle home seed must be a directory")
-        self.reset_state(state_root)
-        _copy_named_entries(
-            oracle_home_seed_dir,
-            state_root,
-            ("memories", "skills", "sessions", "state.db", "state.db-wal", "state.db-shm"),
-            overlay=False,
         )
 
     def build_extra_body(
@@ -937,28 +708,12 @@ class HermesPersistenceBackend(PersistenceBackend):
             rsimem_semantic_feedback_contract=(
                 sequence.hermes.rsimem_semantic_feedback_contract
             ),
-            rsimem_adaptive_config=sequence.hermes.rsimem_adaptive_config,
-            rsimem_adaptive_policy_source_path=(
-                sequence.hermes.rsimem_adaptive_policy_source_path
-            ),
-            rsimem_extraction_trial_profile=(
-                sequence.hermes.rsimem_extraction_trial_profile
-            ),
-            rsimem_extraction_trial_source_path=(
-                sequence.hermes.rsimem_extraction_trial_source_path
-            ),
-            rsimem_extraction_offline_profile=(
-                sequence.hermes.rsimem_extraction_offline_profile
-            ),
-            rsimem_extraction_offline_source_path=(
-                sequence.hermes.rsimem_extraction_offline_source_path
-            ),
-            rsimem_revocation_registry_path=(
-                sequence.hermes.rsimem_revocation_registry_path
-            ),
-            rsimem_adamem_policy_source_path=(
-                sequence.hermes.rsimem_adamem_policy_source_path
-            ),
+                    rsimem_adamem_policy_source_path=(
+                        sequence.hermes.rsimem_adamem_policy_source_path
+                    ),
+                    rsimem_hermes_adamem_policy_source_path=(
+                        sequence.hermes.rsimem_hermes_adamem_policy_source_path
+                    ),
             rsimem_application_opportunity_schema=(
                 tool_config.get("application_opportunity_schema")
             ),

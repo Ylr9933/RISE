@@ -1,4 +1,7 @@
-# Refactor Release Notes
+# Refactor Release Notes (Historical)
+
+> Historical / retired / not current protocol. Superseded by the Stage 5
+> reachability audit; legacy paths described below are no longer executable.
 
 The canonical module paths are now the supported paths after the frozen
 AllMemoryOff baseline was completed.

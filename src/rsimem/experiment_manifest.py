@@ -1,9 +1,4 @@
-"""Legacy baseline and threshold-experiment manifests.
-
-Formal extraction-prompt experiments use ``extraction_experiment_manifest``.
-The method names and utility modes in this module remain only for historical
-replay and regression compatibility.
-"""
+"""Content-free manifests for the active replicate batch runner."""
 
 from __future__ import annotations
 
@@ -20,84 +15,7 @@ EXECUTION_MODES = (
     "native+ledger",
     "native+adapter+ledger",
 )
-STATIC_METHOD_VARIANTS = (
-    "no-persistence",
-    "native-hermes",
-    "static-rsimem",
-)
-STATIC_UTILITY_METHOD_VARIANTS = (
-    "static-rsimem",
-    "static-utility-rsimem",
-)
-FEEDBACK_METHOD_VARIANTS = ("static-utility-rsimem",)
-ADAPTIVE_METHOD_VARIANTS = (
-    "no-persistence",
-    "native-hermes",
-    "native-ledger",
-    "static-rsimem",
-    "adaptive-rsimem",
-)
-ADAPTIVE_VALIDATION_METHOD_VARIANTS = (
-    "static-rsimem",
-    "proposal-rsimem",
-)
-_ADAPTIVE_METHOD_EXECUTION = {
-    "no-persistence": {
-        "persistenceVariant": "without_persistence",
-        "rsimemMode": "native",
-        "lifecycleEvaluatorMode": "disabled",
-        "semanticWritebackMode": "disabled",
-        "semanticFeedbackContract": "disabled",
-        "adaptiveConfigRequired": False,
-    },
-    "native-hermes": {
-        "persistenceVariant": "with_persistence",
-        "rsimemMode": "native",
-        "lifecycleEvaluatorMode": "disabled",
-        "semanticWritebackMode": "disabled",
-        "semanticFeedbackContract": "disabled",
-        "adaptiveConfigRequired": False,
-    },
-    "native-ledger": {
-        "persistenceVariant": "with_persistence",
-        "rsimemMode": "native+ledger",
-        "lifecycleEvaluatorMode": "deterministic",
-        "semanticWritebackMode": "disabled",
-        "semanticFeedbackContract": "disabled",
-        "adaptiveConfigRequired": False,
-    },
-    "static-rsimem": {
-        "persistenceVariant": "with_persistence",
-        "rsimemMode": "native+ledger",
-        "lifecycleEvaluatorMode": "deterministic",
-        "semanticWritebackMode": "static_utility",
-        "semanticFeedbackContract": "sm01_tsv_v1",
-        "adaptiveConfigRequired": False,
-    },
-    "adaptive-rsimem": {
-        "persistenceVariant": "with_persistence",
-        "rsimemMode": "native+ledger",
-        "lifecycleEvaluatorMode": "deterministic",
-        "semanticWritebackMode": "adaptive_utility",
-        "semanticFeedbackContract": "sm01_tsv_v1",
-        "adaptiveConfigRequired": True,
-    },
-}
-_ADAPTIVE_VALIDATION_METHOD_EXECUTION = {
-    "static-rsimem": _ADAPTIVE_METHOD_EXECUTION["static-rsimem"],
-    "proposal-rsimem": {
-        **_ADAPTIVE_METHOD_EXECUTION["adaptive-rsimem"],
-        "validationOnly": True,
-    },
-}
-_KNOWN_MODES = frozenset((
-    *EXECUTION_MODES,
-    *STATIC_METHOD_VARIANTS,
-    *STATIC_UTILITY_METHOD_VARIANTS,
-    *FEEDBACK_METHOD_VARIANTS,
-    *ADAPTIVE_METHOD_VARIANTS,
-    *ADAPTIVE_VALIDATION_METHOD_VARIANTS,
-))
+_KNOWN_MODES = frozenset(EXECUTION_MODES)
 _ATTEMPT_STATUSES = {"running", "completed", "failed"}
 _REQUIRED_CONFIGURATION = {
     "taskFamily",
@@ -112,7 +30,6 @@ _REQUIRED_CONFIGURATION = {
     "adapterFailurePolicy",
     "adapterProjectionVerification",
     "seedControl",
-    "adaptivePolicy",
     "semanticFeedbackContract",
 }
 _REQUIRED_REVISIONS = {
@@ -140,22 +57,6 @@ def execution_order(
     return modes[offset:] + modes[:offset]
 
 
-def adaptive_method_execution_profile(method: str) -> dict[str, object]:
-    """Return the frozen PAST execution contract for one Phase 2K method."""
-
-    if method not in ADAPTIVE_METHOD_VARIANTS:
-        raise ValueError("unknown adaptive experiment method")
-    return dict(_ADAPTIVE_METHOD_EXECUTION[method])
-
-
-def adaptive_validation_method_execution_profile(method: str) -> dict[str, object]:
-    """Return the non-official static/proposal held-out execution contract."""
-
-    if method not in ADAPTIVE_VALIDATION_METHOD_VARIANTS:
-        raise ValueError("unknown adaptive validation method")
-    return dict(_ADAPTIVE_VALIDATION_METHOD_EXECUTION[method])
-
-
 def _canonical_digest(value: Any) -> str:
     encoded = json.dumps(
         value,
@@ -164,189 +65,6 @@ def _canonical_digest(value: Any) -> str:
         sort_keys=True,
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
-
-
-def resolved_adaptive_policy_profile(config_path: Path) -> dict[str, Any]:
-    """Resolve and verify one prepared ACTIVE policy without exposing content."""
-
-    resolved_config = config_path.expanduser().resolve()
-    try:
-        config = json.loads(resolved_config.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError("adaptive policy config cannot be read") from exc
-    expected = {
-        "schema_version",
-        "prepared_policy_store_file",
-        "adaptive_policy_store_path",
-        "adaptive_trusted_roots",
-        "adaptive_parameters",
-    }
-    if not isinstance(config, dict) or set(config) != expected:
-        raise ValueError("adaptive policy config fields are incomplete or unknown")
-    if config.get("schema_version") != 1:
-        raise ValueError("unsupported adaptive policy config schema")
-    prepared_file = config.get("prepared_policy_store_file")
-    if not isinstance(prepared_file, str) or not prepared_file.strip():
-        raise ValueError("prepared adaptive policy store file is invalid")
-    prepared_path = Path(prepared_file)
-    if (
-        prepared_path.is_absolute()
-        or ".." in prepared_path.parts
-        or prepared_path.name != prepared_path.as_posix()
-    ):
-        raise ValueError("prepared adaptive policy store must be a sibling file")
-    source_store = (resolved_config.parent / prepared_path).resolve()
-    if not source_store.is_relative_to(resolved_config.parent):
-        raise ValueError("prepared adaptive policy store escapes config directory")
-    try:
-        store_payload = json.loads(source_store.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError("prepared adaptive policy store cannot be read") from exc
-
-    from .memory.adaptive_mem0_binding import ActiveAdaptiveMem0Binder
-    from .memory.adaptive_policy_store import JsonAdaptivePolicyStore
-    from .memory.live_writeback import StaticSemanticWritebackConfig
-    from .memory_systems.semantic.mem0_flat import FrozenMem0UtilityGate
-    from .memory_systems.semantic.mem0_flat.policy import Mem0FlatSemanticPolicy
-
-    runtime = StaticSemanticWritebackConfig.from_mapping({
-        "mode": "adaptive_utility",
-        "adaptive_policy_store_path": config["adaptive_policy_store_path"],
-        "adaptive_trusted_roots": config["adaptive_trusted_roots"],
-        "adaptive_parameters": config["adaptive_parameters"],
-    })
-    destination = Path(runtime.adaptive_policy_store_path or "")
-    if destination.is_absolute() or ".." in destination.parts:
-        raise ValueError("adaptive policy store must be relative to Hermes home")
-    store = JsonAdaptivePolicyStore(
-        source_store,
-        trusted_root_policy_versions=runtime.adaptive_trusted_roots,
-    )
-    snapshot = store.snapshot()
-    if snapshot.active is None:
-        raise ValueError("prepared adaptive policy store has no ACTIVE policy")
-    base_gate = FrozenMem0UtilityGate()
-    base_policy = Mem0FlatSemanticPolicy(object(), utility_gate=base_gate)
-    binding = ActiveAdaptiveMem0Binder(runtime.adaptive_parameters).bind(
-        store,
-        base_gate,
-        expected_parent_policy_version=base_policy.descriptor.policy_version,
-    )
-    if not binding.adaptive or binding.artifact_id != snapshot.active.artifact_id:
-        raise ValueError("prepared adaptive policy does not bind to Mem0 runtime")
-    activation_path = resolved_config.parent / "adaptive-activation-manifest.json"
-    try:
-        activation = json.loads(activation_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError("adaptive policy activation manifest cannot be read") from exc
-    activation_fields = {
-        "schemaVersion",
-        "sourceAdaptivePreparationId",
-        "observationBatchId",
-        "criteriaDigest",
-        "artifactId",
-        "artifactDigest",
-        "policyVersion",
-        "matchedDecisionId",
-        "matchedDecisionDigest",
-        "matchedDecisionAccepted",
-        "resultingState",
-        "activePolicyVersion",
-        "policyStoreDigest",
-        "matchedDecisionFileDigest",
-        "adaptiveConfigFile",
-        "adaptiveConfigDigest",
-        "activationId",
-        "reasonCodes",
-        "matchedExampleCount",
-        "resolvedExampleCount",
-    }
-    if not isinstance(activation, dict) or set(activation) != activation_fields:
-        raise ValueError("adaptive policy activation manifest is malformed")
-    activation_identity_fields = (
-        "schemaVersion",
-        "sourceAdaptivePreparationId",
-        "observationBatchId",
-        "criteriaDigest",
-        "artifactId",
-        "artifactDigest",
-        "policyVersion",
-        "matchedDecisionId",
-        "matchedDecisionDigest",
-        "matchedDecisionAccepted",
-        "resultingState",
-        "activePolicyVersion",
-        "policyStoreDigest",
-        "matchedDecisionFileDigest",
-        "adaptiveConfigFile",
-        "adaptiveConfigDigest",
-    )
-    activation_identity = {
-        field: activation[field] for field in activation_identity_fields
-    }
-    expected_activation_id = (
-        f"adaptive-activation.{_canonical_digest(activation_identity)[:40]}"
-    )
-    store_file_digest = hashlib.sha256(source_store.read_bytes()).hexdigest()
-    if (
-        activation["schemaVersion"] != 1
-        or activation["activationId"] != expected_activation_id
-        or activation["matchedDecisionAccepted"] is not True
-        or activation["resultingState"] != "active"
-        or activation["activePolicyVersion"] != snapshot.active.policy_version
-        or activation["policyVersion"] != snapshot.active.policy_version
-        or activation["artifactId"] != snapshot.active.artifact_id
-        or activation["artifactDigest"] != snapshot.active.content_digest
-        or activation["policyStoreDigest"] != store_file_digest
-        or activation["adaptiveConfigFile"] != resolved_config.name
-        or activation["adaptiveConfigDigest"] != _canonical_digest(config)
-    ):
-        raise ValueError("adaptive policy activation identity mismatch")
-    from .memory.adaptive_matched_validation import (
-        JsonMatchedValidationDecisionStore,
-    )
-
-    decision_store = JsonMatchedValidationDecisionStore(
-        resolved_config.parent / "matched-validation-decisions"
-    )
-    decision = decision_store.get(activation["matchedDecisionId"])
-    decision_path = (
-        resolved_config.parent
-        / "matched-validation-decisions"
-        / f"{activation['matchedDecisionId']}.json"
-    )
-    try:
-        decision_file_digest = hashlib.sha256(decision_path.read_bytes()).hexdigest()
-    except OSError as exc:
-        raise ValueError("adaptive matched decision cannot be read") from exc
-    if (
-        decision is None
-        or not decision.accepted
-        or decision.policy_version != snapshot.active.policy_version
-        or decision.artifact_id != snapshot.active.artifact_id
-        or decision.content_digest != activation["matchedDecisionDigest"]
-        or decision.criteria_digest != activation["criteriaDigest"]
-        or decision.reason_codes != tuple(activation["reasonCodes"])
-        or decision.matched_example_count != activation["matchedExampleCount"]
-        or decision.resolved_example_count != activation["resolvedExampleCount"]
-        or activation["matchedDecisionFileDigest"] != decision_file_digest
-    ):
-        raise ValueError("adaptive matched activation decision mismatch")
-    runtime_identity = {
-        key: value
-        for key, value in config.items()
-        if key != "prepared_policy_store_file"
-    }
-    return {
-        "configSchemaVersion": config["schema_version"],
-        "configDigest": _canonical_digest(runtime_identity),
-        "storeSchemaVersion": store_payload.get("schema_version"),
-        "storeDigest": _canonical_digest(store_payload),
-        "activePolicyVersion": snapshot.active.policy_version,
-        "activeArtifactId": snapshot.active.artifact_id,
-        "activeArtifactDigest": snapshot.active.content_digest,
-        "preparation": "external_audited_active_store",
-    }
 
 
 def _write_json(path: Path, value: dict[str, Any]) -> None:
@@ -654,48 +372,6 @@ def validate_manifest(value: Any) -> dict[str, Any]:
     feedback_contract = configuration.get("semanticFeedbackContract")
     if feedback_contract not in {"disabled", "sm01_tsv_v1"}:
         raise ValueError("manifest semantic feedback contract is invalid")
-    adaptive_execution = "adaptive-rsimem" in modes
-    proposal_validation = "proposal-rsimem" in modes
-    if adaptive_execution and proposal_validation:
-        raise ValueError("official adaptive and proposal validation modes cannot mix")
-    if (adaptive_execution or proposal_validation) and feedback_contract != "sm01_tsv_v1":
-        raise ValueError("adaptive manifest requires the frozen feedback contract")
-    adaptive_policy = configuration.get("adaptivePolicy")
-    if adaptive_execution or proposal_validation:
-        adaptive_policy = _validate_non_empty_object(
-            adaptive_policy,
-            "adaptive policy profile",
-        )
-        _require_exact_fields(adaptive_policy, {
-            "configSchemaVersion",
-            "configDigest",
-            "storeSchemaVersion",
-            "storeDigest",
-            "activePolicyVersion",
-            "activeArtifactId",
-            "activeArtifactDigest",
-            "preparation",
-        }, "adaptive policy profile")
-        expected_preparation = (
-            "external_audited_active_store"
-            if adaptive_execution
-            else "matched_validation_trial_store"
-        )
-        if (
-            adaptive_policy.get("configSchemaVersion") != 1
-            or adaptive_policy.get("storeSchemaVersion") != 1
-            or adaptive_policy.get("preparation") != expected_preparation
-        ):
-            raise ValueError("manifest adaptive policy schema is invalid")
-        _require_non_empty_strings(adaptive_policy, (
-            "configDigest",
-            "storeDigest",
-            "activePolicyVersion",
-            "activeArtifactId",
-            "activeArtifactDigest",
-        ), "adaptive policy profile")
-    elif adaptive_policy is not None:
-        raise ValueError("non-adaptive manifest cannot bind an adaptive policy")
 
     revisions = _validate_non_empty_object(value.get("revisions"), "revisions")
     if set(revisions) != _REQUIRED_REVISIONS:
@@ -757,7 +433,6 @@ def initialize_batch_manifest(
     past_bench_tree: str,
     past_bench_dirty: bool,
     execution_modes: tuple[str, ...] = EXECUTION_MODES,
-    adaptive_policy: dict[str, Any] | None = None,
     semantic_feedback_contract: str = "disabled",
 ) -> str:
     if replicates < 1:
@@ -777,7 +452,6 @@ def initialize_batch_manifest(
         "adapterFailurePolicy": "fail_closed",
         "adapterProjectionVerification": adapter_projection_verification,
         "seedControl": "independent_unseeded_replicates",
-        "adaptivePolicy": adaptive_policy,
         "semanticFeedbackContract": semantic_feedback_contract,
     }
     revisions = {

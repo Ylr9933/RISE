@@ -727,7 +727,7 @@ class HermesAdapter(RuntimeAdapter):
         hermes_cfg["rsimem"] = rsimem_cfg
         rsimem_writeback_enabled = (
             str(semantic_writeback_cfg.get("mode") or "disabled")
-            in {"static", "static_utility", "adaptive_utility"}
+            == "static"
         )
         hermes_home = None
         if hermes_cfg.get("home_dir"):
@@ -844,6 +844,7 @@ class HermesAdapter(RuntimeAdapter):
         )
         if rsimem_writeback_enabled:
             self._isolate_rsimem_semantic_writer(agent)
+        self._activate_native_semantic_extraction(agent, hermes_cfg)
         self._activate_rsimem_bridge(agent, hermes_cfg, hermes_home)
 
         prompt = _build_hermes_prompt(self.request)
@@ -1013,6 +1014,65 @@ class HermesAdapter(RuntimeAdapter):
                     pass
             self._session_db = None
             self._sandbox_workspace.close()
+
+    def _activate_native_semantic_extraction(
+        self,
+        agent: Any,
+        hermes_cfg: dict[str, Any],
+    ) -> None:
+        """Attach the narrowly-scoped native Hermes semantic-review policy."""
+        rsimem_cfg = hermes_cfg.get("rsimem") or {}
+        native_config = rsimem_cfg.get("native_semantic_extraction")
+        if native_config is None:
+            return
+        if not isinstance(native_config, Mapping):
+            raise ValueError("native semantic extraction config must be an object")
+
+        semantic_writeback = rsimem_cfg.get("semantic_writeback") or {}
+        if str(semantic_writeback.get("mode") or "disabled") != "disabled":
+            raise ValueError(
+                "native semantic extraction cannot use static semantic writeback"
+            )
+        if native_config.get("component") != "extraction":
+            raise ValueError("native semantic extraction only supports extraction")
+        if native_config.get("memory_kind") != "semantic":
+            raise ValueError("native semantic extraction only supports semantic memory")
+        if native_config.get("writer") != "hermes_native_memory_tool":
+            raise ValueError("native semantic extraction requires the Hermes memory tool")
+
+        capture_value = str(hermes_cfg.get("capture_artifacts_dir") or "").strip()
+        policy_value = str(native_config.get("policy_path") or "").strip()
+        if not capture_value or not policy_value:
+            raise ValueError(
+                "native semantic extraction requires capture_artifacts_dir and policy_path"
+            )
+        capture_dir = Path(capture_value).expanduser().resolve()
+        policy_source = Path(policy_value).expanduser()
+        if policy_source.is_symlink():
+            raise ValueError(
+                "native semantic extraction policy must be an existing regular file"
+            )
+        policy_path = policy_source.resolve()
+        if not policy_path.is_relative_to(capture_dir):
+            raise ValueError(
+                "native semantic extraction policy must stay inside capture_artifacts_dir"
+            )
+        if not policy_path.is_file():
+            raise ValueError(
+                "native semantic extraction policy must be an existing regular file"
+            )
+
+        from rsimem.memory_systems.semantic.hermes_adamem_policy import (
+            load_hermes_native_adamem_policy,
+        )
+
+        binding = load_hermes_native_adamem_policy(policy_path)
+        agent._rsimem_native_semantic_extraction_prompt = binding.render_review_prompt()
+        receipt_path = capture_dir / "hermes_native_adamem_binding.json"
+        receipt_path.write_text(
+            json.dumps(binding.payload(), ensure_ascii=True, indent=2) + "\n",
+            encoding="utf-8",
+        )
 
     def _activate_rsimem_bridge(
         self,

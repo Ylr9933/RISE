@@ -346,9 +346,6 @@ class SelfEvolveEpisode(BaseModel):
     persistence_allowed: bool = True
     preseed_artifacts_dir: str = ""
     initial_home_fixture_dir: str = ""
-    # Full native state is reserved for an audit-registered type-matched
-    # oracle. Ordinary preseeds must remain limited to memory/skill overlays.
-    oracle_home_seed_dir: str = ""
     shared_cold_run: bool = False
     history_mode: Literal["continue", "fresh", "from_anchor"] | str = ""
     history_save_anchor: str = ""
@@ -652,8 +649,6 @@ class HermesPersistenceConfig(BaseModel):
     rsimem_semantic_writeback_mode: Literal[
         "disabled",
         "static",
-        "static_utility",
-        "adaptive_utility",
     ] = "disabled"
     rsimem_semantic_writeback_timeout_seconds: float = 30.0
     rsimem_semantic_writeback_max_output_tokens: int = 4096
@@ -672,6 +667,7 @@ class HermesPersistenceConfig(BaseModel):
     rsimem_extraction_offline_source_path: str = Field(default="", exclude=True)
     rsimem_revocation_registry_path: str = Field(default="", exclude=True)
     rsimem_adamem_policy_source_path: str = Field(default="", exclude=True)
+    rsimem_hermes_adamem_policy_source_path: str = Field(default="", exclude=True)
 
     @model_validator(mode="after")
     def _validate_all_memory_off(self):
@@ -685,36 +681,21 @@ class HermesPersistenceConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _validate_adaptive_writeback_pair(self):
-        selected = self.rsimem_semantic_writeback_mode == "adaptive_utility"
-        if selected and self.rsimem_adaptive_config is None:
-            raise ValueError("adaptive semantic writeback requires adaptive config")
-        if not selected and self.rsimem_adaptive_config is not None:
-            raise ValueError("adaptive config requires adaptive_utility mode")
-        extraction_selected = self.rsimem_extraction_trial_profile is not None
-        offline_selected = self.rsimem_extraction_offline_profile is not None
-        if extraction_selected and offline_selected:
-            raise ValueError("extraction trial and offline profile are mutually exclusive")
-        if extraction_selected and self.rsimem_semantic_writeback_mode != "static":
-            raise ValueError(
-                "extraction matched trial requires static semantic writeback"
-            )
-        if extraction_selected != bool(self.rsimem_extraction_trial_source_path):
-            raise ValueError(
-                "extraction trial profile and source path must be configured together"
-            )
-        if offline_selected != bool(self.rsimem_extraction_offline_source_path):
-            raise ValueError(
-                "extraction offline profile and source path must be configured together"
-            )
-        if (extraction_selected or offline_selected) and self.rsimem_semantic_writeback_mode != "static":
-            raise ValueError("extraction validation requires static semantic writeback")
-        if extraction_selected and self.rsimem_adaptive_config is not None:
-            raise ValueError(
-                "extraction trial cannot use legacy adaptive utility config"
-            )
+    def _validate_adamem_policy(self):
+        if any((
+            self.rsimem_adaptive_config is not None,
+            self.rsimem_adaptive_policy_source_path,
+            self.rsimem_extraction_trial_profile is not None,
+            self.rsimem_extraction_trial_source_path,
+            self.rsimem_extraction_offline_profile is not None,
+            self.rsimem_extraction_offline_source_path,
+            self.rsimem_revocation_registry_path,
+        )):
+            raise ValueError("legacy adaptive and extraction validation configuration is retired")
         if self.rsimem_adamem_policy_source_path and self.rsimem_semantic_writeback_mode != "static":
             raise ValueError("AdaMem policy requires static semantic writeback")
+        if self.rsimem_hermes_adamem_policy_source_path and self.rsimem_semantic_writeback_mode != "disabled":
+            raise ValueError("Hermes-native AdaMem policy requires native semantic writeback")
         return self
 
 

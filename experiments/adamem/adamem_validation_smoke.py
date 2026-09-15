@@ -11,7 +11,7 @@ import yaml
 
 from rsimem.memory.surface_policy import MemorySurface, RuntimeSurfacePolicy
 
-from .adamem_batch_launcher import run_replicate_batch
+from experiments.replicate_batch import run_replicate_batch
 from .adamem_experiment import AdaMemCondition
 from .adamem_validation_manifest import load, write
 

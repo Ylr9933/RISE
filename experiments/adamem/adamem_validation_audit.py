@@ -8,7 +8,7 @@ from typing import Mapping
 
 from rsimem.memory.surface_policy import RuntimeSurfacePolicy
 
-from .adamem_batch_audit import audit_batch
+from experiments.replicate_batch_audit import audit_batch
 from .adamem_experiment import AdaMemCondition
 from .adamem_launcher import compare_run_manifests
 

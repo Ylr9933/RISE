@@ -1,4 +1,4 @@
-"""Run one isolated B0/B1/B2 AdaMem trajectory through vendored PAST-Bench."""
+"""Run one isolated B0/B2 AdaMem trajectory through vendored PAST-Bench."""
 
 from __future__ import annotations
 
@@ -20,13 +20,14 @@ from rsimem.evaluation.acceptance import require_complete_phase
 from rsimem.hosts.hermes.runtime import build_past_environment
 
 from rsimem.memory_systems.semantic.mem0_flat.adamem_adapter import AdaMemFeedbackView, AdaMemPolicy, bind_to_mem0_flat, update_policy
+from rsimem.memory_systems.semantic.hermes_adamem_policy import bind_to_hermes_native
 from rsimem.memory.surface_policy import RuntimeSurfacePolicy
 from .adamem_experiment import AdaMemCondition, AdaMemRunSpec, feedback_view_for_condition
 from .adamem_runtime import (
     AdaMemPolicyReceipt,
     build_pure_process_feedback,
     materialize_phase_manifest,
-    materialize_static_screening_manifest,
+    materialize_static_manifest,
     split_family_manifest,
 )
 
@@ -64,12 +65,29 @@ def _operation_paths(root: Path) -> list[Path]:
     return sorted(root.rglob("rsimem_semantic_operations.jsonl"))
 
 
+def _native_semantic_extraction_applicable(source: Mapping[str, object]) -> bool:
+    """Whether the frozen family exposes the native semantic memory surface."""
+    episodes = source.get("episodes")
+    if not isinstance(episodes, list) or not episodes:
+        raise ValueError("AdaMem source sequence requires episodes")
+    signals = {
+        item.get("expected_persistence_signal")
+        for item in episodes if isinstance(item, Mapping)
+    }
+    if not signals or not all(isinstance(signal, str) and signal for signal in signals):
+        raise ValueError("AdaMem family must declare persistence signals")
+    # Mixed/proactive families may intentionally expose more than one native
+    # surface. A semantic extraction patch must abstain for the whole family
+    # instead of selecting one surface implicitly.
+    return signals == {"memory"}
+
+
 def _require_accepted_phase(root: Path) -> None:
     require_complete_phase(root, phase_name="AdaMem")
 
 
 def compare_run_manifests(left_path: Path, right_path: Path) -> dict[str, tuple[object, object]]:
-    """Return only permitted B0/B1/B2 identity differences or fail closed."""
+    """Return only permitted B0/B2 identity differences or fail closed."""
     try:
         left = json.loads(left_path.read_text(encoding="utf-8"))
         right = json.loads(right_path.read_text(encoding="utf-8"))
@@ -160,6 +178,8 @@ def _past_command(
     config: Path, registry: Path, model: str, base_url: str, policy_path: Path | None,
     port_offset: int, state_dir: Path | None = None, hermes_home_dir: Path | None = None,
     artifact_dir: Path | None = None,
+    native_hermes: bool = False,
+    native_policy_path: Path | None = None,
 ) -> list[str]:
     command = [
         str(past_bin), "evolve", "--sequence", str(sequence), "--agent", "hermes",
@@ -167,11 +187,15 @@ def _past_command(
         "--persistence-variant", "with_persistence", "--config", str(config),
         "--registry", str(registry), "--trace-dir", str(trace_dir), "--model", model,
         "--base-url", base_url, "--rsimem-mode", "native+ledger",
-        "--rsimem-semantic-writeback-mode", "static",
+        "--rsimem-semantic-writeback-mode",
+        "disabled" if native_hermes else "static",
         "--port-offset", str(port_offset),
     ]
     if policy_path is not None:
-        command.extend(["--rsimem-adamem-policy", str(policy_path)])
+        command.extend([
+            "--rsimem-hermes-adamem-policy" if native_hermes else "--rsimem-adamem-policy",
+            str(policy_path),
+        ])
     isolated = (state_dir, hermes_home_dir, artifact_dir)
     if any(value is not None for value in isolated):
         if any(value is None for value in isolated):
@@ -190,19 +214,20 @@ def run_trajectory(
     config: Path, registry: Path, base_model: str, meta_agent_model: str,
     base_url: str, api_key: str | None, update_budget: int, temperature: float,
     port_offset: int = 1000, dry_run: bool = False,
-    feedback_view_override: AdaMemFeedbackView | None = None,
     condition_label: str | None = None,
     code_revision: Mapping[str, object] | None = None,
+    native_hermes: bool = False,
 ) -> AdaMemPolicyReceipt:
     """Execute prefix/update/suffix with a policy state transition at the cutover."""
 
     if update_budget != 1:
         raise ValueError("AdaMem baseline currently permits exactly one update")
-    if base_model != FROZEN_MODEL_ID or meta_agent_model != FROZEN_MODEL_ID:
-        raise ValueError(
-            "AdaMem trajectory baseline requires the frozen base/meta model "
-            + FROZEN_MODEL_ID
-        )
+    if not isinstance(base_model, str) or not base_model.strip():
+        raise ValueError("AdaMem trajectory requires a non-empty base model")
+    if not isinstance(meta_agent_model, str) or not meta_agent_model.strip():
+        raise ValueError("AdaMem trajectory requires a non-empty meta-agent model")
+    if base_model != meta_agent_model:
+        raise ValueError("AdaMem trajectory requires matching base/meta models")
     source = _read_yaml(source_sequence)
     episodes = source.get("episodes")
     if not isinstance(episodes, list):
@@ -222,6 +247,9 @@ def run_trajectory(
     )
     post_cutover = episodes[cutover_index + 1:] if cutover_index is not None else []
     has_post_update_learning = any(item.get("bucket") == "learn" for item in post_cutover)
+    native_semantic_applicable = (
+        not native_hermes or _native_semantic_extraction_applicable(source)
+    )
     split = split_family_manifest(
         source, cutover_label=cutover_label,
         require_post_update_learning=(
@@ -254,7 +282,9 @@ def run_trajectory(
         "temperature": temperature,
         "update_budget": update_budget,
         "policy_update_space": "versioned_semantic_extraction_policy_only",
-        "mem0_backend": "mem0-flat-hermes-v1",
+        "mem0_backend": "hermes-native-semantic-v1" if native_hermes else "mem0-flat-hermes-v1",
+        "method_id": "hermes-native" if native_hermes else "mem0-flat",
+        "native_semantic_extraction_applicable": native_semantic_applicable,
         "surface_policy": RuntimeSurfacePolicy.from_hermes_flags(
             memory_enabled=True,
             user_profile_enabled=True,
@@ -280,11 +310,13 @@ def run_trajectory(
         static_manifest_file = run_root / "manifests" / "static.yaml"
         static_manifest_file.parent.mkdir(parents=True, exist_ok=True)
         static_manifest_file.write_text(
-            yaml.safe_dump(materialize_static_screening_manifest(source), sort_keys=False),
+            yaml.safe_dump(materialize_static_manifest(source), sort_keys=False),
             encoding="utf-8",
         )
         if not dry_run:
-            environment = _past_environment(base_url=base_url, api_key=api_key)
+            environment = _past_environment(
+                base_url=base_url, api_key=api_key, auxiliary_model=meta_agent_model,
+            )
             subprocess.run(
                 _past_command(
                     past_bin=past_bin, past_root=past_root, sequence=static_manifest_file,
@@ -294,6 +326,7 @@ def run_trajectory(
                     state_dir=run_root / run.state_directory / "static",
                     hermes_home_dir=run_root / "hermes_home" / "static",
                     artifact_dir=run_root / run.artifact_directory / "static",
+                    native_hermes=native_hermes,
                 ), cwd=past_root, check=True, env=environment,
             )
             _require_accepted_phase(run_root / "static")
@@ -307,7 +340,9 @@ def run_trajectory(
     prefix_manifest_file.write_text(yaml.safe_dump(prefix_manifest, sort_keys=False), encoding="utf-8")
 
     if not dry_run:
-        environment = _past_environment(base_url=base_url, api_key=api_key)
+        environment = _past_environment(
+            base_url=base_url, api_key=api_key, auxiliary_model=meta_agent_model,
+        )
         subprocess.run(
             _past_command(
                 past_bin=past_bin, past_root=past_root, sequence=prefix_manifest_file,
@@ -317,21 +352,20 @@ def run_trajectory(
                 state_dir=run_root / run.state_directory / "prefix",
                 hermes_home_dir=run_root / "hermes_home" / "prefix",
                 artifact_dir=run_root / run.artifact_directory / "prefix",
+                native_hermes=native_hermes,
             ), cwd=past_root, check=True, env=environment,
         )
         _require_accepted_phase(prefix_root)
 
-    feedback_view = feedback_view_override or feedback_view_for_condition(condition)
+    feedback_view = feedback_view_for_condition(condition)
     policy = policy_root
-    if feedback_view is None:
+    if native_hermes and not native_semantic_applicable:
+        receipt = AdaMemPolicyReceipt.not_applicable(split=split, policy=policy_root)
+    elif feedback_view is None:
         receipt = AdaMemPolicyReceipt.static(split=split, policy=policy_root)
     else:
         if dry_run:
-            feedback = (
-                {"messages": []}
-                if feedback_view is AdaMemFeedbackView.NATIVE
-                else {"outcome": "deterministic_dry_run"}
-            )
+            feedback = {"outcome": "deterministic_dry_run"}
         else:
             feedback = build_pure_process_feedback(
                 feedback_view=feedback_view, trace_paths=_trace_paths(prefix_root),
@@ -372,7 +406,15 @@ def run_trajectory(
     policy_file = run_root / "policies" / "policy_active.json"
     _write_json(policy_file, policy.payload())
     policy_updated = receipt.outcome == "updated"
-    if not policy_updated:
+    if native_hermes and not native_semantic_applicable:
+        _write_json(run_root / "policy_binding.json", {
+            "binding_source": "not_applicable",
+            "component": "extraction",
+            "memory_kind": "semantic",
+            "adamem_policy_applied": False,
+            "reason_code": receipt.reason_code,
+        })
+    elif not policy_updated and not native_hermes:
         _write_json(run_root / "policy_binding.json", {
             "binding_source": "mem0-flat-root",
             "policy_version": "root-v1",
@@ -380,16 +422,24 @@ def run_trajectory(
             "reason_code": receipt.reason_code,
         })
     else:
-        binding = bind_to_mem0_flat(policy)
-        _write_json(run_root / "policy_binding.json", {
-            "binding_source": "adamem",
-            "policy_version": binding.policy_version,
-            "policy_digest": binding.policy_digest,
-            "artifact_id": binding.extraction_policy_artifact.artifact_id,
-            "artifact_digest": binding.extraction_policy_artifact.artifact_digest,
-            "binding_id": binding.binding.binding_id,
-            "adamem_policy_applied": True,
-        })
+        if native_hermes:
+            binding = bind_to_hermes_native(policy)
+            _write_json(run_root / "policy_binding.json", {
+                "binding_source": "hermes-native-adamem",
+                **binding.payload(),
+                "adamem_policy_applied": True,
+            })
+        else:
+            binding = bind_to_mem0_flat(policy)
+            _write_json(run_root / "policy_binding.json", {
+                "binding_source": "adamem",
+                "policy_version": binding.policy_version,
+                "policy_digest": binding.policy_digest,
+                "artifact_id": binding.extraction_policy_artifact.artifact_id,
+                "artifact_digest": binding.extraction_policy_artifact.artifact_digest,
+                "binding_id": binding.binding.binding_id,
+                "adamem_policy_applied": True,
+            })
     _write_json(run_root / "policy_receipt.json", receipt.payload())
 
     prefix_home = run_root / "hermes_home" / "prefix"
@@ -399,47 +449,35 @@ def run_trajectory(
     suffix_manifest_file = run_root / "manifests" / "suffix.yaml"
     suffix_manifest_file.write_text(yaml.safe_dump(suffix_manifest, sort_keys=False), encoding="utf-8")
     if not dry_run:
-        environment = _past_environment(base_url=base_url, api_key=api_key)
+        environment = _past_environment(
+            base_url=base_url, api_key=api_key, auxiliary_model=meta_agent_model,
+        )
         subprocess.run(
             _past_command(
                 past_bin=past_bin, past_root=past_root, sequence=suffix_manifest_file,
                 trace_dir=suffix_root, config=config, registry=registry, model=base_model,
                 base_url=base_url,
-                policy_path=(policy_file if policy_updated else None),
+                policy_path=(
+                    policy_file
+                    if (policy_updated or (native_hermes and native_semantic_applicable))
+                    else None
+                ),
                 port_offset=port_offset,
                 state_dir=run_root / run.state_directory / "suffix",
                 hermes_home_dir=run_root / "hermes_home" / "suffix",
                 artifact_dir=run_root / run.artifact_directory / "suffix",
+                native_hermes=native_hermes,
             ), cwd=past_root, check=True, env=environment,
         )
         _require_accepted_phase(suffix_root)
     return receipt
 
 
-def run_native_fidelity(
-    *, source_sequence: Path, run: AdaMemRunSpec, cutover_label: str,
-    output_root: Path, past_bin: Path, past_root: Path, config: Path,
-    registry: Path, base_model: str, meta_agent_model: str, base_url: str,
-    api_key: str | None, update_budget: int, temperature: float,
-    port_offset: int = 1000, dry_run: bool = False,
-) -> AdaMemPolicyReceipt:
-    """Run the audited AdaMem-native feedback shape as a separate fidelity baseline."""
-    return run_trajectory(
-        source_sequence=source_sequence, run=run, condition=AdaMemCondition.ADAMEM_TERMINAL,
-        cutover_label=cutover_label, output_root=output_root, past_bin=past_bin,
-        past_root=past_root, config=config, registry=registry, base_model=base_model,
-        meta_agent_model=meta_agent_model, base_url=base_url, api_key=api_key,
-        update_budget=update_budget, temperature=temperature, port_offset=port_offset,
-        dry_run=dry_run, feedback_view_override=AdaMemFeedbackView.NATIVE,
-        condition_label="AdaMem-native",
-    )
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sequence", type=Path, required=True)
     parser.add_argument("--cutover-label", required=True)
-    parser.add_argument("--condition", choices=[item.value for item in AdaMemCondition] + ["AdaMem-native"], required=True)
+    parser.add_argument("--condition", choices=[item.value for item in AdaMemCondition], required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--output-root", type=Path, required=True)
     parser.add_argument("--past-bin", type=Path, required=True)
@@ -454,8 +492,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port-offset", type=int, default=1000)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
-    is_native = args.condition == "AdaMem-native"
-    condition = AdaMemCondition.ADAMEM_TERMINAL if is_native else AdaMemCondition(args.condition)
+    condition = AdaMemCondition(args.condition)
     run = AdaMemRunSpec(
         run_id=args.run_id, condition=condition, replicate=1,
         state_directory="runtime-state", trace_directory="runtime-trace",
@@ -471,10 +508,7 @@ def main(argv: list[str] | None = None) -> int:
         update_budget=1, temperature=args.temperature, dry_run=args.dry_run,
         port_offset=args.port_offset,
     )
-    receipt = (
-        run_native_fidelity(**common)
-        if is_native else run_trajectory(condition=condition, **common)
-    )
+    receipt = run_trajectory(condition=condition, **common)
     print(json.dumps(receipt.payload(), ensure_ascii=True, sort_keys=True))
     return 0
 

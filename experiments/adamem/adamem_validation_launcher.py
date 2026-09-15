@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping
 
-from .adamem_batch_launcher import run_replicate_batch
+from experiments.replicate_batch import run_replicate_batch
 from .adamem_experiment import AdaMemCondition
 from .adamem_validation_audit import audit_matched_family
 from .adamem_validation_aggregate import aggregate_validation_batches
@@ -90,7 +90,7 @@ def run_validation_suite(
             else:
                 report = json.loads((root / "batch_result.json").read_text(encoding="utf-8"))
             if not dry_run:
-                from .adamem_batch_audit import audit_batch
+                from experiments.replicate_batch_audit import audit_batch
                 audit = audit_batch(root)
                 write(root / "batch_audit.json", audit)
             roots[condition] = root

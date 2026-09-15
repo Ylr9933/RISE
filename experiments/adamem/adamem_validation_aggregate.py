@@ -1,4 +1,4 @@
-"""Aggregate the audited B0/B2 refactor validation without mixing B1."""
+"""Aggregate the audited B0/B2 refactor validation."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import statistics
 from pathlib import Path
 from typing import Mapping
 
-from .adamem_batch_audit import audit_batch
+from experiments.replicate_batch_audit import audit_batch
 from .adamem_experiment import AdaMemCondition
 
 
@@ -157,7 +157,6 @@ def aggregate_validation_batches(
             "task_input_tokens": _mean_sd([float(row["task_input_tokens"]) for row in rows]),
             "update_rate": updated / len(rows) if condition is B2 else None,
             "abstention_rate": sum(value == "no_update" for value in outcomes) / len(rows) if condition is B2 else None,
-            "rollback_rate": sum(row["reason_code"] == "rollback" for row in rows) / len(rows) if condition is B2 else None,
             "harmful_update_rate": None,
             "updater_input_tokens": _mean_sd([float(item["input_tokens"]) for item in updater_rows]) if updater_rows else None,
             "updater_output_tokens": _mean_sd([float(item["output_tokens"]) for item in updater_rows]) if updater_rows else None,
@@ -165,21 +164,9 @@ def aggregate_validation_batches(
             "policy_diffs": [row["patch_digest"] for row in rows if row["patch_digest"] is not None],
         }
 
-    b0_rows = {(row["run_id"], row["replicate"]): row for row in all_rows[B0]}
     harmful = 0
-    updated_count = 0
-    for row in all_rows[B2]:
-        if row["policy_outcome"] == "updated":
-            updated_count += 1
-            b0 = b0_rows.get((row["run_id"], row["replicate"]))
-            # Run IDs intentionally differ by condition; match by family/replicate below.
-            if b0 is not None:
-                common = set(row["evaluation_scores"]) & set(b0["evaluation_scores"])
-                if common and statistics.fmean(row["evaluation_scores"][task] for task in common) < statistics.fmean(b0["evaluation_scores"][task] for task in common):
-                    harmful += 1
-    # The run ID differs across conditions, so family-level reports are the
-    # authoritative paired source for harmful-update counting.
-    harmful = 0
+    # Condition run IDs differ, so family/replicate rows are the authoritative
+    # matched unit for harmful-update counting.
     for report in family_reports.values():
         b0 = {row["replicate"]: row for row in report["conditions"][B0.value]}
         for row in report["conditions"][B2.value]:

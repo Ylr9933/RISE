@@ -162,20 +162,20 @@ def materialize_phase_manifest(
     return document
 
 
-def materialize_static_screening_manifest(source: Mapping[str, object]) -> dict[str, object]:
-    """Materialize the full original family for a no-update B0 screening run."""
+def materialize_static_manifest(source: Mapping[str, object]) -> dict[str, object]:
+    """Materialize the full original family for the no-update B0 condition."""
     document = copy.deepcopy(dict(source))
     episodes = document.get("episodes")
     if not isinstance(episodes, list) or not episodes:
-        raise ValueError("static screening manifest requires episodes")
+        raise ValueError("static manifest requires episodes")
     hermes = document.get("hermes")
     if isinstance(hermes, dict):
         hermes["reasoning_effort"] = "none"
     for episode in episodes:
         if not isinstance(episode, dict):
-            raise ValueError("static screening episode is invalid")
+            raise ValueError("static manifest episode is invalid")
         episode["shared_cold_run"] = False
-    document["name"] = f"{source.get('name', 'family')}_adamem_static_screening"
+    document["name"] = f"{source.get('name', 'family')}_adamem_static"
     return document
 
 
@@ -241,8 +241,6 @@ def build_pure_process_feedback(
             "memory_state": {"operation_count": len(operations)},
             "visible_output": visible_output,
         })
-    elif view == AdaMemFeedbackView.NATIVE:
-        result = {"messages": messages}
     _assert_content_safe(result)
     return result
 
@@ -265,7 +263,7 @@ class AdaMemPolicyReceipt:
         _require_identifier(self.candidate_policy_version, "AdaMem candidate policy version")
         if self.feedback_view is not None:
             object.__setattr__(self, "feedback_view", AdaMemFeedbackView(self.feedback_view))
-        if self.outcome not in {"updated", "no_update", "static"}:
+        if self.outcome not in {"updated", "no_update", "static", "not_applicable"}:
             raise ValueError("AdaMem policy receipt outcome is invalid")
         if self.activation not in {"activated", "retained"}:
             raise ValueError("AdaMem policy receipt activation is invalid")
@@ -285,6 +283,14 @@ class AdaMemPolicyReceipt:
     def static(cls, *, split: AdaMemTrajectorySplit, policy: AdaMemPolicy) -> "AdaMemPolicyReceipt":
         return cls(split.split_id, None, policy.version, policy.version, None, None, "static", "updater_disabled", "retained")
 
+    @classmethod
+    def not_applicable(cls, *, split: AdaMemTrajectorySplit, policy: AdaMemPolicy) -> "AdaMemPolicyReceipt":
+        """Record a declared surface mismatch without synthesizing a policy patch."""
+        return cls(
+            split.split_id, None, policy.version, policy.version, None, None,
+            "not_applicable", "semantic_extraction_surface_unavailable", "retained",
+        )
+
     def payload(self) -> dict[str, object]:
         return {
             "schema": SCHEMA, "split_id": self.split_id,
@@ -299,5 +305,5 @@ class AdaMemPolicyReceipt:
 
 __all__ = [
     "AdaMemPolicyReceipt", "AdaMemTrajectorySplit", "SCHEMA", "build_pure_process_feedback",
-    "materialize_phase_manifest", "split_family_manifest",
+    "materialize_phase_manifest", "materialize_static_manifest", "split_family_manifest",
 ]
