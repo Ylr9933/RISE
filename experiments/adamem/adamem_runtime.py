@@ -181,15 +181,21 @@ def materialize_static_manifest(source: Mapping[str, object]) -> dict[str, objec
 
 def build_pure_process_feedback(
     *, feedback_view: AdaMemFeedbackView, trace_paths: Sequence[Path],
-    operation_paths: Sequence[Path] = (),
 ) -> dict[str, object]:
-    """Collect only model-visible trace and memory-operation evidence.
+    """Collect only the model-visible task execution as updater feedback.
+
+    The updater must see only what it would have seen running the task itself:
+    RSIMem instrumentation (memory operations, hook events, state summaries) is
+    deliberately excluded, so that narrowing the input stays the single variable
+    under test.
 
     PAST's grader appends a ``grading_result`` event to the same trace.  It is
     intentionally skipped before any feedback object is constructed.
     """
 
     view = AdaMemFeedbackView(feedback_view)
+    if view is not AdaMemFeedbackView.TRAJECTORY_ONLY:
+        raise ValueError("only trajectory_only feedback may be produced")
     messages: list[dict[str, object]] = []
     tool_calls: list[dict[str, object]] = []
     visible_output: list[str] = []
@@ -222,25 +228,11 @@ def build_pure_process_feedback(
                 if not isinstance(payload, Mapping):
                     raise ValueError("runtime tool event is invalid")
                 tool_calls.append({"type": event_type, "payload": copy.deepcopy(payload)})
-    operations: list[dict[str, object]] = []
-    for path in operation_paths:
-        for raw in path.read_text(encoding="utf-8").splitlines():
-            event = json.loads(raw)
-            if not isinstance(event, Mapping) or event.get("evidenceKind") != "operation":
-                continue
-            payload = event.get("payload")
-            if not isinstance(payload, Mapping):
-                raise ValueError("memory operation event is invalid")
-            operations.append(copy.deepcopy(dict(payload)))
-    result: dict[str, object] = {"outcome": "train_prefix_completed"}
-    if view == AdaMemFeedbackView.FULL_TRAJECTORY:
-        result.update({
-            "messages": messages,
-            "tool_calls": tool_calls,
-            "memory_operations": operations,
-            "memory_state": {"operation_count": len(operations)},
-            "visible_output": visible_output,
-        })
+    result: dict[str, object] = {
+        "messages": messages,
+        "tool_calls": tool_calls,
+        "visible_output": visible_output,
+    }
     _assert_content_safe(result)
     return result
 

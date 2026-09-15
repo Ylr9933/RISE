@@ -29,7 +29,7 @@ def test_manifest_fixes_identity_and_isolates_every_condition() -> None:
 
 def test_conditions_differ_only_in_feedback_view() -> None:
     assert feedback_view_for_condition(AdaMemCondition.MEM0_STATIC) is None
-    assert feedback_view_for_condition(AdaMemCondition.ADAMEM_FULL_TRAJECTORY) is AdaMemFeedbackView.FULL_TRAJECTORY
+    assert feedback_view_for_condition(AdaMemCondition.ADAMEM_FULL_TRAJECTORY) is AdaMemFeedbackView.TRAJECTORY_ONLY
 
 
 def test_manifest_rejects_non_policy_update_space() -> None:

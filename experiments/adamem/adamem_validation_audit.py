@@ -62,7 +62,7 @@ def audit_matched_family(*, family_id: str, batch_roots: Mapping[AdaMemCondition
     base = manifests[AdaMemCondition.MEM0_STATIC][1]
     expected_views = {
         AdaMemCondition.MEM0_STATIC: None,
-        AdaMemCondition.ADAMEM_FULL_TRAJECTORY: "full_trajectory",
+        AdaMemCondition.ADAMEM_FULL_TRAJECTORY: "trajectory_only",
     }
     policy = RuntimeSurfacePolicy.from_payload(base["surface_policy"])
     if policy.policy_id != "mem0-semantic-v1":

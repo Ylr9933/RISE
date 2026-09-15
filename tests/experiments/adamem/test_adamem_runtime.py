@@ -57,30 +57,45 @@ def test_static_manifest_accepts_an_evaluation_only_suffix() -> None:
         split_family_manifest(source, cutover_label="learn-b")
 
 
-def test_feedback_excludes_grading_and_forbidden_fields(tmp_path: Path) -> None:
+def test_feedback_is_trajectory_only_and_excludes_grading(tmp_path: Path) -> None:
     trace = tmp_path / "trace.jsonl"
     trace.write_text(
         '{"type":"message","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}\n'
         '{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"visible"}]}}\n'
+        '{"type":"runtime_request","payload":{"name":"memory"}}\n'
         '{"type":"grading_result","scores":{"official_score":1}}\n',
         encoding="utf-8",
     )
     feedback = build_pure_process_feedback(
-        feedback_view=AdaMemFeedbackView.FULL_TRAJECTORY,
+        feedback_view=AdaMemFeedbackView.TRAJECTORY_ONLY,
         trace_paths=[trace],
     )
+    assert set(feedback) == {"messages", "tool_calls", "visible_output"}
     assert feedback["visible_output"] == ["visible"]
     assert "grading_result" not in str(feedback)
-    operation = tmp_path / "operation.jsonl"
-    operation.write_text(
-        '{"evidenceKind":"operation","payload":{"task_score":1}}\n',
+
+
+def test_feedback_rejects_non_trajectory_views(tmp_path: Path) -> None:
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="trajectory_only"):
+        build_pure_process_feedback(
+            feedback_view=AdaMemFeedbackView.FULL_TRAJECTORY,
+            trace_paths=[trace],
+        )
+
+
+def test_feedback_rejects_forbidden_content_keys(tmp_path: Path) -> None:
+    trace = tmp_path / "trace.jsonl"
+    trace.write_text(
+        '{"type":"message","message":{"role":"tool","content":'
+        '[{"type":"text","text":"ok","task_score":1}]}}\n',
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="forbidden"):
         build_pure_process_feedback(
-            feedback_view=AdaMemFeedbackView.FULL_TRAJECTORY,
+            feedback_view=AdaMemFeedbackView.TRAJECTORY_ONLY,
             trace_paths=[trace],
-            operation_paths=[operation],
         )
 
 
@@ -89,8 +104,8 @@ def test_policy_receipt_binds_update_to_split() -> None:
     parent = AdaMemPolicy.root()
     result = update_policy(
         parent=parent,
-        feedback_view=AdaMemFeedbackView.FULL_TRAJECTORY,
-        feedback={"outcome": "completed"},
+        feedback_view=AdaMemFeedbackView.TRAJECTORY_ONLY,
+        feedback={"messages": [], "tool_calls": [], "visible_output": []},
         reflect=lambda _: '{"general_policy":"Keep durable preferences."}',
     )
     receipt = AdaMemPolicyReceipt.from_update(split=split, result=result)
@@ -263,8 +278,9 @@ def test_no_update_retains_mem0_root_binding(tmp_path: Path) -> None:
     split = split_family_manifest(_source(), cutover_label="learn-a")
     parent = AdaMemPolicy.root()
     result = update_policy(
-        parent=parent, feedback_view=AdaMemFeedbackView.FULL_TRAJECTORY,
-        feedback={"outcome": "completed"}, reflect=lambda _: "{}",
+        parent=parent, feedback_view=AdaMemFeedbackView.TRAJECTORY_ONLY,
+        feedback={"messages": [], "tool_calls": [], "visible_output": []},
+        reflect=lambda _: "{}",
     )
     receipt = AdaMemPolicyReceipt.from_update(split=split, result=result)
     assert receipt.outcome == "no_update"

@@ -132,22 +132,67 @@ optimizer route as retired in Stage 5. So: **retired route whose `memory/`-level
 implementation was retained** — legacy in provenance, functional in code, and a
 plausible method #2 under the L4 plan.
 
-### 4.6 Analysis-experiment hooks (deferred)
+### 4.6 Input-side feedback granularity — the ladder exists but is unwired
 
-Feedback-granularity experiment (outcome/interrupt vs full trajectory):
+The framework already declares a **nested feedback-granularity ladder** at
+`benchmarks/past/adapter_contracts.py:404-411`:
 
-- The extension point survives: `AdaMemFeedbackView` (`adamem_adapter.py:64`),
-  `feedback_view_for_condition` (`adamem_experiment.py:176`), and the per-view
-  allowlist in `build_feedback_request` (`adamem_adapter.py:237-256`).
-- The capability itself is **gone**, not merely unused: `grep -rn "B1" src
-  experiments tests` returns zero hits; `AdaMemCondition` has only
-  `B0_mem0_static` and `B2_mem0_adamem_full_trajectory`; `AdaMemPolicyReceipt`
-  accepts only `updated`, `no_update`, `static`, `not_applicable`. Re-running
-  that experiment means **re-adding** a feedback view, not un-commenting one.
-- Retained offline/validated-extraction machinery:
-  `extraction_validation_runtime.py`, `extraction_offline_validation.py`,
-  `extraction_prompt_validation.py`, plus the bridge block
-  `hermes_past_bridge.py:462-575`.
+| Condition | Channels |
+| --- | --- |
+| `F0` | `{}` |
+| `F1` | `terminal_outcome` |
+| `F2` | `+ trajectory` |
+| `F3` | `+ canonical_events` |
+| `F4` | `+ provenance_joins` |
+| `F5` | `+ counterfactual_replay` |
+
+`FeedbackView` (`:435`) validates values against the per-condition allowlist,
+requires the `pure_process` evidence plane, and rejects forbidden keys.
+`MethodCapabilities.required_feedback` (`:289`) lets a method declare which
+conditions it can consume. This is precisely the owner's "different
+granularities of outcome versus process feedback" axis: F1 is outcome feedback,
+F3/F4 are process feedback with attribution.
+
+**Status: `unwired`.** `FeedbackCondition` and `FeedbackView` are constructed
+only in `tests/core/test_adapter_contracts.py`. The live path uses a
+**method-private** enum instead: `AdaMemFeedbackView`
+(`mem0_flat/adamem_adapter.py:64`), whose active value is now
+`TRAJECTORY_ONLY` (see the change log entry for 2026-09-15).
+
+Two further gaps in the input side:
+
+1. **No neutral input-assembly layer.** `build_pure_process_feedback` lives in
+   `experiments/adamem/adamem_runtime.py:182`, i.e. inside the AdaMem experiment
+   protocol. A second method cannot reuse it without importing that protocol
+   (wrong direction) or copying it (fork).
+2. **No `terminal_outcome` channel at all.** The production view is now pure
+   trajectory (`messages`, `tool_calls`, `visible_output`) and the former
+   hard-coded `outcome = "train_prefix_completed"` placeholder was removed
+   together with `memory_operations` / `memory_state`. `trace_end.passed` and
+   `failure_modes` are therefore still unread. The active view does **not** map
+   onto a single ladder rung: `F1 = {terminal_outcome}` and
+   `F2 = {terminal_outcome, trajectory}`, so "trajectory without outcome" is an
+   empty slot. Recorded here so the eventual `F`-unification does not silently
+   mislabel the main experiment.
+
+`build_pure_process_feedback` now **fails closed** for any view other than
+`TRAJECTORY_ONLY`, so a new run can no longer be labelled `full_trajectory`;
+that value is retained read-only so pre-2026-09-15 artifacts still parse.
+
+### 4.6b Feedback-granularity experiment (deferred, superseded note)
+
+Earlier note kept for provenance: the B1 terminal condition was removed, not
+merely unused. `grep -rn "B1" src experiments tests` returns zero hits;
+`AdaMemCondition` has only `B0_mem0_static` and `B2_mem0_adamem_full_trajectory`;
+`AdaMemPolicyReceipt` accepts only `updated`, `no_update`, `static`,
+`not_applicable`. Re-running that experiment means re-adding a view — and per
+section 4.6 it should be re-added **as an `F`-condition**, not as a new private
+enum.
+
+Retained offline/validated-extraction machinery:
+`extraction_validation_runtime.py`, `extraction_offline_validation.py`,
+`extraction_prompt_validation.py`, plus the bridge block
+`hermes_past_bridge.py:462-575`.
 
 ### 4.7 Typed method/host interface — `dormant`, L4
 
@@ -244,3 +289,5 @@ Two issues to settle before launch:
 | 2026-09-15 | Created as a deletion-oriented audit (A/B/C/D classes, AST reachability, 874-test baseline). |
 | 2026-09-15 | Added dead-by-construction proof chain, main-line size 162 modules / 81,603 lines, D-class resolution, full-retirement simulation. |
 | 2026-09-15 | **Restructured after goal clarification.** Withdrew all deletion recommendations for `memory/`; rebuilt as a capability ledger with status and layer tags. Added the conflict protocol against the parallel agent, the defect list with per-item conflict status, and the L3 launch preflight (two open issues). Removed untracked build residue only. |
+| 2026-09-15 | **Design decision recorded:** RSIMem narrows the **input side only**; it must not restrict a method's output operator, since that would modify the method and invalidate the "does the method spontaneously narrow its search space" hypothesis. Verified the current code does **not** violate this: existing constraints are (i) the method's own semantics, (ii) declared protocol scope, or (iii) well-formedness/safety. Added section 4.6: the `F0`–`F5` input ladder exists but is unwired, input assembly has no neutral layer, and `terminal_outcome` is a placeholder. Withdrew the earlier suggestion to add a patch-granularity field to `MethodUpdate`. |
+| 2026-09-15 | **Implemented "pure trajectory" input.** Added `AdaMemFeedbackView.TRAJECTORY_ONLY`; `build_pure_process_feedback` now emits only `{messages, tool_calls, visible_output}` (RSIMem instrumentation and the hard-coded `outcome` removed) and fails closed for any other view. Removed `operation_paths` / `_operation_paths`. `feedback_view_for_condition` and `adamem_validation_audit` updated to `trajectory_only`. Baseline: `878 passed in 134.03s` (875 + 3 new boundary tests). Rationale: the updater must see only what it would have seen running the task itself, so input narrowing stays the single variable under test. |

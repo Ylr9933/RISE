@@ -175,9 +175,11 @@ class AdaMemComparisonManifest:
 
 def feedback_view_for_condition(condition: AdaMemCondition) -> AdaMemFeedbackView | None:
     condition = AdaMemCondition(condition)
+    # The B2 condition keeps its historical name; the view it now produces is the
+    # pure-trajectory view, so the updater sees no RSIMem instrumentation.
     return {
         AdaMemCondition.MEM0_STATIC: None,
-        AdaMemCondition.ADAMEM_FULL_TRAJECTORY: AdaMemFeedbackView.FULL_TRAJECTORY,
+        AdaMemCondition.ADAMEM_FULL_TRAJECTORY: AdaMemFeedbackView.TRAJECTORY_ONLY,
     }[condition]
 
 

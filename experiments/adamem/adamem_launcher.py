@@ -61,10 +61,6 @@ def _trace_paths(root: Path) -> list[Path]:
     )
 
 
-def _operation_paths(root: Path) -> list[Path]:
-    return sorted(root.rglob("rsimem_semantic_operations.jsonl"))
-
-
 def _native_semantic_extraction_applicable(source: Mapping[str, object]) -> bool:
     """Whether the frozen family exposes the native semantic memory surface."""
     episodes = source.get("episodes")
@@ -369,7 +365,6 @@ def run_trajectory(
         else:
             feedback = build_pure_process_feedback(
                 feedback_view=feedback_view, trace_paths=_trace_paths(prefix_root),
-                operation_paths=_operation_paths(prefix_root),
             )
         if api_key is None and not dry_run:
             raise ValueError("AdaMem update requires an API key")

@@ -62,6 +62,19 @@ def _content_free(value: object) -> None:
 
 
 class AdaMemFeedbackView(StrEnum):
+    """Which deployed evidence an AdaMem policy updater may consume.
+
+    ``TRAJECTORY_ONLY`` is the active production view: the updater sees only the
+    model-visible task execution (messages, tool calls, visible output).  RSIMem
+    instrumentation is deliberately excluded, so that input narrowing remains the
+    only variable under test and the comparison against a method's original
+    setting stays unconfounded.
+
+    ``FULL_TRAJECTORY`` is retained read-only for artifacts frozen before
+    2026-09-15.  It is never produced by new runs.
+    """
+
+    TRAJECTORY_ONLY = "trajectory_only"
     FULL_TRAJECTORY = "full_trajectory"
 
 
@@ -240,6 +253,10 @@ def build_feedback_request(
     _content_free(feedback)
     view = AdaMemFeedbackView(feedback_view)
     allowed = {
+        AdaMemFeedbackView.TRAJECTORY_ONLY: {
+            "messages", "tool_calls", "visible_output",
+        },
+        # Read-only compatibility for requests frozen before 2026-09-15.
         AdaMemFeedbackView.FULL_TRAJECTORY: {
             "outcome", "user_feedback", "environment_feedback", "messages",
             "tool_calls", "memory_operations", "memory_state", "visible_output",

@@ -3,6 +3,10 @@
 最后更新：2026-09-15
 状态：`Stage 4A component-aware substrate 已完成并通过 provider-free 验证；Stage 4B native hook、独立 adapter/audit 已完成。实际 smoke 的最终状态以 docs/hermes_native_adamem_smoke_20260914.md 的 accepted batch audit 为准；它是代码路径验证，不构成主表或正式效果结论。`
 
+输入边界：自 2026-09-15 起，updater 只接收**纯 trajectory**（`messages` /
+`tool_calls` / `visible_output`），不含 RSIMem instrumentation 与 outcome；新的 B2
+run 标识为 `trajectory_only`。详见下文「输入侧契约」。
+
 ## 已完成基线
 
 - [x] 完成 runtime、memory surface、lifecycle hook 与 evidence contract 的代码重构和冻结。
@@ -12,6 +16,12 @@
 
 上述结果是后续设计输入；当前阶段不重跑或修改它们。正式主表见
 `docs/current_experiment_results.md`。
+
+注意：上述 B0/B2 是 **2026-09-15 之前**冻结的 **`full_trajectory`** 协议产物
+（当时 updater 还会收到 memory operation 记录），代码 revision 为 `2dec367`。
+它仍是有效的冻结结果，但**不可与新的 `trajectory_only` run 混算**，也不能用
+新版 `adamem_validation_audit` 重验（该审计已切换期望值，属有意的 fail-closed）。
+若需重跑，按 输入侧契约 的新输入边界执行，并使用新的 output root。
 
 ## 核心原则
 
@@ -32,6 +42,27 @@ component runtime / hook / evidence / static policy
 ```
 
 不得把“已有 hook 或 evidence 文件”表述为“该 component 已经有可学习 RSI 方法”。
+
+## 输入侧契约（2026-09-15 起生效）
+
+这一节定义**主实验与后续所有 RSI 实验**的输入边界。它约束的是“方法能看到什么”，
+不是“方法该怎么改”。
+
+- **RSIMem 只做输入侧收窄**：决定喂给方法的证据；**不约束方法的输出算子**
+  （不规定 patch 粒度、不规定更新格式、不要求增量）。约束输出等于修改了方法本身，
+  会使“方法在收窄输入后是否**自发**收窄搜索空间”这一假设无法检验。
+- **updater 的输入 = 纯 trajectory**：只有 `messages`、`tool_calls`、`visible_output`。
+  **不提供** RSIMem instrumentation（memory operation 记录、hook 事件、state 摘要）
+  与 outcome。
+- **理由**：方法只应看到“它原本跑这个 task 时能看到的东西”。否则与其原始论文设置
+  不可比，且“输入收窄是否有用”会与“我们多给了信息”混淆。
+- **落盘标识**：B2 新 run 的 `run_manifest.feedback_view` 为 **`trajectory_only`**；
+  2026-09-15 之前冻结的 run 为 `full_trajectory`（当时 updater 还会收到 memory
+  operation 记录）。`full_trajectory` 仅保留为**只读兼容**，`build_pure_process_feedback`
+  对非 `TRAJECTORY_ONLY` 视图 **fail-closed**，因此新 run 不可能再被标成
+  `full_trajectory`。**两代 artifact 不得混入同一 aggregate。**
+- **实现位置**：`experiments/adamem/adamem_runtime.py::build_pure_process_feedback`；
+  视图枚举在 `src/rsimem/memory_systems/semantic/mem0_flat/adamem_adapter.py`。
 
 ## Component Matrix
 
@@ -148,7 +179,9 @@ substrate，以及其余四类 component 的统一薄层适配；不是六个新
 
 ```text
 B0: HermesNative static reference policies
-B2: HermesNative + AdaMem full trajectory
+B2: HermesNative + AdaMem (condition name keeps the historical
+    "full trajectory" label; the active updater input is now the
+    pure-trajectory view -- see 输入侧契约)
 
 AdaMem target component: extraction / write control
 AdaMem target memory kind: semantic
@@ -308,6 +341,19 @@ provider-free artifact；不得以“代码已写完”替代验收证据。
 - [x] smoke 仅作为运行可用性证据，不依据 smoke 分数选择 family、修改 policy、替换模型、
   调整 cutover 或改变正式协议。所有 failed attempt 单独保留，不得进入 full-run aggregate。
 
+**⚠️ 输入协议分界（2026-09-15）**：上述 `[x]` 的 smoke 证据产出于 2026-09-15 **之前**，
+其 B2 `feedback_view` 为 `full_trajectory`（updater 还会收到 memory operation 记录）。
+此后新跑的 smoke（含 stable-route retry 系列）使用 `trajectory_only`，输入不含
+RSIMem instrumentation 与 outcome。**两者不是同一输入协议**：
+
+- 新 smoke 通过时，必须单独记录其 revision、manifest 与 output root，**不得表述为
+  “§1 的 smoke 又跑了一遍”**；
+- 新 smoke 的结论不得覆盖 §1 既有 accepted 证据；两批 artifact **不得混入同一
+  aggregate**；
+- 若 §1 的 smoke 需要在当前代码上复现，应以 `trajectory_only` **重跑并另行记录**，
+  而不是把旧 artifact 重新标注；
+- 记录 smoke 结论时必须同时写明其 `feedback_view` 与 revision。
+
 ### 2. 全量运行准入门
 
 以下全部通过，才允许启动完整的 `26-family × 3-replicate × B0/B2` provider run：
@@ -329,6 +375,9 @@ provider-free artifact；不得以“代码已写完”替代验收证据。
 
 - [ ] 通过 smoke 后运行完整 26-family、3-replicate provider 对照；失败 attempt 保留
   provenance，但不得混入 accepted aggregate。
+- [ ] 每个 B2 run 的 `run_manifest.feedback_view` 必须为 `trajectory_only`，且 code
+  revision 与冻结 manifest 一致。若出现 `full_trajectory` 或其它值，说明混入了旧
+  revision 的 artifact，必须隔离而不是聚合（见 输入侧契约）。
 - [ ] 对每个 family 完成 B0/B2 matched audit，验证 fixture、code revision、surface policy、
   policy lineage、component target、usage complete 与 replicate isolation 无漂移。
 - [ ] 聚合正式结果，以 replicate 而非 family 计算不确定性；同时报告 update / abstain /
@@ -352,3 +401,41 @@ provider-free artifact；不得以“代码已写完”替代验收证据。
    与 harmful-update 模式。
 3. 基于该 substrate 实现 RSIMem structured feedback，并在相同 component patch space
    下比较原始 trajectory feedback 与 RSIMem feedback。
+
+### 输入侧统一（做分析实验前的必要前置）
+
+输入粒度的正式轴已经存在于代码里，但**未接线**：
+
+```text
+benchmarks/past/adapter_contracts.py
+  F0 = {}                                              # 无反馈
+  F1 = {terminal_outcome}                              # 纯 outcome 反馈
+  F2 = {terminal_outcome, trajectory}                  # outcome + 原始轨迹
+  F3 = {terminal_outcome, trajectory, canonical_events}       # + 过程事件
+  F4 = {..., provenance_joins}                         # + 归因 join  ← RSIMem 贡献所在
+  F5 = {..., counterfactual_replay}
+```
+
+- [ ] 把 live 路径从方法私有的 `AdaMemFeedbackView` 切到 `FeedbackCondition` F0–F5，
+      由 `MethodCapabilities.required_feedback` 声明方法可消费的档位。
+- [ ] 把 `build_pure_process_feedback` 从 `experiments/adamem/adamem_runtime.py`
+      提到**中立层**（`src/rsimem/memory/` 提纯通道值 → `benchmarks/past/` 用
+      `FeedbackView` 校验 → 方法 adapter 包装成自己的请求形状），否则第二个方法只能
+      复制或反向依赖 AdaMem 协议。
+- [ ] 如需 outcome 档，从 prefix trace 的 `trace_end.passed` / `failure_modes` 取，
+      并映射到非禁词的字段名（`_FORBIDDEN_KEYS` 禁止 `score`/`task_score`/`grader` 等）。
+- [ ] **注意**：主实验的“纯 trajectory、无 outcome”**不对应任何一档**（F1/F2 都以
+      `terminal_outcome` 打头）。统一时不得把主实验误标为 F2。
+- [ ] **注意**：`FULL_TRAJECTORY` 的历史语义（含 memory operation 记录）不得追溯修改；
+      新档位以新增条件引入，保证已冻结 run 的 `request_digest` 仍可比。
+
+### 假设检验（不是实现目标）
+
+“收窄输入之后，方法是否**自发**收窄了搜索空间、从而做出更精确的 policy 修改”是一个
+**待检验的假设**。度量必须只读观测方法自己的产出，不得干预其算子：
+
+- 自变量：输入档位（例如 F1 vs F2 vs F3 vs F4），其余全部固定；
+- 输出侧只读指标：policy artifact 的前后变化幅度、更新引用证据的密度、
+  是否只落在 evidence 支持的表面上、update precision 与 harmful-update rate。
+
+（可与“更远期路线”第 3 条合并；本项仅界定度量口径。）

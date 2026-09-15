@@ -13,12 +13,15 @@ from rsimem.memory_systems.semantic.mem0_flat.adamem_adapter import (
 )
 
 
+_TRAJECTORY_FEEDBACK = {"messages": [], "tool_calls": [], "visible_output": []}
+
+
 def test_patch_updates_policy_and_render_boundary() -> None:
     root = AdaMemPolicy.root()
     result = update_policy(
         parent=root,
-        feedback_view=AdaMemFeedbackView.FULL_TRAJECTORY,
-        feedback={"outcome": "not_resolved", "user_feedback": "Please retain decision details."},
+        feedback_view=AdaMemFeedbackView.TRAJECTORY_ONLY,
+        feedback=dict(_TRAJECTORY_FEEDBACK),
         reflect=lambda _: '{"set":{"Ava":"Capture Ava\'s decisions and commitments."}}',
     )
     assert result.outcome == "updated"
@@ -37,8 +40,8 @@ def test_patch_failure_or_noop_retains_parent(raw: str, reason: str) -> None:
     root = AdaMemPolicy.root()
     result = update_policy(
         parent=root,
-        feedback_view=AdaMemFeedbackView.FULL_TRAJECTORY,
-        feedback={"outcome": "visible_failure"},
+        feedback_view=AdaMemFeedbackView.TRAJECTORY_ONLY,
+        feedback=dict(_TRAJECTORY_FEEDBACK),
         reflect=lambda _: raw,
     )
     assert result.outcome == "no_update"
@@ -51,15 +54,32 @@ def test_feedback_views_enforce_content_boundary() -> None:
     with pytest.raises(ValueError, match="disallowed"):
         build_feedback_request(
             policy=root,
-            feedback_view=AdaMemFeedbackView.FULL_TRAJECTORY,
+            feedback_view=AdaMemFeedbackView.TRAJECTORY_ONLY,
             feedback={"messages": [], "unexpected": True},
         )
     with pytest.raises(ValueError, match="forbidden"):
         build_feedback_request(
             policy=root,
-            feedback_view=AdaMemFeedbackView.FULL_TRAJECTORY,
-            feedback={"outcome": "x", "grader": "must-not-leak"},
+            feedback_view=AdaMemFeedbackView.TRAJECTORY_ONLY,
+            feedback={"messages": [], "grader": "must-not-leak"},
         )
+
+
+def test_trajectory_view_excludes_rsimem_instrumentation() -> None:
+    root = AdaMemPolicy.root()
+    with pytest.raises(ValueError, match="disallowed"):
+        build_feedback_request(
+            policy=root,
+            feedback_view=AdaMemFeedbackView.TRAJECTORY_ONLY,
+            feedback={"messages": [], "memory_operations": []},
+        )
+    # Frozen pre-2026-09-15 requests still validate under the legacy view.
+    request = build_feedback_request(
+        policy=root,
+        feedback_view=AdaMemFeedbackView.FULL_TRAJECTORY,
+        feedback={"messages": [], "memory_operations": [], "outcome": "train_prefix_completed"},
+    )
+    assert request["feedback_view"] == "full_trajectory"
 
 
 def test_malformed_patch_is_rejected() -> None:
