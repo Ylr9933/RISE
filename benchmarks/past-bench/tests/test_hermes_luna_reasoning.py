@@ -8,7 +8,18 @@ HERMES_ROOT = Path(__file__).resolve().parents[1] / "agents" / "hermes-agent"
 if str(HERMES_ROOT) not in sys.path:
     sys.path.insert(0, str(HERMES_ROOT))
 
-from run_agent import AIAgent
+from run_agent import AIAgent, _transient_retry_limit
+
+
+def test_transient_retry_limit_is_configurable_and_bounded(monkeypatch) -> None:
+    monkeypatch.delenv("HERMES_MAX_RETRIES", raising=False)
+    assert _transient_retry_limit() == 3
+    monkeypatch.setenv("HERMES_MAX_RETRIES", "6")
+    assert _transient_retry_limit() == 6
+    monkeypatch.setenv("HERMES_MAX_RETRIES", "99")
+    assert _transient_retry_limit() == 8
+    monkeypatch.setenv("HERMES_MAX_RETRIES", "not-an-int")
+    assert _transient_retry_limit() == 3
 
 
 def test_luna_chat_request_explicitly_disables_reasoning() -> None:

@@ -107,6 +107,16 @@ HONCHO_TOOL_NAMES = {
 }
 
 
+def _transient_retry_limit() -> int:
+    """Return the bounded retry budget for transient model-provider failures."""
+    raw = os.getenv("HERMES_MAX_RETRIES", "3")
+    try:
+        value = int(raw)
+    except ValueError:
+        return 3
+    return min(8, max(1, value))
+
+
 class _SafeWriter:
     """Transparent stdio wrapper that catches OSError/ValueError from broken pipes.
 
@@ -6336,7 +6346,7 @@ class AIAgent:
             
             api_start_time = time.time()
             retry_count = 0
-            max_retries = 3
+            max_retries = _transient_retry_limit()
             max_compression_attempts = 3
             codex_auth_retry_attempted = False
             anthropic_auth_retry_attempted = False
