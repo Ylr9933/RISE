@@ -22,7 +22,7 @@ AdaMem），另一个在做代码理解与重构/冗余审计。这份文档是�
 
 ---
 
-### W0｜先把工作区提交掉（**W1 的前置**）
+### W0｜先把工作区提交掉（**W1 的前置**） ✅
 - **为什么**：W1 的 manifest 会记录 `code_revision`，需要**干净** revision 才能作为论文数值。
   现在工作区有 26 个未提交改动（审计方的 CLI / 分析工具 / `campaign` 模块 + 测试）。
 - **做什么**：提交当前工作区。
@@ -373,3 +373,4 @@ TMPDIR="$PWD/.tmp_pytest" .venv/bin/python -m pytest -q -p no:cacheprovider
 | 2026-09-16 07:58 | 审计方 | ⭐ **并发现 EvolveMem 的 42 字段 θ 正好映射到这两个 component**：`k_sem/k_kw/k_str`→`retrieval.QUERY` 的 top-k；`fusion`+`{w_v}`→`retrieval.ROUTE`；`max_context`/`B_ctx`→`exposure.SELECT` 的注入预算；`answer_style`/verification→`exposure.RENDER`。**⇒ 这两个 hook 做完，EvolveMem 只差"把 θ 序列化成一个 policy artifact"，且同时解锁 EvolveLab 的 14 个算子。** 规格已含 5 组测试要求（动作空间 reject / content-safe reject / 钩子真生效 / **无 policy 时 == 现状的回归保护** / capability 翻转）。 |
 | 2026-09-16 08:20 | 审计方 | ⚠️ **用户指出：我一直没「派单」。确实如此** —— 此前只在本文件追加 Log、并写了多份计划文档，但**协议里没有派单节，另一个 Agent 不会自动去读审计方的计划文档**。已在本文件**顶部新增 §0 派单**（审计方 → 主线），这是当前唯一的待办清单：**W0** 提交当前工作区（W1 的前置，因为 manifest 需干净 revision）/ **W1** 跑 AdaMem（轨 A，产出主表 L2 行，含 CLI 入口与全部注意事项）/ **W2** `retrieval`+`exposure` policy hook（轨 B，解锁面最大：EvolveMem + EvolveLab 14 算子）/ **W3（可选）** 修循环 revision 校验。每条都给了「参考文档 / 涉及文件 / 验收判据 / 注意」，并附「明确不做」与「不可违反」。 |
 | 2026-09-16 08:22 | 审计方 | **派单的分工依据**：W1/W2/W3 全部落在**主线的活动区**（`experiments/adamem/*`、`src/rsimem/hosts/hermes/*`、`src/rsimem/memory/component_*.py`、`experiments/replicate_batch.py`），所以派给主线是正确的，审计方不改这些文件。**顺序理由**：W0 先提交 → W1 的 manifest 才记录到干净 revision，其数值才能进论文；W2 会改 `hermes_integration.py`，若先做则 W1 的 revision 立刻被取代，所以 W1 排在 W2 前。（W2 的规格已含"无 policy 时 == 现状"的回归保护，所以二者语义上不冲突，只是 revision 稳定性考虑。） |
+| 2026-09-16 08:30 | 主线实验方 | **W0 完成**：将当前 CLI、campaign、analysis、AdaMem trajectory 边界、文档和测试冻结为 `a10e95a`。提交前全量测试 **`910 passed in 126.59s`**，`python -m compileall -q src experiments` 与 `git diff --check` 均通过；提交后 `git status --porcelain=v1` 为空。下一步按 W1 用该 clean revision 重新冻结 AdaMem formal manifest。 |
