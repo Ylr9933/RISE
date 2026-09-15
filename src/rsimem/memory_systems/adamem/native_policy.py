@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
-from .mem0_flat.adamem_adapter import AdaMemPolicy
+from .adapter import AdaMemPolicy
 
 
 SCHEMA = "rsimem-hermes-native-adamem-binding-v1"

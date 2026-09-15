@@ -7,9 +7,9 @@ from pathlib import Path
 
 from rsimem.memory.contracts import MemoryKind
 from rsimem.memory.runtime import MemoryBackendRegistry
-from .episodic.hermes_native import HermesEpisodicBackend
-from .procedural.hermes_native import HermesProceduralBackend
-from .semantic.hermes_native import HermesSemanticBackend
+from .hermes_native import HermesEpisodicBackend
+from .hermes_native import HermesProceduralBackend
+from .hermes_native import HermesSemanticBackend
 
 
 @dataclass(frozen=True, slots=True)

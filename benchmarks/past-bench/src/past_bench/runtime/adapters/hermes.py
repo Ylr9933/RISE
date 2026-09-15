@@ -545,7 +545,7 @@ class _RecordedHermesCompletionClient:
     def complete(self, prompt: Any) -> Any:
         from agent.auxiliary_client import call_llm
         from rsimem.lifecycle import RawResourceUsage
-        from rsimem.memory_systems.semantic.mem0_flat import (
+        from rsimem.memory_systems.static_writeback import (
             CompletionResult,
             POLICY_FACT_EXTRACTION_PROMPT,
         )
@@ -1062,7 +1062,7 @@ class HermesAdapter(RuntimeAdapter):
                 "native semantic extraction policy must be an existing regular file"
             )
 
-        from rsimem.memory_systems.semantic.hermes_adamem_policy import (
+        from rsimem.memory_systems.adamem.native_policy import (
             load_hermes_native_adamem_policy,
         )
 

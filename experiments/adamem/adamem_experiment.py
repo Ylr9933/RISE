@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Mapping
 
-from rsimem.memory_systems.semantic.mem0_flat.adamem_adapter import ADAMEM_UPSTREAM_COMMIT, AdaMemFeedbackView
+from rsimem.memory_systems.adamem.adapter import ADAMEM_UPSTREAM_COMMIT, AdaMemFeedbackView
 
 
 SCHEMA = "rsimem-adamem-comparison-manifest-v1"

@@ -20,10 +20,10 @@ from rsimem.memory.component_policy import (
     write_reference_policies,
 )
 from rsimem.memory.contracts import MemoryKind
-from rsimem.memory_systems.semantic.hermes_adamem_policy import (
+from rsimem.memory_systems.adamem.native_policy import (
     bind_to_hermes_native,
 )
-from rsimem.memory_systems.semantic.mem0_flat.adamem_adapter import AdaMemPolicy
+from rsimem.memory_systems.adamem.adapter import AdaMemPolicy
 
 
 def _runtime() -> ComponentRuntime:

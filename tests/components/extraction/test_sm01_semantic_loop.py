@@ -39,7 +39,7 @@ from rsimem.memory.receipts import JsonMutationReceiptStore, MutationReceiptStat
 from rsimem.memory.runtime import MemoryBackendRegistry
 from rsimem.memory.semantic_loop import SEMANTIC_LOOP_SCHEMA_VERSION, SemanticWritebackLoop
 from rsimem.memory.validation import MutationValidator
-from rsimem.memory_systems.semantic.mem0_flat import (
+from rsimem.memory_systems.static_writeback import (
     POLICY_FACT_EXTRACTION_PROMPT,
     POLICY_INTERNAL_OPERATION_PROMPT,
     FakeCompletionClient,

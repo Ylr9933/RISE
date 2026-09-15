@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
-from rsimem.memory_systems.semantic.mem0_flat.adamem_adapter import (
+from rsimem.memory_systems.adamem.adapter import (
     AdaMemFeedbackView,
     AdaMemPolicy,
     AdaMemUpdateResult,

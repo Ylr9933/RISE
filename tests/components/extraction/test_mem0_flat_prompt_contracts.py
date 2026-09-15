@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from rsimem.lifecycle import RawResourceUsage
-from rsimem.memory_systems.semantic.mem0_flat import (
+from rsimem.memory_systems.static_writeback import (
     FACT_EXTRACTION_PROMPT,
     INTERNAL_OPERATION_PROMPT,
     MEMBASE_COMMIT,

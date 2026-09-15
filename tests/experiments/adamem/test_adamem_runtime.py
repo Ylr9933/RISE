@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from rsimem.memory_systems.semantic.mem0_flat.adamem_adapter import AdaMemFeedbackView, AdaMemPolicy, update_policy
+from rsimem.memory_systems.adamem.adapter import AdaMemFeedbackView, AdaMemPolicy, update_policy
 from experiments.adamem.adamem_experiment import AdaMemCondition, AdaMemRunSpec
 from experiments.adamem.adamem_launcher import (
     FROZEN_MODEL_ID,

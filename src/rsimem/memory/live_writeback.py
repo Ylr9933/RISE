@@ -57,16 +57,16 @@ from .receipt_audit import (
 from .receipts import SemanticMutationWriter
 from .semantic_loop import SemanticWritebackLoop, SemanticWritebackLoopResult
 from .validation import MutationValidator
-from ..memory_systems.semantic.mem0_flat.policy import (
+from ..memory_systems.static_writeback.policy import (
     FlatSemanticCandidateReader,
     Mem0FlatSemanticPolicy,
 )
-from ..memory_systems.semantic.mem0_flat.prompt_adapter import (
+from ..memory_systems.static_writeback.prompt_adapter import (
     MEM0_FLAT_EXTRACTION_SLOT_ID,
     Mem0FlatPromptAdapter,
 )
-from ..memory_systems.semantic.mem0_flat.prompts import CompletionClient
-from ..memory_systems.semantic.mem0_flat.utility_gate import FrozenMem0UtilityGate
+from ..memory_systems.static_writeback.prompts import CompletionClient
+from ..memory_systems.static_writeback.utility_gate import FrozenMem0UtilityGate
 
 
 STATIC_SEMANTIC_WRITEBACK_SCHEMA_VERSION = 2

@@ -48,18 +48,30 @@ def test_stage_one_boundary_packages_exist() -> None:
     assert (ROOT / "experiments" / "README.md").is_file()
 
 
-def test_memory_systems_have_kind_specific_owners_and_capabilities() -> None:
+def test_memory_systems_are_organised_by_system_not_by_memory_kind() -> None:
+    """Memory kind is capability data, never a directory.
+
+    ``semantic``/``episodic``/``procedural`` are exactly two things: keys the
+    backend registry routes on, and fields of a ``MemorySystemCapability``.  A
+    directory per kind would make kind the organising principle again -- the
+    taxonomy the project retired -- so the layout is asserted, not just imports.
+    """
     from rsimem.memory.contracts import MemoryKind
     from rsimem.memory_systems.registry import HERMES_NATIVE_CAPABILITY, MEM0_FLAT_CAPABILITY
 
     for relative in (
         "memory_systems/registry.py",
-        "memory_systems/semantic/mem0_flat/__init__.py",
-        "memory_systems/semantic/hermes_native.py",
-        "memory_systems/episodic/hermes_native.py",
-        "memory_systems/procedural/hermes_native.py",
+        "memory_systems/static_writeback/__init__.py",
+        "memory_systems/hermes_native/__init__.py",
+        "memory_systems/hermes_native/backends.py",
+        "memory_systems/adamem/adapter.py",
     ):
         assert (PACKAGE / relative).is_file()
+    for kind_directory in ("semantic", "episodic", "procedural"):
+        assert not (PACKAGE / "memory_systems" / kind_directory).exists(), (
+            f"memory_systems/{kind_directory}/ reintroduces memory kind as an "
+            "organising principle; declare it as capability data instead"
+        )
     assert MEM0_FLAT_CAPABILITY.memory_kinds == (MemoryKind.SEMANTIC,)
     assert HERMES_NATIVE_CAPABILITY.supports(MemoryKind.SEMANTIC)
     assert HERMES_NATIVE_CAPABILITY.supports(MemoryKind.EPISODIC)

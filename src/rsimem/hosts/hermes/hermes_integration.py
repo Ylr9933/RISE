@@ -26,7 +26,7 @@ from rsimem.memory import (
     MemoryRuntime,
 )
 from rsimem.memory_systems.registry import build_hermes_native_registry
-from rsimem.memory_systems.semantic.hermes_native import semantic_artifact_id
+from rsimem.memory_systems.hermes_native import semantic_artifact_id
 
 
 _ENTRY_DELIMITER = "\n\u00a7\n"

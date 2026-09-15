@@ -16,7 +16,7 @@ from typing import Mapping
 
 import pytest
 
-from rsimem.memory_systems.semantic.mem0_flat.adamem_adapter import (
+from rsimem.memory_systems.adamem.adapter import (
     ADAMEM_FEEDBACK_CHANNELS,
     AdaMemFeedbackView,
     AdaMemPolicy,

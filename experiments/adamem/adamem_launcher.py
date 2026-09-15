@@ -19,13 +19,13 @@ import yaml
 from rsimem.evaluation.acceptance import require_complete_phase
 from rsimem.hosts.hermes.runtime import build_past_environment
 
-from rsimem.memory_systems.semantic.mem0_flat.adamem_adapter import (
+from rsimem.memory_systems.adamem.adapter import (
     AdaMemPolicy,
     bind_to_mem0_flat,
     resolve_feedback_channels,
     update_policy,
 )
-from rsimem.memory_systems.semantic.hermes_adamem_policy import bind_to_hermes_native
+from rsimem.memory_systems.adamem.native_policy import bind_to_hermes_native
 from rsimem.memory.surface_policy import RuntimeSurfacePolicy
 from .adamem_experiment import AdaMemCondition, AdaMemRunSpec, feedback_view_for_condition
 from .adamem_runtime import (

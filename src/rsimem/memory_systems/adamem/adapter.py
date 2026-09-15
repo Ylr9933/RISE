@@ -20,7 +20,7 @@ from rsimem.memory.extraction_policy_artifact import (
     ExtractionPromptPolicyArtifact,
 )
 from rsimem.memory.prompt_components import PromptBindingFingerprint, PromptComponentArtifact
-from rsimem.memory_systems.semantic.mem0_flat.prompt_adapter import (
+from rsimem.memory_systems.static_writeback.prompt_adapter import (
     MEM0_FLAT_EXTRACTION_SLOT,
     Mem0FlatPromptAdapter,
 )

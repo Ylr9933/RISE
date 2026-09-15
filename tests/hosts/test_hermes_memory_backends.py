@@ -16,9 +16,9 @@ from rsimem.memory import (
     MemoryResource,
     MemoryRuntime,
 )
-from rsimem.memory_systems.episodic.hermes_native import HermesEpisodicBackend
-from rsimem.memory_systems.procedural.hermes_native import HermesProceduralBackend
-from rsimem.memory_systems.semantic.hermes_native import HermesSemanticBackend
+from rsimem.memory_systems.hermes_native import HermesEpisodicBackend
+from rsimem.memory_systems.hermes_native import HermesProceduralBackend
+from rsimem.memory_systems.hermes_native import HermesSemanticBackend
 from rsimem.memory_systems.registry import build_hermes_native_registry
 
 

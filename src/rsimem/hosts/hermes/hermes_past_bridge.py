@@ -134,7 +134,7 @@ from rsimem.memory.pure_extraction import (
 )
 from rsimem.memory.pure_process import JsonPureProcessEventArchive, PureProcessCorpus
 from rsimem.memory.revocation import JsonRevocationRegistry
-from rsimem.memory_systems.semantic.mem0_flat import CompletionClient, FrozenMem0UtilityGate
+from rsimem.memory_systems.static_writeback import CompletionClient, FrozenMem0UtilityGate
 from rsimem.benchmarks.past.adapter_contracts import (
     AdapterStatus,
     CanonicalHostEvent,
@@ -435,7 +435,7 @@ class HermesPastBenchBridge:
                     raise ValueError("AdaMem policy must stay inside capture artifacts")
                 try:
                     import json
-                    from rsimem.memory_systems.semantic.mem0_flat.adamem_adapter import AdaMemPolicy, bind_to_mem0_flat
+                    from rsimem.memory_systems.adamem.adapter import AdaMemPolicy, bind_to_mem0_flat
 
                     adamem_binding = bind_to_mem0_flat(
                         AdaMemPolicy.from_payload(json.loads(policy_path.read_text(encoding="utf-8")))

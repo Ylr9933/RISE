@@ -27,7 +27,7 @@ from .extraction_policy_store import (
 from .prompt_components import canonical_json, content_digest
 from .evidence_planes import EvidencePlane, EvidenceSourceKind
 from .revocation import JsonRevocationRegistry
-from ..memory_systems.semantic.mem0_flat import (
+from ..memory_systems.static_writeback import (
     MEM0_FLAT_EXTRACTION_SLOT,
     MEM0_FLAT_EXTRACTION_SLOT_ID,
     Mem0FlatPromptAdapter,

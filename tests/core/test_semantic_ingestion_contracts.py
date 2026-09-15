@@ -26,7 +26,7 @@ from rsimem.memory import (
     MemoryKind,
     MemoryMessage,
 )
-from rsimem.memory_systems.semantic.hermes_native import HermesSemanticBackend
+from rsimem.memory_systems.hermes_native import HermesSemanticBackend
 from rsimem.memory.ingestion import (
     BoundSemanticPolicy,
     ContextExitSemantics,

@@ -31,7 +31,7 @@ packages = [
     "rsimem.memory",
     "rsimem.memory_systems",
     "rsimem.memory_systems.semantic",
-    "rsimem.memory_systems.semantic.mem0_flat",
+    "rsimem.memory_systems.static_writeback",
     "rsimem.memory_systems.episodic",
     "rsimem.memory_systems.procedural",
     "experiments",

@@ -1293,7 +1293,7 @@ def test_static_completion_uses_hermes_accounting_and_raw_usage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from agent import auxiliary_client
-    from rsimem.memory_systems.semantic.mem0_flat import POLICY_FACT_EXTRACTION_PROMPT
+    from rsimem.memory_systems.static_writeback import POLICY_FACT_EXTRACTION_PROMPT
 
     captured: dict[str, object] = {}
 

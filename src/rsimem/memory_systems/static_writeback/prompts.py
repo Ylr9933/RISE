@@ -10,7 +10,7 @@ from string import Template
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, Protocol, runtime_checkable
 
-from ....lifecycle import RawResourceUsage
+from ...lifecycle import RawResourceUsage
 
 
 PROMPT_CONTRACT_SCHEMA_VERSION = 1

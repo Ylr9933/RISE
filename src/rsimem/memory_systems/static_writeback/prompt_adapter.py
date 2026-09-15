@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from ....memory.extraction_policy_artifact import (
+from ...memory.extraction_policy_artifact import (
     ExtractionPolicyRule,
     ExtractionPolicySpec,
     ExtractionPromptPolicyArtifact,
 )
-from ....memory.prompt_components import (
+from ...memory.prompt_components import (
     MemoryPromptAdapter,
     PromptBindingFingerprint,
     PromptComponentArtifact,
@@ -18,7 +18,7 @@ from ....memory.prompt_components import (
     content_digest,
     text_digest,
 )
-from ....memory.contracts import MemoryKind
+from ...memory.contracts import MemoryKind
 from .prompts import (
     POLICY_FACT_EXTRACTION_FROZEN_WRAPPER,
     POLICY_FACT_EXTRACTION_PROMPT,

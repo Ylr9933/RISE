@@ -11,9 +11,9 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
-from ....lifecycle import MemoryScope, RawResourceUsage, TemporalValidity
-from ....memory.contracts import MemoryKind, MemoryQuery
-from ....memory.ingestion import (
+from ...lifecycle import MemoryScope, RawResourceUsage, TemporalValidity
+from ...memory.contracts import MemoryKind, MemoryQuery
+from ...memory.ingestion import (
     ExistingMemoryCandidate,
     ExistingMemoryCandidateReader,
     InternalMemoryAction,
@@ -27,13 +27,13 @@ from ....memory.ingestion import (
     SemanticPolicyDecision,
     SemanticPolicyDescriptor,
 )
-from ....memory.runtime import MemoryBackendRegistry
-from ....memory.utility import (
+from ...memory.runtime import MemoryBackendRegistry
+from ...memory.utility import (
     MEM0_CONSOLIDATION_UPDATE_PARAMETER_ID,
     MEM0_UTILITY_PARAMETER_IDS,
     UtilityTarget,
 )
-from ....memory.operation_graph import (
+from ...memory.operation_graph import (
     ArtifactKind,
     ArtifactNode,
     AtomicOperationRecorder,
@@ -44,11 +44,11 @@ from ....memory.operation_graph import (
     build_artifact_id,
     build_operation_id,
 )
-from ....memory.prompt_components import (
+from ...memory.prompt_components import (
     PromptBindingFingerprint,
     SemanticPolicyManifest,
 )
-from ....memory.validation import (
+from ...memory.validation import (
     SemanticMemoryCategory,
     TargetOwnershipResolver,
     UntrustedMemoryCandidate,

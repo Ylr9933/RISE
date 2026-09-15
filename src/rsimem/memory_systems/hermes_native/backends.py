@@ -21,7 +21,7 @@ from typing import Any
 
 import fcntl
 
-from ..memory.contracts import (
+from ...memory.contracts import (
     MemoryAccessMode,
     MemoryArtifact,
     MemoryBackendDescriptor,

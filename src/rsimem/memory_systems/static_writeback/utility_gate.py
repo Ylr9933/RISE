@@ -7,12 +7,12 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
-from ....memory.ingestion import (
+from ...memory.ingestion import (
     InternalMemoryAction,
     InternalOperationProposal,
     SemanticIngestRequest,
 )
-from ....memory.utility import (
+from ...memory.utility import (
     InterpretableStaticUtilityScorer,
     LifecycleCostName,
     StaticUtilityFeatureExtractor,
