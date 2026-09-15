@@ -361,7 +361,11 @@ def run_trajectory(
         receipt = AdaMemPolicyReceipt.static(split=split, policy=policy_root)
     else:
         if dry_run:
-            feedback = {"outcome": "deterministic_dry_run"}
+            feedback = {
+                "messages": [],
+                "tool_calls": [],
+                "visible_output": [],
+            }
         else:
             feedback = build_pure_process_feedback(
                 feedback_view=feedback_view, trace_paths=_trace_paths(prefix_root),

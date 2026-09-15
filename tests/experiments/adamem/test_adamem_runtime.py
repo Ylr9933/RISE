@@ -264,6 +264,35 @@ def test_native_trajectory_records_not_applicable_for_mixed_surface(tmp_path: Pa
     assert receipt.outcome == "not_applicable"
 
 
+def test_native_semantic_dry_run_uses_trajectory_only_feedback(tmp_path: Path) -> None:
+    source = _source()
+    for episode in source["episodes"]:
+        episode["task"] = "task.yaml"
+        episode["expected_persistence_signal"] = "memory"
+    sequence = tmp_path / "sequence.yaml"
+    sequence.write_text(__import__("yaml").safe_dump(source), encoding="utf-8")
+    for name in ("past", "config", "registry"):
+        (tmp_path / name).write_text(name, encoding="utf-8")
+    run = AdaMemRunSpec(
+        run_id="native-semantic-dry-run", condition=AdaMemCondition.ADAMEM_FULL_TRAJECTORY,
+        replicate=1, state_directory="state", trace_directory="trace",
+        artifact_directory="artifacts", mem0_collection="collection",
+    )
+    receipt = run_trajectory(
+        source_sequence=sequence, run=run, condition=run.condition,
+        cutover_label="learn-a", output_root=tmp_path, past_bin=tmp_path / "past",
+        past_root=tmp_path, config=tmp_path / "config", registry=tmp_path / "registry",
+        base_model=FROZEN_MODEL_ID, meta_agent_model=FROZEN_MODEL_ID,
+        base_url="https://example.test/v1", api_key=None, update_budget=1,
+        temperature=0.0, dry_run=True, native_hermes=True,
+    )
+    feedback = __import__("json").loads(
+        (tmp_path / run.run_id / "feedback_request.json").read_text(encoding="utf-8")
+    )
+    assert receipt.outcome == "no_update"
+    assert feedback["feedback_view"] == AdaMemFeedbackView.TRAJECTORY_ONLY.value
+
+
 def test_suffix_materialization_does_not_require_process_local_history_anchor() -> None:
     source = _source()
     source["episodes"][1]["history_mode"] = "from_anchor"
