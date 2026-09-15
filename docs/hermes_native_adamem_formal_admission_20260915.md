@@ -69,6 +69,13 @@ are excluded from every formal audit and aggregate. Small standalone requests
 intermittently returned HTTP 200, but did not establish capacity for the real
 tool-using PAST-Bench workload.
 
+After explicit authorization to try the relative-stable route, its separate
+key also failed a five-request preflight: three calls terminated by connection
+reset or a 60-second no-response timeout, followed by two HTTP 200 responses
+with complete usage. This does not meet the Stage 6 provider-capacity gate, so
+no stable-route formal output root or full-suite attempt was created. The
+most-expensive route was not used.
+
 ## Decision
 
 The repository code and provider-free protocol are ready, but the cheap route
