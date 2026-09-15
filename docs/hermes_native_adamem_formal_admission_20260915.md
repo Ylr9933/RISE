@@ -76,6 +76,11 @@ with complete usage. This does not meet the Stage 6 provider-capacity gate, so
 no stable-route formal output root or full-suite attempt was created. The
 most-expensive route was not used.
 
+The separately authorized backup route at `https://coding.tu-zi.com/v1` was
+then probed five times with the same model and request shape. All five returned
+HTTP 503 with incomplete usage, so it is also ineligible and produced no
+formal-run artifact.
+
 ## Decision
 
 The repository code and provider-free protocol are ready, but the cheap route
