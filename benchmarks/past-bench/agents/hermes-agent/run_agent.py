@@ -114,7 +114,7 @@ def _transient_retry_limit() -> int:
         value = int(raw)
     except ValueError:
         return 3
-    return min(8, max(1, value))
+    return min(10, max(1, value))
 
 
 class _SafeWriter:

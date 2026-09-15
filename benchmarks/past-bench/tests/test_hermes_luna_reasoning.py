@@ -17,7 +17,7 @@ def test_transient_retry_limit_is_configurable_and_bounded(monkeypatch) -> None:
     monkeypatch.setenv("HERMES_MAX_RETRIES", "6")
     assert _transient_retry_limit() == 6
     monkeypatch.setenv("HERMES_MAX_RETRIES", "99")
-    assert _transient_retry_limit() == 8
+    assert _transient_retry_limit() == 10
     monkeypatch.setenv("HERMES_MAX_RETRIES", "not-an-int")
     assert _transient_retry_limit() == 3
 
