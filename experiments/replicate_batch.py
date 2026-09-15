@@ -7,7 +7,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Mapping
+from typing import Any, Mapping
 
 import yaml
 
@@ -22,6 +22,16 @@ def _digest(path: Path) -> str:
 def _write(path: Path, payload: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=True, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+
+
+def _read(path: Path) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"replicate attempt evidence is unreadable: {path}") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"replicate attempt evidence must be an object: {path}")
+    return value
 
 
 def build_batch_manifest(
@@ -110,4 +120,120 @@ def run_replicate_batch(
     return report
 
 
-__all__ = ["build_batch_manifest", "run_replicate_batch"]
+def run_replicate_attempt(
+    *, source_sequence: Path, family_id: str, condition: AdaMemCondition,
+    output_root: Path, past_bin: Path, past_root: Path, config: Path, registry: Path,
+    base_url: str, api_key: str | None, attempt_id: str, logical_batch_id: str,
+    logical_replicate: int, attempt_index: int, cutover_label: str,
+    base_model: str = "gpt-5.6-luna", meta_agent_model: str = "gpt-5.6-luna",
+    temperature: float = 0.0, dry_run: bool = False,
+    code_revision: Mapping[str, object] | None = None, native_hermes: bool = False,
+    condition_label: str | None = None, retry_of: Path | None = None,
+) -> dict[str, object]:
+    """Run one isolated logical replicate without overwriting prior attempts.
+
+    Formal evidence may select an accepted retry attempt for one logical
+    replicate, but the failed attempt stays immutable provenance.
+    """
+    if logical_replicate not in {1, 2, 3}:
+        raise ValueError("logical replicate must be between one and three")
+    if attempt_index not in {0, 1}:
+        raise ValueError("replicate retry permits only attempt zero or one")
+    if (attempt_index == 0) != (retry_of is None):
+        raise ValueError("retry provenance must match replicate attempt index")
+    condition = AdaMemCondition(condition)
+    manifest = build_batch_manifest(
+        source_sequence=source_sequence, family_id=family_id, config=config, registry=registry,
+        base_model=base_model, meta_agent_model=meta_agent_model, temperature=temperature,
+    )
+    run = next(
+        item for item in manifest.runs
+        if item.condition is condition and item.replicate == logical_replicate
+    )
+    root = output_root / attempt_id
+    label = condition_label or condition.value
+    attempt_manifest = {
+        "schema": "rsimem-replicate-attempt-v1",
+        "attempt_id": attempt_id,
+        "logical_batch_id": logical_batch_id,
+        "logical_replicate": logical_replicate,
+        "attempt_index": attempt_index,
+        "retry_of": str(retry_of.resolve()) if retry_of is not None else None,
+        "condition": label,
+        "run_id": run.run_id,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "code_revision": dict(code_revision or {}),
+    }
+    _write(root / "attempt_manifest.json", attempt_manifest)
+    try:
+        receipt = run_trajectory(
+            source_sequence=source_sequence, run=run, condition=condition,
+            cutover_label=cutover_label, output_root=root, past_bin=past_bin,
+            past_root=past_root, config=config, registry=registry, base_model=base_model,
+            meta_agent_model=meta_agent_model, base_url=base_url, api_key=api_key,
+            update_budget=1, temperature=temperature,
+            port_offset=20000 + (logical_replicate - 1) * 100, dry_run=dry_run,
+            code_revision=code_revision, native_hermes=native_hermes,
+            condition_label=condition_label,
+        )
+        outcome: dict[str, object] = receipt.payload()
+        accepted = True
+    except Exception as exc:
+        outcome = {"status": "infrastructure_failure", "error_type": type(exc).__name__}
+        accepted = False
+    result = {
+        "schema": "rsimem-replicate-attempt-result-v1",
+        "attempt_id": attempt_id,
+        "logical_batch_id": logical_batch_id,
+        "logical_replicate": logical_replicate,
+        "attempt_index": attempt_index,
+        "accepted": accepted,
+        "outcome": outcome,
+        "finished_at": datetime.now(timezone.utc).isoformat(),
+    }
+    _write(root / "attempt_result.json", result)
+    return result
+
+
+def resolve_replicate_attempts(
+    *, logical_batch_id: str, condition: str, attempt_roots: Mapping[int, Path],
+    output_path: Path | None = None,
+) -> dict[str, object]:
+    """Select exactly one accepted attempt per logical replicate for audit."""
+    if set(attempt_roots) != {1, 2, 3}:
+        raise ValueError("replicate resolution requires all three logical replicates")
+    selected: list[dict[str, object]] = []
+    for replicate in (1, 2, 3):
+        root = Path(attempt_roots[replicate]).expanduser().resolve()
+        manifest, result = _read(root / "attempt_manifest.json"), _read(root / "attempt_result.json")
+        if (
+            manifest.get("logical_batch_id") != logical_batch_id
+            or result.get("logical_batch_id") != logical_batch_id
+            or manifest.get("logical_replicate") != replicate
+            or result.get("logical_replicate") != replicate
+            or manifest.get("condition") != condition
+            or result.get("accepted") is not True
+        ):
+            raise ValueError("replicate resolution contains an invalid selected attempt")
+        selected.append({
+            "logical_replicate": replicate,
+            "attempt_index": manifest["attempt_index"],
+            "attempt_root": str(root),
+            "run_id": manifest["run_id"],
+        })
+    resolution = {
+        "schema": "rsimem-replicate-attempt-resolution-v1",
+        "accepted": True,
+        "logical_batch_id": logical_batch_id,
+        "condition": condition,
+        "selected_replicates": selected,
+    }
+    if output_path is not None:
+        _write(output_path, resolution)
+    return resolution
+
+
+__all__ = [
+    "build_batch_manifest", "resolve_replicate_attempts", "run_replicate_attempt",
+    "run_replicate_batch",
+]

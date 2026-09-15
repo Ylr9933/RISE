@@ -46,11 +46,54 @@ def audit_native_batch(batch_root: Path, *, expected_condition: str) -> dict[str
     if not isinstance(outcomes, Mapping) or set(outcomes) != set(run_ids):
         raise ValueError("HermesNative batch result does not cover all replicates")
 
+    return _audit_native_runs(
+        run_roots=[batch_root / str(run_id) for run_id in run_ids],
+        outcomes=outcomes,
+        expected_condition=expected_condition,
+    )
+
+
+def audit_native_attempt_resolution(
+    resolution_path: Path, *, expected_condition: str,
+) -> dict[str, object]:
+    """Audit selected retry attempts without reopening rejected attempts."""
+    resolution = _load(Path(resolution_path).expanduser().resolve())
+    if resolution.get("accepted") is not True or resolution.get("condition") != expected_condition:
+        raise ValueError("HermesNative attempt resolution is not accepted for this condition")
+    selected = resolution.get("selected_replicates")
+    if not isinstance(selected, list) or len(selected) != 3:
+        raise ValueError("HermesNative attempt resolution must select three replicates")
+    run_roots: list[Path] = []
+    outcomes: dict[str, object] = {}
+    for replicate, entry in enumerate(selected, start=1):
+        if not isinstance(entry, Mapping) or entry.get("logical_replicate") != replicate:
+            raise ValueError("HermesNative retry selection identity drift")
+        raw_root, run_id = entry.get("attempt_root"), entry.get("run_id")
+        if not isinstance(raw_root, str) or not isinstance(run_id, str):
+            raise ValueError("HermesNative retry selection path is invalid")
+        attempt_root = Path(raw_root).expanduser().resolve()
+        result = _load(attempt_root / "attempt_result.json")
+        if result.get("accepted") is not True:
+            raise ValueError("HermesNative retry selection references a rejected attempt")
+        run_roots.append(attempt_root / run_id)
+        outcomes[run_id] = result.get("outcome")
+    return _audit_native_runs(
+        run_roots=run_roots, outcomes=outcomes, expected_condition=expected_condition,
+    )
+
+
+def _audit_native_runs(
+    *, run_roots: list[Path], outcomes: Mapping[str, object], expected_condition: str,
+) -> dict[str, object]:
+    if len(run_roots) != 3:
+        raise ValueError("HermesNative audit requires exactly three run roots")
     identities = []
     binding_count = 0
-    for run_id in run_ids:
-        run_root = batch_root / str(run_id)
+    for run_root in run_roots:
         manifest = _load(run_root / "run_manifest.json")
+        run_id = manifest.get("run_id")
+        if not isinstance(run_id, str) or run_id not in outcomes:
+            raise ValueError("HermesNative audit outcome identity is missing")
         if manifest.get("condition") != expected_condition:
             raise ValueError("HermesNative replicate condition differs from batch")
         if manifest.get("method_id") != "hermes-native":
@@ -97,9 +140,9 @@ def audit_native_batch(batch_root: Path, *, expected_condition: str) -> dict[str
             raise ValueError(f"HermesNative replicate {field} is not isolated")
     if expected_condition == "HermesNative + AdaMem":
         not_applicable = [
-            _load(batch_root / str(run_id) / "policy_receipt.json").get("outcome")
+            _load(run_root / "policy_receipt.json").get("outcome")
             == "not_applicable"
-            for run_id in run_ids
+            for run_root in run_roots
         ]
         if any(not_applicable) and not all(not_applicable):
             raise ValueError("HermesNative B2 applicability must not drift between replicates")
@@ -109,12 +152,13 @@ def audit_native_batch(batch_root: Path, *, expected_condition: str) -> dict[str
         "schema": "rsimem-hermes-native-adamem-batch-audit-v1",
         "accepted": True,
         "condition": expected_condition,
-        "replicates": len(run_ids),
+        "replicates": len(run_roots),
         "binding_receipts": binding_count,
         "outcomes": {
-            str(run_id): outcomes[run_id] for run_id in run_ids
+            str(item["run_id"]): outcomes[str(item["run_id"])]
+            for item in identities
         },
     }
 
 
-__all__ = ["audit_native_batch"]
+__all__ = ["audit_native_attempt_resolution", "audit_native_batch"]

@@ -7,6 +7,7 @@ import pytest
 
 from experiments.adamem import hermes_native_formal_launcher as launcher
 from experiments.adamem.hermes_native_formal_launcher import _batch_id
+from experiments.adamem.hermes_native_smoke_audit import audit_native_attempt_resolution
 from experiments.adamem.adamem_experiment import AdaMemCondition
 
 
@@ -42,3 +43,16 @@ def test_formal_suite_records_terminal_failed_progress_for_rejected_batch(
     assert progress["failed_family"] == "F01"
     assert progress["failed_condition"] == "HermesNative_static"
     assert progress["failure_type"] == "ValueError"
+
+
+def test_native_attempt_resolution_rejects_missing_selection(tmp_path: Path) -> None:
+    resolution = tmp_path / "resolution.json"
+    resolution.write_text(json.dumps({
+        "accepted": True,
+        "condition": "HermesNative_static",
+        "selected_replicates": [],
+    }), encoding="utf-8")
+    with pytest.raises(ValueError, match="three replicates"):
+        audit_native_attempt_resolution(
+            resolution, expected_condition="HermesNative_static",
+        )

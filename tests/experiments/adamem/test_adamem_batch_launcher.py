@@ -66,3 +66,53 @@ def test_batch_writes_manifest_before_replicate_execution(tmp_path: Path, monkey
     assert manifest["started_at"]
     assert report["provider_health"]["status"] == "healthy"
     assert report["finished_at"]
+
+
+def test_single_replicate_retry_keeps_failed_attempt_and_resolves_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sequence, config, registry = _inputs(tmp_path)
+
+    def failed_run(**kwargs):
+        raise RuntimeError("provider unavailable")
+
+    monkeypatch.setattr(launcher, "run_trajectory", failed_run)
+    first = launcher.run_replicate_attempt(
+        source_sequence=sequence, family_id="SM01", condition=AdaMemCondition.MEM0_STATIC,
+        output_root=tmp_path / "attempts", past_bin=tmp_path / "past", past_root=tmp_path,
+        config=config, registry=registry, base_url="https://example.test/v1", api_key=None,
+        attempt_id="replicate-01-attempt-00", logical_batch_id="batch", logical_replicate=1,
+        attempt_index=0, cutover_label="learn-a", dry_run=True,
+    )
+    assert first["accepted"] is False
+
+    def accepted_run(**kwargs):
+        return type("Receipt", (), {"payload": lambda self: {"outcome": "static"}})()
+
+    monkeypatch.setattr(launcher, "run_trajectory", accepted_run)
+    roots = {1: tmp_path / "attempts" / "replicate-01-attempt-01"}
+    retry = launcher.run_replicate_attempt(
+        source_sequence=sequence, family_id="SM01", condition=AdaMemCondition.MEM0_STATIC,
+        output_root=tmp_path / "attempts", past_bin=tmp_path / "past", past_root=tmp_path,
+        config=config, registry=registry, base_url="https://example.test/v1", api_key=None,
+        attempt_id="replicate-01-attempt-01", logical_batch_id="batch", logical_replicate=1,
+        attempt_index=1, retry_of=tmp_path / "attempts" / "replicate-01-attempt-00",
+        cutover_label="learn-a", dry_run=True,
+    )
+    assert retry["accepted"] is True
+    for replicate in (2, 3):
+        root = tmp_path / "attempts" / f"replicate-{replicate:02d}-attempt-00"
+        roots[replicate] = root
+        assert launcher.run_replicate_attempt(
+            source_sequence=sequence, family_id="SM01", condition=AdaMemCondition.MEM0_STATIC,
+            output_root=tmp_path / "attempts", past_bin=tmp_path / "past", past_root=tmp_path,
+            config=config, registry=registry, base_url="https://example.test/v1", api_key=None,
+            attempt_id=root.name, logical_batch_id="batch", logical_replicate=replicate,
+            attempt_index=0, cutover_label="learn-a", dry_run=True,
+        )["accepted"] is True
+    resolution = launcher.resolve_replicate_attempts(
+        logical_batch_id="batch", condition=AdaMemCondition.MEM0_STATIC.value,
+        attempt_roots=roots,
+    )
+    assert resolution["selected_replicates"][0]["attempt_index"] == 1
+    assert (tmp_path / "attempts" / "replicate-01-attempt-00" / "attempt_result.json").is_file()
