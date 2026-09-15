@@ -1,6 +1,6 @@
 # HermesNative + AdaMem Formal Admission
 
-Status: `preflight, materialization, and Luna-only smoke accepted; provider full run not started`
+Status: `preflight, materialization, and Luna-only smoke accepted; two cheap-route provider attempts rejected fail-closed`
 Date: `2026-09-15`
 
 ## Accepted Preconditions
@@ -20,11 +20,21 @@ Date: `2026-09-15`
 - Luna-only representative smoke: accepted for SM01, EP01, PC01, and PG01,
   with each B0/B2 pair matched and auditable.
 
-Artifacts:
+Frozen preparation artifacts:
 
 - `outputs/hermes_native_adamem_formal_20260915/formal_manifest.json`
 - `outputs/hermes_native_adamem_formal_20260915/materialization/formal_materialization.json`
 - `outputs/hermes_native_adamem_formal_20260915/provider_preflight.json`
+
+The original preparation manifest used an uncommitted working-tree label and
+is retained only as a historical admission artifact. The first reproducibly
+frozen formal manifest is:
+
+- `outputs/hermes_native_adamem_formal_20260915_frozen_beb2f6c/formal_manifest.json`
+
+It binds the 26-family B0/B2 protocol to commit
+`beb2f6c660a4e4ace5beb45c458f90f95772aceb` and a clean working tree. Its
+provider-free materialization accepted all 156 run identities.
 
 ## Smoke Boundary
 
@@ -38,15 +48,34 @@ An earlier same-provider Luna SM01 attempt timed out before B2 completion;
 that incomplete artifact remains excluded. The subsequent B2 retry completed
 all three replicate suffixes and produced 21 native binding receipts.
 
-The current cheap-route probe is recorded at
+The earlier cheap-route probe is recorded at
 `outputs/hermes_native_adamem_formal_20260915/provider_route_probe_20260915.json`.
 It returned HTTP 503 for the cheap key; the stable and expensive keys returned
 HTTP 200 with complete usage. Those alternate keys are not substituted for the
 checklist's cheap-route formal run.
 
+Two subsequent full B0 attempts for `EP01_prior_case_recall`, each under the
+frozen manifest and an isolated output root, were rejected. The first and
+second attempt roots are respectively:
+
+- `outputs/hermes_native_adamem_formal_20260915_frozen_beb2f6c/provider_runs/`
+- `outputs/hermes_native_adamem_formal_20260915_frozen_beb2f6c/provider_runs_retry1/`
+
+Both stop at `HermesNative_static`, before B2 or any following family. Their
+`batch_result.json` files report `accepted=false` and `infrastructure_failure`.
+The raw episode usage includes incomplete model usage after repeated HTTP 502/
+503 responses from `https://kuaipao.ai/v1` for `gpt-5.6-luna`; these attempts
+are excluded from every formal audit and aggregate. Small standalone requests
+intermittently returned HTTP 200, but did not establish capacity for the real
+tool-using PAST-Bench workload.
+
 ## Decision
 
-The repository is ready for a human decision on a formal provider run, but the
-formal run has not been launched. The full 26-family provider run must remain
-separate from all smoke and failed-attempt roots. No formal aggregate is
-produced from these smoke artifacts.
+The repository code and provider-free protocol are ready, but the cheap route
+is not currently admitted for a formal provider run. The formal launcher now
+records a terminal `failed` progress state with the failed family, condition,
+exception type, and output root, so a rejected attempt cannot be mistaken for
+an in-progress run. The next provider attempt must use a new output root and a
+manifest re-frozen for the then-current committed revision; it must remain
+separate from smoke and failed-attempt roots. No formal aggregate is produced
+from smoke or rejected artifacts.
