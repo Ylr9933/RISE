@@ -13,9 +13,14 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Iterable, Mapping, Sequence
 
-from rsimem.memory_systems.semantic.mem0_flat.adamem_adapter import AdaMemFeedbackView, AdaMemPolicy, AdaMemUpdateResult
+from rsimem.memory_systems.semantic.mem0_flat.adamem_adapter import (
+    AdaMemFeedbackView,
+    AdaMemPolicy,
+    AdaMemUpdateResult,
+    resolve_feedback_channels,
+)
 
 
 SCHEMA = "rsimem-adamem-runtime-v1"
@@ -221,27 +226,8 @@ def build_outcome_only_feedback(*, trace_paths: Sequence[Path]) -> dict[str, obj
     return result
 
 
-def build_pure_process_feedback(
-    *, feedback_view: AdaMemFeedbackView, trace_paths: Sequence[Path],
-) -> dict[str, object]:
-    """Collect the feedback an updater receives for one view.
-
-    ``TRAJECTORY_ONLY`` yields only the model-visible task execution: RSIMem
-    instrumentation (memory operations, hook events, state summaries) is
-    deliberately excluded, so that narrowing the input stays the single variable
-    under test.  ``OUTCOME_ONLY`` is its counterpart on the feedback ladder --
-    the same episodes reduced to pass/fail identity and nothing about behaviour.
-
-    PAST's grader appends a ``grading_result`` event to the same trace.  The
-    trajectory view skips it before any feedback object is constructed; the
-    outcome view consumes nothing else.
-    """
-
-    view = AdaMemFeedbackView(feedback_view)
-    if view is AdaMemFeedbackView.OUTCOME_ONLY:
-        return build_outcome_only_feedback(trace_paths=trace_paths)
-    if view is not AdaMemFeedbackView.TRAJECTORY_ONLY:
-        raise ValueError("only trajectory_only and outcome_only feedback may be produced")
+def _trajectory_feedback(trace_paths: Sequence[Path]) -> dict[str, object]:
+    """Model-visible task execution, with the grader's verdict held back."""
     messages: list[dict[str, object]] = []
     tool_calls: list[dict[str, object]] = []
     visible_output: list[str] = []
@@ -274,11 +260,43 @@ def build_pure_process_feedback(
                 if not isinstance(payload, Mapping):
                     raise ValueError("runtime tool event is invalid")
                 tool_calls.append({"type": event_type, "payload": copy.deepcopy(payload)})
-    result: dict[str, object] = {
+    return {
         "messages": messages,
         "tool_calls": tool_calls,
         "visible_output": visible_output,
     }
+
+
+def build_pure_process_feedback(
+    *,
+    feedback_view: AdaMemFeedbackView,
+    trace_paths: Sequence[Path],
+    channels: Iterable[str] | None = None,
+) -> dict[str, object]:
+    """Collect the feedback an updater receives for one view or channel subset.
+
+    ``TRAJECTORY_ONLY`` yields only the model-visible task execution: RSIMem
+    instrumentation (memory operations, hook events, state summaries) is
+    deliberately excluded, so that narrowing the input stays the single variable
+    under test.  ``OUTCOME_ONLY`` is its counterpart on the feedback ladder --
+    the same episodes reduced to pass/fail identity and nothing about behaviour.
+
+    ``CUSTOM`` is the primitive form: the caller names the channels, and exactly
+    those are produced -- so a leave-one-out arm can drop one channel without
+    also dragging its neighbours along.  A channel this adapter cannot supply
+    fails closed rather than yielding a thinner payload under the same name.
+
+    PAST's grader appends a ``grading_result`` event to the same trace.  The
+    trajectory channel skips it before any feedback object is constructed; the
+    outcome channel consumes nothing else.
+    """
+
+    selected = resolve_feedback_channels(feedback_view=feedback_view, channels=channels)
+    result: dict[str, object] = {}
+    if "terminal_outcome" in selected:
+        result.update(build_outcome_only_feedback(trace_paths=trace_paths))
+    if "trajectory" in selected:
+        result.update(_trajectory_feedback(trace_paths))
     _assert_content_safe(result)
     return result
 

@@ -88,12 +88,40 @@ class HostEventKind(StrEnum):
 
 
 class FeedbackCondition(StrEnum):
+    """Named convenience levels over the channel set.
+
+    ``F0``–``F5`` are *names for six common channel combinations*, not a
+    privileged axis.  The primitive is :data:`FEEDBACK_CHANNELS`: a method may be
+    given any subset of it, and ``CUSTOM`` is how an explicit subset is declared.
+    Nothing may rely on ladder position to compare two views -- see
+    ``channel_starvation``.
+    """
+
     F0 = "F0"
     F1 = "F1"
     F2 = "F2"
     F3 = "F3"
     F4 = "F4"
     F5 = "F5"
+    CUSTOM = "custom"
+
+
+#: The legal feedback channels.  This set -- not the ladder -- is the primitive:
+#: a method may be given any subset of it, so that necessity can be measured one
+#: channel at a time (add-one / leave-one-out) instead of only along a nested
+#: walk.  ``terminal_outcome`` … ``counterfactual_replay`` are the task-evidence
+#: channels the ``F0``–``F5`` names cover; ``update_process_memory`` and
+#: ``resource_telemetry`` are deliberately outside every named level because they
+#: answer different questions (about the update process, and about cost).
+FEEDBACK_CHANNELS: frozenset[str] = frozenset({
+    "terminal_outcome",
+    "trajectory",
+    "canonical_events",
+    "provenance_joins",
+    "counterfactual_replay",
+    "update_process_memory",
+    "resource_telemetry",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,7 +314,7 @@ class MethodCapabilities:
     secondary_kind: MemoryKind | None
     transform: str | None
     owned_surfaces: tuple[MemoryLifecycleSurface, ...]
-    required_feedback: tuple[FeedbackCondition, ...]
+    required_feedback: tuple[str, ...]  # named levels and/or bare channel names
     required_host_capabilities: tuple[str, ...]
     state_schema: str
     lineage_schema: str
@@ -309,9 +337,10 @@ class MethodCapabilities:
         if len(surfaces) != len(set(surfaces)):
             raise ValueError("owned surfaces must be unique")
         object.__setattr__(self, "owned_surfaces", surfaces)
-        feedback = tuple(FeedbackCondition(value) for value in self.required_feedback)
+        feedback = tuple(_declaration_token(value) for value in self.required_feedback)
         if len(feedback) != len(set(feedback)):
             raise ValueError("required feedback conditions must be unique")
+        required_channel_set(feedback)  # fail closed on unknown levels/channels
         object.__setattr__(self, "required_feedback", feedback)
         object.__setattr__(self, "required_host_capabilities", _ids(self.required_host_capabilities, "required host capabilities"))
         _id(self.state_schema, "method state schema")
@@ -329,7 +358,7 @@ class MethodCapabilities:
             "secondary_kind": self.secondary_kind.value if self.secondary_kind else None,
             "transform": self.transform,
             "owned_surfaces": [value.value for value in self.owned_surfaces],
-            "required_feedback": [value.value for value in self.required_feedback],
+            "required_feedback": list(self.required_feedback),
             "required_host_capabilities": list(self.required_host_capabilities),
             "state_schema": self.state_schema,
             "lineage_schema": self.lineage_schema,
@@ -411,6 +440,70 @@ _FEEDBACK_ALLOWLIST: Mapping[FeedbackCondition, frozenset[str]] = {
 }
 
 
+_NAMED_FEEDBACK_LEVELS: frozenset[str] = frozenset(
+    condition.value for condition in _FEEDBACK_ALLOWLIST
+)
+
+
+def _declaration_token(value: object) -> str:
+    """Normalise one declaration entry to a stable string.
+
+    Accepts either a named level (``"F3"``) or a bare channel name
+    (``"provenance_joins"``).  Accepting bare channels is what keeps the
+    measurement honest: a method that needs exactly two channels would otherwise
+    have to declare the smallest named level containing them, dragging in
+    channels it does not use -- and a leave-one-out run would then report those
+    extra channels as necessary when they never were.
+    """
+    raw = getattr(value, "value", value)
+    if not isinstance(raw, str) or not raw:
+        raise ValueError("required feedback entry must be a level or a channel name")
+    return raw
+
+
+def named_feedback_channels(condition: FeedbackCondition | str) -> frozenset[str]:
+    """The channel subset a named convenience level stands for.
+
+    ``CUSTOM`` has no named meaning and therefore no channels of its own.
+    """
+    condition = FeedbackCondition(condition)
+    if condition is FeedbackCondition.CUSTOM:
+        return frozenset()
+    return _FEEDBACK_ALLOWLIST[condition]
+
+
+def required_channel_set(required: Iterable[FeedbackCondition | str]) -> frozenset[str]:
+    """The channels a declaration amounts to.
+
+    Each entry is either a named level (expanded to its channels) or a bare
+    channel name.  This is what ``propose_update`` compares against, so a view
+    carrying the needed channels is accepted regardless of which name it wears.
+    """
+    channels: set[str] = set()
+    for item in required:
+        token = _declaration_token(item)
+        if token in _NAMED_FEEDBACK_LEVELS:
+            channels |= _FEEDBACK_ALLOWLIST[FeedbackCondition(token)]
+        elif token in FEEDBACK_CHANNELS:
+            channels.add(token)
+        else:
+            raise ValueError(f"unknown feedback level or channel: {token}")
+    return frozenset(channels)
+
+
+def channel_starvation(
+    *, required: Iterable[FeedbackCondition | str], supplied: Iterable[str],
+) -> frozenset[str]:
+    """Channels the method needs but the view does not carry.
+
+    Set containment, deliberately not ladder position: a view that lacks a
+    required channel is starved even if it sits "higher" on the ladder, and a
+    view that carries every required channel is not starved even when it skips
+    a level.  That is the whole point of treating the channels as the primitive.
+    """
+    return required_channel_set(required) - frozenset(supplied)
+
+
 def _normalized_key(value: object) -> str:
     return re.sub(r"[^a-z0-9]", "", str(value).lower())
 
@@ -436,6 +529,7 @@ class FeedbackView:
     condition: FeedbackCondition
     observation_cutoff: str
     values: Mapping[str, Any] = field(default_factory=dict)
+    channels: frozenset[str] | None = None
     schema: str = ADAPTER_CONTRACT_SCHEMA
     schema_version: int = ADAPTER_CONTRACT_SCHEMA_VERSION
     evidence_plane: EvidencePlane = EvidencePlane.PURE_PROCESS
@@ -448,8 +542,9 @@ class FeedbackView:
         object.__setattr__(self, "evidence_plane", EvidencePlane(self.evidence_plane))
         if self.evidence_plane is not EvidencePlane.PURE_PROCESS:
             raise ValueError("method feedback must use pure_process plane")
+        allowed = self._effective_channels()
+        object.__setattr__(self, "channels", allowed)
         values = dict(self.values)
-        allowed = _FEEDBACK_ALLOWLIST[self.condition]
         normalized = {_normalized_key(key): key for key in values}
         forbidden = _FORBIDDEN_FEEDBACK_KEYS_NORMALIZED.intersection(normalized)
         if forbidden:
@@ -460,13 +555,43 @@ class FeedbackView:
         validate_public_payload(values)
         object.__setattr__(self, "values", _frozen(values))
 
+    def _effective_channels(self) -> frozenset[str]:
+        """Resolve the view's channel set from either the name or an explicit set."""
+        declared = self.channels
+        if declared is None:
+            if self.condition is FeedbackCondition.CUSTOM:
+                raise ValueError("the custom condition requires an explicit channel set")
+            return _FEEDBACK_ALLOWLIST[self.condition]
+        if self.condition is not FeedbackCondition.CUSTOM:
+            raise ValueError("explicit channels require the custom condition")
+        resolved = frozenset(declared)
+        unsupported = resolved - FEEDBACK_CHANNELS
+        if unsupported:
+            raise ValueError(f"unsupported feedback channel: {sorted(unsupported)}")
+        return resolved
+
     @property
     def allowed_fields(self) -> frozenset[str]:
-        return _FEEDBACK_ALLOWLIST[self.condition]
+        return self.channels or frozenset()
+
+    @property
+    def channel_set(self) -> frozenset[str]:
+        """The channels this view actually carries (the primitive of the design)."""
+        return self.channels or frozenset()
 
     @property
     def value_digest(self) -> str:
         return content_digest({"condition": self.condition.value, "values": dict(self.values)})
+
+    @property
+    def channel_digest(self) -> str:
+        """Identity of the channel selection, kept separate from ``value_digest``.
+
+        ``value_digest`` must not change for views frozen before the channel set
+        became explicit, so the selection gets its own digest instead of being
+        folded into that one.
+        """
+        return content_digest({"condition": self.condition.value, "channels": sorted(self.channel_set)})
 
     def payload(self) -> dict[str, object]:
         return {
@@ -642,8 +767,11 @@ class DeterministicMemoryMethodAdapter:
         if not self._capabilities.owned_surfaces:
             return AdapterResult(AdapterStatus.UNSUPPORTED, self._operation("propose"), "surface_not_owned"), None
         if self._capabilities.required_feedback:
-            required = max(self._capabilities.required_feedback, key=lambda item: list(FeedbackCondition).index(item))
-            if list(FeedbackCondition).index(feedback.condition) < list(FeedbackCondition).index(required):
+            starved = channel_starvation(
+                required=self._capabilities.required_feedback,
+                supplied=feedback.channel_set,
+            )
+            if starved:
                 return AdapterResult(AdapterStatus.REJECTED, self._operation("propose"), "insufficient_feedback"), None
         digest = content_digest({
             "method_id": self._capabilities.method_id,

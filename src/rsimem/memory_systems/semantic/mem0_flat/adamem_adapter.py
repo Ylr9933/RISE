@@ -11,8 +11,9 @@ import json
 import re
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Callable, Mapping, Sequence
+from typing import Callable, Iterable, Mapping, Sequence
 
+from rsimem.benchmarks.past.adapter_contracts import FEEDBACK_CHANNELS
 from rsimem.memory.extraction_policy_artifact import (
     ExtractionPolicyRule,
     ExtractionPolicySpec,
@@ -71,17 +72,110 @@ class AdaMemFeedbackView(StrEnum):
     setting stays unconfounded.
 
     ``FULL_TRAJECTORY`` is retained read-only for artifacts frozen before
-    2026-09-15.  It is never produced by new runs.
+    2026-09-15.  It is never produced by new runs, and its field set predates the
+    channel vocabulary, so it has no channel decomposition.
 
     ``OUTCOME_ONLY`` is the bottom rung of the feedback ladder: the updater sees
     only the terminal outcome of the prefix episodes -- which tasks passed and
     which failed -- and nothing about how the agent behaved.  Together with
     ``TRAJECTORY_ONLY`` it forms the controlled feedback-channel ablation.
+
+    ``CUSTOM`` carries an explicit channel subset and is the primitive form: a
+    necessity matrix (add-one / leave-one-out) has to be able to ask for any
+    subset, including subsets that skip a rung of the convenience ladder.  The
+    named views are therefore conveniences over ``CUSTOM``, not the other way
+    round -- see :data:`ADAMEM_FEEDBACK_CHANNEL_FIELDS`.
     """
 
     TRAJECTORY_ONLY = "trajectory_only"
     FULL_TRAJECTORY = "full_trajectory"
     OUTCOME_ONLY = "outcome_only"
+    CUSTOM = "custom"
+
+
+#: The channels this adapter can actually hand over, and the payload fields each
+#: one is made of.  Only two of the framework's channels have a producer in the
+#: AdaMem path today; the rest are legal in the design but cannot be supplied
+#: here, so requesting them fails closed instead of silently degrading (a
+#: starvation that looked like a run is exactly the failure mode MemQ exhibits by
+#: producing zero provenance edges without complaining).
+ADAMEM_FEEDBACK_CHANNEL_FIELDS: Mapping[str, frozenset[str]] = {
+    "terminal_outcome": frozenset({"terminal_outcome"}),
+    "trajectory": frozenset({"messages", "tool_calls", "visible_output"}),
+}
+
+#: Channels with a producer in this adapter (a subset of ``FEEDBACK_CHANNELS``).
+ADAMEM_FEEDBACK_CHANNELS: frozenset[str] = frozenset(ADAMEM_FEEDBACK_CHANNEL_FIELDS)
+
+_NAMED_VIEW_CHANNELS: Mapping[AdaMemFeedbackView, frozenset[str]] = {
+    AdaMemFeedbackView.TRAJECTORY_ONLY: frozenset({"trajectory"}),
+    AdaMemFeedbackView.OUTCOME_ONLY: frozenset({"terminal_outcome"}),
+}
+
+#: Frozen field set of the pre-2026-09-15 view.  It carries instrumentation
+#: fields (``memory_operations``, ``memory_state``) that the channel vocabulary
+#: deliberately excludes, so it is kept literally rather than derived.
+_LEGACY_FULL_TRAJECTORY_FIELDS: frozenset[str] = frozenset({
+    "outcome", "user_feedback", "environment_feedback", "messages",
+    "tool_calls", "memory_operations", "memory_state", "visible_output",
+})
+
+
+def resolve_feedback_channels(
+    *, feedback_view: AdaMemFeedbackView | str, channels: Iterable[str] | None = None,
+) -> frozenset[str]:
+    """The channels a view amounts to.
+
+    Fail-closed in three distinct ways, because they mean different things:
+    a channel the *design* does not define is a programming error, whereas a
+    channel this adapter cannot supply is information starvation and must be
+    reported rather than papered over.
+    """
+    view = AdaMemFeedbackView(feedback_view)
+    if view is AdaMemFeedbackView.CUSTOM:
+        if channels is None:
+            raise ValueError("the custom AdaMem feedback view requires an explicit channel set")
+        requested = frozenset(channels)
+        unknown = requested - FEEDBACK_CHANNELS
+        if unknown:
+            raise ValueError(f"unsupported feedback channel: {sorted(unknown)}")
+    elif channels is not None:
+        raise ValueError("explicit channels require the custom feedback view")
+    elif view is AdaMemFeedbackView.FULL_TRAJECTORY:
+        raise ValueError(
+            "the legacy full_trajectory view has no channel decomposition; "
+            "produce trajectory_only, outcome_only or a custom channel subset instead"
+        )
+    else:
+        requested = _NAMED_VIEW_CHANNELS[view]
+    starved = requested - ADAMEM_FEEDBACK_CHANNELS
+    if starved:
+        raise ValueError(f"AdaMem cannot supply feedback channel(s): {sorted(starved)}")
+    return requested
+
+
+def adamem_channel_fields(channels: Iterable[str]) -> frozenset[str]:
+    """Payload fields a channel subset amounts to, fail-closed when starved."""
+    requested = frozenset(channels)
+    starved = requested - ADAMEM_FEEDBACK_CHANNELS
+    if starved:
+        raise ValueError(f"AdaMem cannot supply feedback channel(s): {sorted(starved)}")
+    fields: set[str] = set()
+    for channel in requested:
+        fields |= ADAMEM_FEEDBACK_CHANNEL_FIELDS[channel]
+    return frozenset(fields)
+
+
+def feedback_view_fields(
+    *, feedback_view: AdaMemFeedbackView | str, channels: Iterable[str] | None = None,
+) -> frozenset[str]:
+    """The payload fields a request under this view is allowed to carry."""
+    view = AdaMemFeedbackView(feedback_view)
+    if view is AdaMemFeedbackView.FULL_TRAJECTORY:
+        if channels is not None:
+            raise ValueError("explicit channels require the custom feedback view")
+        return _LEGACY_FULL_TRAJECTORY_FIELDS
+    return adamem_channel_fields(resolve_feedback_channels(feedback_view=view, channels=channels))
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,34 +348,30 @@ def bind_to_mem0_flat(policy: AdaMemPolicy) -> AdaMemMem0Binding:
 
 
 def build_feedback_request(
-    *, policy: AdaMemPolicy, feedback_view: AdaMemFeedbackView, feedback: Mapping[str, object]
+    *,
+    policy: AdaMemPolicy,
+    feedback_view: AdaMemFeedbackView,
+    feedback: Mapping[str, object],
+    channels: Iterable[str] | None = None,
 ) -> dict[str, object]:
     _content_free(feedback)
     view = AdaMemFeedbackView(feedback_view)
-    allowed = {
-        AdaMemFeedbackView.TRAJECTORY_ONLY: {
-            "messages", "tool_calls", "visible_output",
-        },
-        # The ladder's F1 rung.  Deliberately NOT the raw grading payload: only
-        # pass/fail identity survives, so no grader internals ride along.
-        AdaMemFeedbackView.OUTCOME_ONLY: {
-            "terminal_outcome",
-        },
-        # Read-only compatibility for requests frozen before 2026-09-15.
-        AdaMemFeedbackView.FULL_TRAJECTORY: {
-            "outcome", "user_feedback", "environment_feedback", "messages",
-            "tool_calls", "memory_operations", "memory_state", "visible_output",
-        },
-    }[view]
+    allowed = feedback_view_fields(feedback_view=view, channels=channels)
     if set(feedback) - allowed:
         raise ValueError("AdaMem feedback view contains disallowed fields")
-    return {
+    request: dict[str, object] = {
         "schema": "rsimem-adamem-feedback-request-v1",
         "upstream_commit": ADAMEM_UPSTREAM_COMMIT,
         "feedback_view": view.value,
         "policy": policy.policy_object(),
         "feedback": dict(feedback),
     }
+    if view is AdaMemFeedbackView.CUSTOM:
+        # Named views must keep the exact payload frozen before the channel set
+        # became explicit, so the selection is recorded only for custom views --
+        # otherwise every historical ``request_digest`` would move.
+        request["channels"] = sorted(frozenset(channels or ()))
+    return request
 
 
 def apply_policy_patch(parent: AdaMemPolicy, patch: object) -> AdaMemPolicy | None:
@@ -327,8 +417,11 @@ def update_policy(
     feedback_view: AdaMemFeedbackView,
     feedback: Mapping[str, object],
     reflect: Callable[[Mapping[str, object]], str],
+    channels: Iterable[str] | None = None,
 ) -> AdaMemUpdateResult:
-    request = build_feedback_request(policy=parent, feedback_view=feedback_view, feedback=feedback)
+    request = build_feedback_request(
+        policy=parent, feedback_view=feedback_view, feedback=feedback, channels=channels,
+    )
     feedback_digest = _digest(request["feedback"])
     request_digest = _digest(request)
     try:
@@ -345,7 +438,9 @@ def update_policy(
 
 
 __all__ = [
-    "ADAMEM_SCHEMA", "ADAMEM_UPSTREAM_COMMIT", "AdaMemFeedbackView", "AdaMemPolicy",
-    "AdaMemMem0Binding", "AdaMemUpdateResult", "apply_policy_patch", "bind_to_mem0_flat", "build_feedback_request",
-    "render_extraction_instructions", "update_policy",
+    "ADAMEM_FEEDBACK_CHANNELS", "ADAMEM_FEEDBACK_CHANNEL_FIELDS", "ADAMEM_SCHEMA",
+    "ADAMEM_UPSTREAM_COMMIT", "AdaMemFeedbackView", "AdaMemPolicy",
+    "AdaMemMem0Binding", "AdaMemUpdateResult", "adamem_channel_fields", "apply_policy_patch",
+    "bind_to_mem0_flat", "build_feedback_request", "feedback_view_fields",
+    "render_extraction_instructions", "resolve_feedback_channels", "update_policy",
 ]

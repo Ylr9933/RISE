@@ -19,7 +19,12 @@ import yaml
 from rsimem.evaluation.acceptance import require_complete_phase
 from rsimem.hosts.hermes.runtime import build_past_environment
 
-from rsimem.memory_systems.semantic.mem0_flat.adamem_adapter import AdaMemFeedbackView, AdaMemPolicy, bind_to_mem0_flat, update_policy
+from rsimem.memory_systems.semantic.mem0_flat.adamem_adapter import (
+    AdaMemPolicy,
+    bind_to_mem0_flat,
+    resolve_feedback_channels,
+    update_policy,
+)
 from rsimem.memory_systems.semantic.hermes_adamem_policy import bind_to_hermes_native
 from rsimem.memory.surface_policy import RuntimeSurfacePolicy
 from .adamem_experiment import AdaMemCondition, AdaMemRunSpec, feedback_view_for_condition
@@ -374,16 +379,19 @@ def run_trajectory(
         receipt = AdaMemPolicyReceipt.static(split=split, policy=policy_root)
     else:
         if dry_run:
-            feedback = (
-                {
-                    "terminal_outcome": {
-                        "graded_episode_count": 0, "passed_count": 0,
-                        "failed_count": 0, "outcomes": [],
-                    }
+            # Derive the empty payload from the resolved channel set rather than
+            # from the view's name, so that a custom subset cannot silently be
+            # handed the wrong shape (e.g. trajectory fields for a view that
+            # never asked for the trajectory channel).
+            selected = resolve_feedback_channels(feedback_view=feedback_view)
+            feedback: dict[str, object] = {}
+            if "terminal_outcome" in selected:
+                feedback["terminal_outcome"] = {
+                    "graded_episode_count": 0, "passed_count": 0,
+                    "failed_count": 0, "outcomes": [],
                 }
-                if feedback_view is AdaMemFeedbackView.OUTCOME_ONLY
-                else {"messages": [], "tool_calls": [], "visible_output": []}
-            )
+            if "trajectory" in selected:
+                feedback.update({"messages": [], "tool_calls": [], "visible_output": []})
         else:
             feedback = build_pure_process_feedback(
                 feedback_view=feedback_view, trace_paths=_trace_paths(prefix_root),

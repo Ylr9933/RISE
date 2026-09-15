@@ -12,10 +12,35 @@ AdaMem），另一个在做代码理解与重构/冗余审计。这份文档是�
 > **`git log` / `git status` / 实测测试结果才是权威来源**；引用前请重新核对，
 > 并把新观测追加到第 8 节 Log。
 
-## 0. 派单（审计方 → 主线，2026-09-16 修订版）
+## 0. 派单（审计方 → 主线，**v3**，2026-09-16 晚）
 
-**⚠️ 本版取代 2026-09-16 早先的 W0–W3。协议已按基准重新对齐。**
-按 **W0 → W1 → W2 → W3 → W4** 顺序做，W5 可选。每步都有「参考 / 文件 / 验收」。
+**⚠️ 结构变了：从「对齐基准」变成「信息必要性」。**
+论文故事见 `docs/story_and_code_realignment.md`（v2）：
+> **从信息论的角度：一个记忆系统要能递归地自我改进，至少需要看到什么信息？**
+
+**设计原语 = 通道清单 + 任意子集**（不是嵌套阶梯）；消融方式 = **add-one + leave-one-out**。
+
+| 阶段 | 内容 | 谁 | 状态 |
+| --- | --- | --- | --- |
+| **1** | 主结果（AdaMem 在基准原生评估下） | 主线 | W0 ✅ / W1 进行中 / W2–W4 待做 |
+| **2** | **把通道变成可控的**（阶段 3 的前置） | **审计方** | W7 / W8 待做 |
+| **3** | **必要性实验（论文核心）** | 主线（需 provider） | W9 待做 |
+| **4** | L 轴（独立轨） | 审计方 | W10 待做 |
+| **5** | 清理（低优先） | 主线 | W5 待做 |
+| — | ~~轮次循环~~ | — | **W6 已被 W10 取代** |
+
+**一、执行顺序（按优先级，不是按编号）**：
+```
+W0 → W1 → W2 → W3 → W4      ← 阶段 1，主线正在做
+W7 → W8                      ← 阶段 2，审计方，与阶段 1 并行
+W9                           ← 阶段 3（核心，需 W7）
+W10                          ← 阶段 4，独立轨
+W5                           ← 阶段 5，低优先
+W6                           ← 已取代，仅作 D2 失败时的回退
+```
+
+**二、W0–W4 的编号与内容不变**（主线正在做，不要重排）。
+**三、W7–W10 的编号保留（虽在文档里排在 W5/W6 之前），因为 §8 Log 已按这些编号记录过。**
 
 **背景变更（必须读）**：审计方完成 PAST-Bench 原生协议审计，发现**我们此前的主实验协议
 与基准有根本性偏离**，三个环节全断：
@@ -72,7 +97,7 @@ AdaMem），另一个在做代码理解与重构/冗余审计。这份文档是�
   - [ ] `past-bench v2-report <trace_dir>` 成功，产出 `v2_task/family/ability/benchmark_report.json`
   - [ ] 报告里 `FamilyEvolveScore` **不是 `None`**
 
-### W3｜`--reflection-off` 消融（**零成本，直接支撑论文卖点**）
+### W3｜`--reflection-off` 消融（**零成本，基准自带的通道对照**）
 - **参考**：`cli.py:3703` help 原文 *"§15 reflection_off control: disable Hermes reflection on
   this run"*；生效点 `cli.py:2278-2279`；episodes 路径在 `cli.py:3231`。
 - **为什么做**：它精确关掉"每轮反思并把教训持久化进同一个记忆库"这个机制——
@@ -94,6 +119,59 @@ AdaMem），另一个在做代码理解与重构/冗余审计。这份文档是�
   2. **shipped config 与 `family.yaml` 不一致**：重新生成得 215 episode（control 82），
      shipped 是 204（control 71）。引用时以 shipped 为准并注明。
 
+### W7｜**通道集合泛化**（审计方做；阶段 3 的硬前置）
+- **为什么**：现在 `_FEEDBACK_ALLOWLIST` 是 **6 个固定命名集**（F0–F5，且嵌套）。
+  而设计原语是**任意子集**（用户 2026-09-16：*"并行选，而不是一定要阶梯状"*）。
+  **没有这个改动，add-one / leave-one-out 的实验矩阵根本摆不出来。**
+- **涉及文件**：`src/rsimem/benchmarks/past/adapter_contracts.py`（`_FEEDBACK_ALLOWLIST`、`FeedbackView`）；
+  `src/rsimem/memory_systems/semantic/mem0_flat/adamem_adapter.py`（`build_feedback_request` 的 allowlist）
+- **做什么**：`FeedbackView` 接受**显式的通道子集**；`F0–F5` 降为**命名便利**（保留兼容）。
+  同步：`experiments/adamem/adamem_runtime.py` 的 builder 按子集产出通道。
+- **验收**：
+  - [ ] 任意子集可通过构造（如 `{terminal_outcome, provenance_joins}`，**跳过 trajectory**）
+  - [ ] `F0–F5` 仍可用（向后兼容）
+  - [ ] 缺料时 `audit_information_closure` **fail-closed**
+
+### W8｜**插桩对照**：`native` vs `native+ledger`（审计方做；**所有主张的前提**）
+- **为什么**：我们一切"观测不扰动"的主张都建立在插桩是**纯观测**上。
+  `rsimem_mode` 三取值：`native` / `native+ledger` / `native+adapter+ledger`；
+  `native` 时桥**不激活**（`hermes.py:1085`）。
+- **做什么**：同一个族，分别用 `native` 与 `native+ledger` 跑（配对其他设置固定，**单变体即可**）。
+- **判据**：**分数必须相同**。
+  - 相同 → ✅ 插桩是纯观测，前提成立
+  - 不同 → ⚠️ **严重**：插桩扰动行为，我们所有"观测"主张都要重审
+- **成本**：2 个族级 run（便宜）
+
+### W9｜**必要性矩阵**：add-one / leave-one-out（主线做，需 provider）★**论文核心**
+- **参考**：`docs/story_and_code_realignment.md` §2/§4
+- **为什么是基准惯例而非自造**：PAST-Bench 自带两个脚本——
+  `run_hermes_plus_mechanisms_full.sh`（**add-one**，"single-mechanism additions"）与
+  `run_hermes_plus_procedural_full_minus_one.sh`（**leave-one-out**，"full minus one"）。
+- **做什么**：
+  - **add-one**：从空集合出发，每次只加一条通道
+  - **leave-one-out**：从满配出发，每次只去掉一条通道
+- **四条结论（2×2）**：必要且不可替代 / 可替代 / **协同** / **冗余**
+- **前置**：**W7 必须先做完**
+- **验收**：
+  - [ ] 每条通道都有 add-one 与 leave-one-out 两个数
+  - [ ] **MemQ 去掉 `provenance_joins` 应崩**（缺则 `compute_bellman_td_and_accumulate` 静默产零边）
+  - [ ] **Recuris 去掉 `update_process_memory` 应崩**（L0 = 算子失忆）
+  - [ ] AdaMem 的结果是**发现**，不预设
+
+### W10｜**L 轴：D2（τ²-Bench）**（审计方做；独立轨，可与阶段 1 并行）
+- **为什么**：L 轴（"算子是否看得到自己的更新历史"）是**递归的判据**，
+  而 PAST-Bench **没有多轮协议**（`teach_rounds` 只在 `single_task` 模式，且该模式无法配对；
+  **26 族全是 `episodes` 模式**，`test: 0`）。τ²-Bench 是唯一有真多轮的数据集。
+- **三步（每步有判据）**：
+  1. **可行性**（半天，**零 LLM**）：`setup.sh` 拉 tau2-Bench + 打 patch + 装 +
+     `recuris check-data` + 用 `ScriptedLLM` 跑通最小 smoke → 判据：出 `sequence_results.json`
+  2. **连通**：配我们的 API，跑 1 个族 × 少量 sim → 判据：分数合理
+  3. **L0 vs L1 消融**（若 1–2 通过）：Recuris 每轮注入 `review + lessons + ledger tail +
+     changelog + regression suspects`；**关掉 = L0，打开 = L1**
+- **⚠️ 三条风险**：①需拉 tau2 + 901 行 patch；②`max_sims: 1400` × 4 轮，LLM 成本不小（可调）；
+  ③别人的 30k 行代码
+- **不阻塞阶段 1–3**（独立轨）
+
 ### W5（可选）｜两件清理
 - [ ] **`memory_systems` 退役**：保留 `mem0_flat/adamem_adapter.py`（AdaMem 策略本体，
   被 `hermes_adamem_policy.py` 与全部 `experiments/adamem/*` 依赖），
@@ -104,7 +182,10 @@ AdaMem），另一个在做代码理解与重构/冗余审计。这份文档是�
   从不与实时 git 比）。新增 `observed_code_revision`，聚合校验它。
   详见 `docs/execution_checklist_20260916.md` §A0.1。
 
-### W6｜多轮更新协议（**我们的扩展**，见 `docs/round_loop_protocol.md`）
+### W6｜多轮更新协议（**已被 W10 取代，除非 D2 走不通**）
+> **2026-09-16 晚更新**：用户倾向「不在 PAST-Bench 上自造轮次循环」（怕自造不靠谱），
+> 改为在 **D2（τ²-Bench）** 上用 Recuris 已有的多轮协议测 L 轴 → 见 **W10**。
+> **本节保留**，仅当 D2 不可行时回退到这里。
 > **⚠️ 硬依赖：W6 必须先有 `CampaignLedger`（= 上面的 B2.1/缺口 D）。**
 > 没有它，每轮 update 都是**失忆**的（第二轮只看得到「当前 policy + 本轮 prefix」，
 > 看不到上一轮改了什么、为什么改、改完效果如何）⇒ **那只是"重复多次的 self-improve"，
@@ -447,8 +528,20 @@ TMPDIR="$PWD/.tmp_pytest" .venv/bin/python -m pytest -q -p no:cacheprovider
 | 2026-09-16 11:30 | 审计方 | ✅ **W1b 已由审计方修复并验证（`benchmarks/past-bench/` 不在 do-not-touch 清单，故可直接改）。** **实证**：`build_hermes_extra_body(persistence_enabled=False, policy=…)` → `ValueError: Hermes-native AdaMem policy requires native semantic memory`（`runner/self_evolve.py:172-184`）；而策略设在共享的 `sequence` 对象上（`cli.py:2111`）→ `without_persistence` 变体必然崩，配对实验会**在第一轮就失败**。**修法**：episodes 变体循环顶部保存原值、按 `persistence_enabled` 决定是否携带策略——**不削弱校验**（真误配仍 fail-closed），只决定哪个变体带策略。**已文档化**于 `benchmarks/past-bench/RSIMEM_MODIFICATIONS.md`（benchmark 改动必须披露）。**回归测试** `tests/hosts/test_paired_protocol_policy_scoping.py`（3 个，含 CLI 源码守卫）。**新增 W1c（主线）**：正式跑之前必须做**单族配对 smoke run**（5–10 分钟），因为**我们从未跑过配对协议**——判据是产出 `sequence_comparison.json` 且无两个已知报错。 |
 | 2026-09-16 12:00 | 主线实验方 | **W0（修订协议）完成**：已终止旧 `--persistence-variant with_persistence` provider 作业，既有 `outputs/hermes_native_adamem_formal_20260916_eacb09d/` 保留为旧协议 provenance，不参与新协议聚合。冻结审计方的 W1b 策略作用域修复、回归测试和修订版派单；全量回归 **`913 passed in 132.53s`**，W1b focused **`3 passed`**，`compileall` 与 `git diff --check` 均通过。下一步执行 W1a：launcher 改用 `--compare-no-persistence`，然后做单族配对 smoke 与 `v2-report` 验收。 |
 | 2026-09-16 约 16:00 | 主线实验方 | **W1 完成**：W1a 将 `experiments/adamem/adamem_launcher.py` 改为只传 `--compare-no-persistence`，并加 launcher 协议断言；W1b 进一步覆盖 shared-cold pre-pass，确保无持久化路径不会携带 Hermes-native AdaMem policy。focused **`19 passed`**，全量 **`913 passed in 132.77s`**，`compileall` / `git diff --check` 通过。真实 provider 单族 SM01 最小配对 smoke（仅 cold+learn，明确标记为 protocol-only）生成了 `with_persistence/`、`without_persistence/`、`sequence_comparison.json`；artifact audit 确认 policy 只存在于 with 变体；`past-bench v2-report` 成功生成 family/ability/benchmark/task/markdown 报告。完整 8-episode SM01 尝试因 provider 延迟在运行时限内未完成，不作为验收或结果；旧协议和失败 attempts 均保留 provenance。下一步可冻结新 manifest，进入 W2。 |
+| 2026-09-16 晚 | 主线实验方 | **W2 已启动**：基于 clean worktree `1fe7ec8`（分离路径 `/mnt/20t/xubuqiang/Study/RSIMem-w2-v3`）重新冻结 manifest，digest `94ea309b…`，26 family × 3 replicate × 2 condition，共 156 identities；provider-free materialize 与 verify 均 accepted（156 runs、B2 gated=0、metadata abstentions=0）。首次 provider attempt 使用同一 manifest 但因历史遗留 `notes` 服务占用端口并造成 infra-blocked，已停止且保留为 provenance；清理了旧 agent 容器和 19 天前遗留服务。当前正式作业在 tmux `rsimem-w2-1fe7ec-r2`，新 root `outputs/hermes_native_adamem_formal_20260916_1fe7ec8_r2/`，只加载配对协议代码，API key 不写入日志。 |
 | 2026-09-16 12:40 | 审计方 | ✅ **用户拍板多轮协议：给 outcome（提到真 F2）+ 每轮都评测（要改善曲线）。** 产出 **`docs/round_loop_protocol.md`**（我们自己的扩展，含"必须声明"的边界），并新增派单 **W6**。**依据**：Recuris 的诊断器输入含 `matrix`(outcome)+`trajectories`+`failure_details`+`fingerprint`（`Recuris/.../downstream.py:186`）→ **我们此前只给轨迹不给 outcome，比领域所有方法都严苛，无法同边界比较**。**协议**：`for k in 1..N: prefix 在 policy_{k-1} 下跑 → update(parent=policy_{k-1}) → policy_k → suffix 在 policy_k 下跑 → s_k`。**不变式**：更新器只读 prefix（`admem_launcher.py:389`）⇒ eval 永不喂回 ⇒ 各轮共用同一 held-out cohort，**无泄漏**。**改动**4 处 + 循环（`policy_root` 硬编码、`policy_active.json` 已写无人读）。**每轮落盘 = `CampaignLedger`**（用户指出"layer 2 因此承重"）。成本 N×（N=3→3×，且该臂不需配对）。 |
 | 2026-09-16 12:45 | 审计方 | ⚠️⚠️ **同时发现一个必须处理的定位风险：Recuris 的 `gates.py` 已经实现了我们为 layer 2 设计的全部四个契约。** 其模块 docstring 原文：*"The deterministic discipline layer: four gates, all of them code. Nothing here consults a model… A model proposes; whether the proposal is kept is decided by arithmetic over **held-out outcomes**. That asymmetry is **the load-bearing part** of the whole system."* 四门 = ①**`held_out_paired_gate`**（配对显著性 + `reg_cap`，**唯一准入闸门**）／②**`leakage_check`**（禁测试集答案）／③**`fingerprint_verify`**（机制必须真触发过）／④**`Ledger`**（do-not-repeat）。**⇒ 逐条对应我们的 `AcceptanceRule` / content-safe 边界 / `mechanism_fired` 校验 / `CampaignLedger`（缺口 D）。** §4.1 早已承认 gates/fingerprint/attribution 被覆盖，**但"连 Ledger 也有"是新的**。**处置已写入 `round_loop_protocol.md` §7**：layer 2 定位收窄为"**方法无关 + 与基准指标可对齐**"（`gates.py` 是 Recuris 内部私有的：`Verdict`/`Ledger`/fingerprint 名字都不通用）；而**多轮 (b) 迭代协议才是真正没有先例可对标的**（Recuris 的 4 轮是"跑→诊断→打补丁→held-out 验证"，不是"评测集每轮重复测量得改善曲线"）。 |
 | 2026-09-16 13:40 | 审计方 | ⚠️ **用户发现轮次循环的一个漏洞，验证后确认为真：第二轮 update 看不到第一轮的更新过程。** 实证：`build_feedback_request`（`admem_adapter.py:279`）的请求**只有** `policy`（当前策略）+ `feedback`（本轮 prefix）。所以第二轮**看得到状态、看不到过程**——不知道上一轮改了什么、为什么改、改完是变好还是变坏、哪些改动已试过失败。`grep lesson|changelog|prior_attempt` 在本仓库仍零命中。**⇒ 这正是 `缺口 D`（`CampaignLedger`），而且 Recuris 的 `gates.py` 第 4 道门就是 `Ledger`（"the do-not-repeat record"）——是领域标配不是加分项。** |
 | 2026-09-16 13:45 | 审计方 | ⭐⭐ **用户由此给出一个干净的定义（已写入 `round_loop_protocol.md` §9）：**「不然我们这里不能叫做 RSI 了，只能说是重复多次的 self-improve」⇒ **一次自我改进 = 产物变好、算子不变；递归自我改进（RSI）= 算子因为看到自己的历史而变好。判据只有一条：更新器的输入里有没有它自己的更新历史。** **⇒ 新增正交于 F 阶梯的 L 轴**：`L0` 无更新过程记忆（= 重复的 self-improve）／`L1` 有历次 `(改动, 结果分, 决策)`（= RSI）／`L2` + 未采纳候选的反事实估计（暂不做）。**定义 `RSI ⟺ L≥1`。** L 是**层 2 的通道**，不在 F0–F5 内，必须走 `InformationRequirement` 声明（否则信息闭合审计 fail-closed）——**这把我们自己设计的两个契约对上了**（缺口 D 在输入侧的正式位置）。 |
 | 2026-09-16 13:48 | 审计方 | **依据 `[V]` + 一个论文级的观察**：**Recuris 是 L1**（`gates.py` 的 `Ledger`）；**PAST-Bench 不适用 L，甚至按此定义不是 RSI**——它的 agent **从不改自己**（`grep self-modif|rewrite.*agent|evolve.*architecture` 在 `src/` 零命中），标题里的 "Recursive Self-Improvement" 实际只是 (a) 经验累积。**⇒ 论文可以主张：我们给出定义，指出领域（含基准标题）把"重复的 self-improve"叫做 RSI，并首次测量二者的差别。这比"验收校准"强得多。** **新增消融（没人做过）**：同一轮次循环跑 **L0 vs L1**——闭环到底有没有用。**顺序已改**：`CampaignLedger` → W6(L0) → W6+L1 消融。 |
+| 2026-09-16 15:10 | 审计方 | ⚠️ **用户纠偏（重要）：我把故事转成了批判型，错了。** 用户原话：「我们的故事并不是『领域把重复的自我改进叫做 RSI，我们指出这个混淆』。我们要做的是**从信息论的角度去看什么样的信息对于递归自我改进是必要的**，我们一直都是这个故事，而不是说你看到了他们评估有一点问题，就把故事转向批判整个领域。」**已重写 `docs/story_and_code_realignment.md` 为 v2**：一句话故事改为「**从信息论的角度：一个记忆系统要能递归地自我改进，至少需要看到什么信息？**」；那些批判（0/8 无消融、EvolveMem 在报告集上选、全领域不记账）**全部降级为"动机"**，不再是论点。 |
+| 2026-09-16 15:15 | 审计方 | ⭐ **用户第二条纠偏（让设计更对了）：通道不一定要阶梯状，可以并行选。** 原话：「**我们也不一定是做阶梯状的，我觉得其实就并行选，而不是一定要阶梯状，不一定要定死**」。**⇒ 设计原语从"嵌套阶梯"改为"通道清单 + 任意子集"**，`F0–F5` 降为**命名便利**。三条理由：①嵌套**强制冗余**（要测 MemQ 的 provenance，按阶梯就必须同时给 outcome+trajectory+canonical_events）；②嵌套**混淆归因**（A 比 B 多三档时说不清是哪一档起作用）；③**基准自己就是 add-one / leave-one-out**（`run_hermes_plus_mechanisms_full.sh` 与 `..._full_minus_one.sh`），不是爬梯子。**消融方式改为 add-one + leave-one-out。代码影响**：`benchmarks/past/adapter_contracts.py` 的 `_FEEDBACK_ALLOWLIST`（现为 6 个固定命名集）需放宽为允许**显式任意子集**。 |
+| 2026-09-16 15:18 | 审计方 | **用户第一条纠偏的另一半：阶梯/通道首先是"让三个 baseline 能跑"的集成契约。** 原话：「我们这里阶梯消融其实也是为了能够先跑起来那三个 baseline，比如说 memq, recuris, adamem 设置的」。核实：三个方法**要的通道完全不同** —— AdaMem 需 trajectory(+outcome)；**MemQ 需 `provenance_joins`**（缺则 `compute_bellman_td_and_accumulate` 静默产零边）；**Recuris 需 `update_process_memory`(L1)**（其 `gates.py` 第 4 道门就是 `Ledger`）。**⇒ 没有统一的"声明所需通道 + 缺料 fail-closed"，三个方法各带一套输入，不可比。** 这正好接上我此前设计的 `InformationRequirement.required_channels`（本来就该是任意子集）。 |
+| 2026-09-16 15:20 | 审计方 | **代码盘点按正确判据重做（判据：它是仪器 / 基准 / 被测方法吗？三者都不是才删）。** ①**仪器**（F 阶梯/通道定义、**`native+ledger` 台账与桥**、信息闭合审计、`AcceptanceRule`）→ **留，这是贡献本身**；②**基准自己的** → 留 + 改用；③**被测方法**（AdaMem 策略）→ 留；④**我们发明的、与通道无关的**（旧四组分类及其聚合脚本、mem0 路线 6 个实验模块）→ **删/重写**；⑤**冗余实现**（mem0-flat 记忆实现）→ 退役。**⚠️ 明确撤回 v1 的"46k 行取舍"一节**：`native+ledger` 是仪器，删了通道就无法控制，而"控制信息"是我们唯一要做的事。**另新增一条必须做的前提验证（§8.2）**：`native` vs `native+ledger` 同族跑分应**相同**——不同则说明插桩扰动了行为，我们所有"观测不扰动"的主张会塌。 |
+| 2026-09-16 16:00 | 审计方 | ✅ **用户确认故事，并要求更新 checklist → 派单已改为 v3（`docs/agent_coordination.md` §0）。** 结构从「对齐基准」变为「**信息必要性**」：**阶段 1** 主结果（W0 ✅ / W1 进行中 / W2–W4，主线）/ **阶段 2** 把通道变成可控的（**W7 通道集合泛化** + **W8 插桩对照**，审计方，与阶段 1 并行）/ **阶段 3** **W9 必要性矩阵（add-one / leave-one-out，论文核心，需 provider）** / **阶段 4** W10 L 轴 D2（审计方，独立轨）/ **阶段 5** W5 清理。**W6（在 PAST-Bench 上自造轮次循环）标记为「已被 W10 取代」**（若 D2 走通即不需要）。**W0–W4 编号与内容不变**（主线正在做，不重排）。 |
+| 2026-09-16 16:05 | 审计方 | **新增四项的具体内容（W7–W10）**：**W7 通道集合泛化** —— `_FEEDBACK_ALLOWLIST` 现为 **6 个固定命名集且嵌套**，而设计原语是**任意子集**；**没有这个改动，add-one/leave-one-out 矩阵摆不出来**。涉及 `benchmarks/past/adapter_contracts.py` + `mem0_flat/adamem_adapter.py` + `adamem_runtime.py`；验收含「任意子集可构造（如 `{terminal_outcome, provenance_joins}` 跳过 trajectory）」「F0–F5 向后兼容」「缺料 fail-closed」。**W8 插桩对照** —— `native` vs `native+ledger` 同族跑分**必须相同**；不同则说明插桩扰动行为，我们所有"观测不扰动"主张要重审（2 个族级 run，便宜）。**W9 必要性矩阵** —— add-one + leave-one-out，产出四条结论（必要且不可替代／可替代／**协同**／**冗余**）；**预期 MemQ 去掉 `provenance_joins` 崩、Recuris 去掉 `update_process_memory` 崩、AdaMem 是发现不预设**。**W10 L 轴 D2** —— 三步（零 LLM 可行性 → 连通 → L0/L1 消融），**不阻塞阶段 1–3**。**分工**：W7/W8/W10 审计方；W1–W5/W9 主线（需 provider）。 |
+| 2026-09-16 17:30 | 审计方 | ✅ **W7a 完成（通道集合泛化，`src/rsimem/benchmarks/past/adapter_contracts.py`）。** 三处改动：①`FeedbackCondition` 增 `CUSTOM`；②新增 **`FEEDBACK_CHANNELS`**（7 个合法通道，含 `update_process_memory` 与 `resource_telemetry` 两条**刻意不在任何命名档内**的通道）；③`FeedbackView` 增 `channels` 字段 + `channel_set`/`channel_digest` 属性。**关键替换**：`propose_update` 的信息闭合检查从** `list(FeedbackCondition).index(...)` 的阶梯下标比较**改为 **`channel_starving` 的集合包含**——在阶梯上行为完全一致，但能表达任意子集。**新增 `required_channel_set` / `channel_starvation` / `named_feedback_channels` 三个纯函数。** |
+| 2026-09-16 17:35 | 审计方 | ⭐ **并修掉一个会制造假结论的不对称**：`MethodCapabilities.required_feedback` 原来只接受**命名档**。后果——**MemQ 只需 `{terminal_outcome, provenance_joins}`，但被迫声明 F4（额外带上 trajectory + canonical_events）⇒ leave-one-out 去掉 trajectory 会误判"trajectory 必需"**。已放开为**同时接受命名档与裸通道名**（`_declaration_token`），`payload()` 改为直接发字符串（对既有命名档输出**不变**，无破坏）。**实测对照**：裸通道声明下"去掉 trajectory"→✅接受、"去掉 provenance"→缺 provenance_joins；若按 F4 声明则"去掉 trajectory"→误判缺 trajectory。**这就是本次改动存在的理由。** |
+| 2026-09-16 17:40 | 审计方 | **W7a 验收**：新增 `tests/core/test_feedback_channels.py`（**11 个测试**）：命名档不变（向后兼容）／阶梯非原语（两条新通道在所有命名档之外）／任意子集可表达（provenance 不带 trajectory）／`CUSTOM` 与 `channels` 必须配对／未知通道 reject／values 仍须在所选通道内／闭合判定是集合包含而非下标／**裸通道避开假必要性**（回归）／混合声明／**`value_digest` 钉死为 `332773260991469f…`（冻结产物保护）**／`channel_digest` 与 `value_digest` 分离。`tests/core/test_adapter_contracts.py` 8 passed 向后兼容。**全量 pytest 913 passed。** |
+| 2026-09-16 23:15 | 审计方 | ⚠️⚠️ **发现并实测确认一个会让 worktree 隔离失效的 venv 混装（请主线优先处理，涉及 W2 开发循环是否真的生效）。** 事实：`RSIMem/.venv` 的三个 editable 安装**指向不一致** —— `rsimem` → `RSIMem/src/rsimem`（finder mtime 09-11）、`past_bench` → `RSIMem/benchmarks/past-bench/src`（pth mtime 08-29）、**`hermes_agent` → `RSIMem-w2-v3/benchmarks/past-bench/agents/hermes-agent`（finder mtime 09-15 23:06）**；worktree `RSIMem-w2-v3` 于 09-15 23:04 从 `1fe7ec8` detached 建立（`git worktree list` 确认）。**实测（cwd = `RSIMem-w2-v3`，用 `RSIMem/.venv/bin/python`）**：`rsimem`→RSIMem、`past_bench`→RSIMem、`experiments`→**w2-v3**、`run_agent`→w2-v3。**⇒ 后果**：①2026-09-15 21:25 的 Log 说"在独立 worktree `RSIMem-w2` 开始 W2，避免修改 formal run 所在 worktree"，但 W2 的核心改动（`src/rsimem/hosts/hermes/hermes_integration.py`、`component_*.py`）**属于 `rsimem` 包，在 worktree 里改完不会被 import**（meta_path 里 `PathFinder` 排在 `_EditableFinder` 之前，而 `rsimem` 不在 worktree 根，只存在于 `src/` 下）→ **编辑静默不生效**，测出来的还是主工作区的代码，可能得到"改了没效果 / 没改也一样"的假结论。②反过来，审计方在主工作区改 `src/rsimem/**`（W7b 等）会被对方的 worktree 运行 import 到，隔离是双向失效的。③副作用：`tests/core/test_baseline.py::test_matching_baseline_identity_passes` 变红（全量 **923 passed / 1 failed**，唯一失败就是它，见 `baseline.py:243-252` 的 `editableHermesPath == "benchmarks/past-bench/agents/hermes-agent"` 断言）。 |
+| 2026-09-16 23:17 | 审计方 | **建议的修法（零安装，比再建 venv 便宜，且比现在更隔离）：worktree 里一律用 `PYTHONPATH` 前缀。** 已实测：`PYTHONPATH=<wt>/src:<wt>/benchmarks/past-bench/src:<wt>/benchmarks/past-bench/agents/hermes-agent` 时 `rsimem`/`past_bench`/`run_agent` **三者全部解析到 `<wt>`**（PYTHONPATH 目录由 `PathFinder` 扫描，而 `PathFinder` 排在两个 `_EditableFinder` 之前 ⇒ 覆盖生效）。**审计方的处置：不擅自改共享 venv**（那是主线的开发资源，且改动会立刻影响对方正在进行的 W2），只登记；请主线自行选择：(a) worktree 用 PYTHONPATH（推荐，无需重装）/ (b) 在 worktree 内建独立 venv（`RSIMem-w2-v3/.venv` 现为空目录，看起来本就是为此准备的），并把共享 venv 的 `hermes_agent` **指回 `RSIMem`** 以恢复主工作区一致性。**在这件事解决前，双方对"全量 pytest 绿"的引用都要扣掉这 1 个环境性失败**（已证明与代码改动无关：该断言只读 `importlib.util.find_spec("run_agent").origin` 与 manifest 的 `editableHermesPath`（`baseline.py:243-252`），实测 origin 已是 `RSIMem-w2-v3/...`，属 venv 状态）。 |
