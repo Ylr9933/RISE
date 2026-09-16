@@ -622,6 +622,8 @@ TMPDIR="$PWD/.tmp_pytest" .venv/bin/python -m pytest -q -p no:cacheprovider
 **分工**：主线 = 跑实验（下述三行）；审计方 = 代码（插桩透明性论证 ✅、
 `CampaignLedger` 进行中、之后 retrieval/exposure hook）。Recuris / MemQ 等这三件做完再一起讨论。
 
+| 2026-09-16 | 主线实验方 | **API 吞吐/价格 pilot 汇总完成。** 产物为 `outputs/api_throughput_price_pilot_20260916_778f12a/pilot_summary.md`，仅覆盖 `memory_ability/SM01_preference_adoption`、`gpt-5.6-terra`、`native`，三臂使用隔离 key/port/trace。逐 episode 已记录 wall time、`sum(model_call_usage.duration_ms)`、tokens、provider calls、retries 与 `wall-model` 非模型耗时。cheap：3631.250 s / 3544.887 s 模型、7 x HTTP 503、3 个 usage-incomplete episode；stable：1675.600 s / 1605.115 s、1 x HTTP 403 insufficient balance、1 个 usage-incomplete episode；Tu-zi：2421.240 s / 2339.279 s、1 x ReadTimeout、1 个 usage-incomplete episode。三者均 exit 0 但都**不具完整 usage**；且跨 key/provider，严格只作 infrastructure evidence，**不得进入主表或 formal aggregate**。未记录可审计 provider tariff，故不推导价格。 |
+
 ## R1｜三行 × 26 family × 3 replicate（★ 长作业，约 3 天机时）
 
 | 行 | 含义 | 配对？ |
