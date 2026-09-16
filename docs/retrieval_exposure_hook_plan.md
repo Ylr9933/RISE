@@ -209,3 +209,49 @@ raise ValueError("thin component is observation-only; policy update is fail-clos
 **⚠️ 还有一个前置判断**：本变更触及 `src/rsimem/memory/component_policy.py`，
 它参与 campaign 的 `code_revision`。**若主线是从主工作区跑（方案 B），本变更必须等 campaign 结束**；
 只有方案 A（冻结 worktree）才允许并行。
+
+---
+
+## 2b 的完整波及面（第三次核对：**多出第三个契约点——审计**）
+
+试做 2b 后全量 **981 passed / 2 failed**，其中一个是我的波及面、另一个是环境回退：
+
+### ① 我的：`audit_component_observations` 是**第三个契约点**
+
+`tests/core/test_component_audit.py:20`
+`test_component_audit_accepts_a_known_observation_only_envelope` 对
+`reference_thin_component_envelopes()` 断言"**只观测**的 envelope 被接受"。
+翻转后 retrieval/exposure 不再是只观测 ⇒ 该断言失效。
+
+⇒ **2b 必须同时更新审计**。要保留的两条规则（不要删）：
+- `:28 test_component_audit_rejects_policy_leakage` —— **observation 不得携带 `policy_version`**，
+  这条**照旧有效**（它约束的是**证据**，不是 envelope），翻转不应破坏它；
+- 审计对 envelope 的规则要从"必须是只观测"改成"**必须与其声明的类别一致**"
+  （只观测两件不得带 hook/body；可更新两件必须有 body）。
+
+**⇒ 2b 的完整清单（六项变七项）**：闸门②（runtime 构造）、闸门③（`require_policy_update`）、
+`reference_thin_component_envelopes` fixture、翻 capability、
+`test_component_policy.py` 的两处契约断言、**`audit_component_observations` 及其测试**、聚焦测试。
+
+**已回退 2b、保留 2a**（树回到 `30c1583` 干净态）：一次原子变更必须把审计一起改完，
+而读改审计逻辑已超出当时可安全完成的范围——**盲改正是本 session 一直避免的失败模式**。
+
+### ② 环境的：**campaign 的 bootstrap 把共享 venv 又偷走了**
+
+实测：`.venv/.../__editable___hermes_agent_0_4_0_finder.py` 的 `run_agent`
+现在指向 **`/mnt/20t/xubuqiang/Study/RSIMem-r8-d3d395d/...`** ——
+因为主线在 worktree 里跑 `past-bench` 时，`runtime/manager.py` 用**相对路径**
+`pip install -e agents/hermes-agent` 执行 bootstrap，cwd 是 worktree ⇒ **共享 venv 被改指向 worktree**。
+
+**后果与处置**：
+- 他的 campaign：拿到的是他自己的 agent（对他正确）；且 `PYTHONPATH` 本已覆盖，
+  所以这次重装对他的**行为没有改变**，只是把 venv 抢走了；
+- **主工作区**：`tests/core/test_baseline.py::test_matching_baseline_identity_passes` 变红，
+  且**在主工作区跑任何 benchmark 都会 import 他 worktree 的 agent** ⇒
+  **campaign 期间不要在主工作区跑 benchmark**；
+- **campaign 结束后**：从主工作区重装一次即可复原
+  （`cd benchmarks/past-bench/agents/hermes-agent && <repo>/.venv/bin/python -m pip install -e . --no-deps --no-build-isolation`）。
+
+**⇒ 结论：方案 A 只隔离了一半。** 代码靠 `PYTHONPATH` 隔离，**但 venv 是共享的**，
+而 worktree 的自动 bootstrap 会把它抢走。彻底解法是**每个 worktree 一个 venv**（那正是
+`RSIMem-w2-v3/.venv` 那个空目录原本的用途）。
