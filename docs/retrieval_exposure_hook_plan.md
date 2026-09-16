@@ -94,11 +94,57 @@ Status: ready to implement. 2026-09-16. 所有行号均已核对。
 
 ### 因此第 3 步的额外验收
 
-- [ ] 接线时**不丢** `query_id` / `source_id` / `decision_id`（归因锚点）；
-- [ ] **发布 provenance 边**（写入期 + 取用期），使 `provenance_joins` 有真实生产者；
-- [ ] 边是**内容安全**的（只有 id 与类型，不含记忆正文）；
-- [ ] 缺边时**不能静默通过**——沿用本项目 fail-closed 原则，宁可报 `information_starved`。
+- [x] 接线时**不丢** `query_id` / `source_id` / `decision_id`（归因锚点）；
+- [x] **发布 provenance 边**（写入期 + 取用期），使 `provenance_joins` 有真实生产者；
+- [x] 边是**内容安全**的（只有 id 与类型，不含记忆正文）；
+- [x] 缺边时**不能静默通过**——沿用本项目 fail-closed 原则，宁可报 `information_starved`。
   （MemQ 的静默零边正是我们要避免的反面教材。）
+
+---
+
+## ✅ 已做：provenance 边的生产者（2026-09-17，审计方）
+
+**一处重要更正**：上面推测边要从 `_THIN_EVIDENCE_FIELDS` 的 `source_ids` /
+`selected_artifact_ids` 里"采集"。实际读代码后，**两个证据平面早就活着，而且都在落盘**，
+根本不需要新建采集点：
+
+| 平面 | 已有实现 | 现场产出点 |
+| --- | --- | --- |
+| 写入期 | `memory/operation_graph.py`（`OperationSpec.parent_operation_ids` / `MutationEdge` / `OperationGraph` / `materialize_operation_graph`） | `live_writeback.py:695-696` 建 `AppendOnlyOperationEvidenceLog` + `AtomicOperationRecorder`；`hermes_past_bridge.py` 消费 |
+| 取用期 | `memory/use_attribution.py`（`MemoryUseEvidence`，含 `retrieval_operation_id` / `retrieved_artifact_ids` / `injection_*` / `downstream_*` / `outcome_*`） | `hermes_past_bridge.py` 的 `JsonMemoryUseEvidenceLog`（`rsimem_memory_use_evidence.jsonl`） |
+
+缺的既不是机制也不是采集，而是**把两半合成一张图、并作为通道值发布**。
+
+**新增** `src/rsimem/memory/provenance_edges.py`（契约 + 产出点）：
+
+- `ProvenanceEdge` / `ProvenanceEdgeKind`（`derivation` / `write_time` / `mutation` /
+  `retrieval` / `injection` / `use` / `outcome`）、`ProvenanceOutcome`、`ProvenanceJoinSet`；
+- `build_provenance_joins(operation_graph=…, memory_use=…, require=…)`——**唯一**合成入口；
+- `JsonProvenanceJoinLog`——落 `rsimem_provenance_joins.jsonl`（与其它证据同级）。
+  **边按 ID 去重、单调累积；outcome 按 ID 存多份**（一次 run 有多个被判分的 episode，
+  各自一个终局 reward），`for_outcome(id)` 取某一个 episode 的图。
+- 边类型**不新造分类**：`derivation` 来自 `parent_operation_ids`，`write_time`/`retrieval`/
+  `injection`/`use`/`outcome` 直接按已有 `OperationKind` 映射，`mutation` 来自 `MutationEdge`。
+  `NONE` 变异**不产边**（它本就是显式 no-op），失败操作只保留 `derivation` 边。
+- **fail-closed**：`require({WRITE_TIME})` 等声明后若该族一条边都没有 → `ProvenanceStarved`，
+  而不是交回空图。这直接对着 MemQ"静默零边"的失败模式。
+
+**桥里的接线**（`hermes_past_bridge.py`）：`record_memory_use` 本来就为了 `resolve_memory_use`
+materialize 过操作图，现在**复用同一张图**发布边（没有第二次 materialize），
+新增构造参数 `provenance_join_path`（可选，默认 `evidence_path` 同级）。
+`static_writeback is None` 时**不写文件**（而不是写空文件），消费者声明该通道便会 fail-closed。
+
+**一个必须记住的集成陷阱**：`experiments/adamem/adamem_launcher.py:97` 的 `_trace_paths()`
+用 `root.rglob("*.jsonl")` 收集 trace，只按名字排除 `artifacts/` 与 `ledger.jsonl`。
+⇒ 新落盘的 `rsimem_provenance_joins.jsonl` **会**被它当作 trace path 收进去。
+实测无害：`_trajectory_feedback` 只认 `grading_result` / `message` / `runtime_request` /
+`runtime_response`，其它 `type` **静默跳过**，不会抛。但这也意味着**冻结期的 AdaMem 侧
+还读不到这条通道**——所以"方法侧真正消费"要等冻结解除后，在 `adamem_runtime` 里
+**按文件名显式读取**该文件，并在通道被声明却读不到/为空时 fail-closed。
+
+**验收**：`tests/core/test_provenance_edges.py`（22 项）——两类边、失败/`NONE` 不产边、
+多 episode 多 outcome、顺序无关与去重、payload 闭合字段集、`ProvenanceStarved`、
+日志幂等与 symlink 拒绝。
 
 ---
 

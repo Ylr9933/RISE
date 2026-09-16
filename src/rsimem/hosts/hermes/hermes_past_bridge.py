@@ -117,9 +117,17 @@ from rsimem.memory.extraction_projection import (
     LiveExtractionFeedbackRecord,
     StaticExtractionSourceProjector,
 )
-from rsimem.memory.operation_graph import OperationContext, OperationStatus
+from rsimem.memory.operation_graph import (
+    OperationContext,
+    OperationGraph,
+    OperationStatus,
+)
 from rsimem.memory.operation_graph import materialize_operation_graph
 from rsimem.memory.use_attribution import resolve_memory_use
+from rsimem.memory.provenance_edges import (
+    JsonProvenanceJoinLog,
+    build_provenance_joins,
+)
 from rsimem.memory.artifact_set import (
     ArtifactSetSemanticBinding,
     JsonArtifactSetBindingLog,
@@ -184,6 +192,7 @@ class HermesPastBenchBridge:
         memory_use_attribution_provider: Callable[
             [SemanticFutureEvidence, Mapping[str, Any]], Iterable[str]
         ] | None = None,
+        provenance_join_path: Path | None = None,
         artifact_set_binding_path: Path | None = None,
         artifact_set_binding_provider: Callable[
             [object], Iterable[ArtifactSetSemanticBinding]
@@ -234,6 +243,14 @@ class HermesPastBenchBridge:
         self._memory_use_evidence_log = JsonMemoryUseEvidenceLog(
             memory_use_evidence_path
             or self.evidence_path.with_name("rsimem_memory_use_evidence.jsonl")
+        )
+        # The provenance DAG is written continuously, next to the other evidence
+        # planes, so that a method can be handed the structure it needs to see
+        # its own update history.  Nothing in the bridge consumes it: narrowing
+        # what a method *sees* stays a decision of the method's own adapter.
+        self._provenance_join_log = JsonProvenanceJoinLog(
+            provenance_join_path
+            or self.evidence_path.with_name("rsimem_provenance_joins.jsonl")
         )
         self._artifact_set_binding_provider = artifact_set_binding_provider
         # An application/owner-controlled matcher may provide explicit
@@ -1994,10 +2011,12 @@ class HermesPastBenchBridge:
             observation_complete=observation_complete,
             behavioral_consistency=False,
         )
-        if self.static_writeback is not None:
-            graph = materialize_operation_graph(
-                self.static_writeback.operation_log.events
-            )
+        graph = (
+            materialize_operation_graph(self.static_writeback.operation_log.events)
+            if self.static_writeback is not None
+            else None
+        )
+        if graph is not None:
             joined = resolve_memory_use(
                 evidence,
                 artifact_set_binding=matching_binding,
@@ -2006,7 +2025,32 @@ class HermesPastBenchBridge:
             if joined.reason_code == "operation_join_invalid":
                 raise ValueError("semantic memory-use operation join is invalid")
         self._memory_use_evidence_log.append(evidence)
+        if graph is not None:
+            self._publish_provenance_joins(graph, evidence)
         return evidence
+
+    def _publish_provenance_joins(
+        self,
+        graph: OperationGraph,
+        evidence: MemoryUseEvidence,
+    ) -> None:
+        """Publish this episode's provenance DAG next to the other evidence.
+
+        The write-time plane is absent when the bridge runs without static
+        writeback.  Then no provenance file is written at all, rather than an
+        empty one, so that a consumer declaring ``provenance_joins`` fails closed
+        instead of reading a starved graph.
+
+        Like the sibling evidence planes, a conflicting or malformed log raises
+        rather than being skipped: corrupt provenance must surface, never be
+        silently thinned.
+        """
+
+        joins = build_provenance_joins(
+            operation_graph=graph,
+            memory_use=(evidence,),
+        )
+        self._provenance_join_log.append(joins)
 
     @staticmethod
     def _outcome_kind(
