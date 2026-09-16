@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Callable, Iterable, Mapping, Sequence
 
-from rsimem.benchmarks.past.adapter_contracts import FEEDBACK_CHANNELS
+from rsimem.memory.feedback_channels import FEEDBACK_CHANNELS
 from rsimem.memory.extraction_policy_artifact import (
     ExtractionPolicyRule,
     ExtractionPolicySpec,

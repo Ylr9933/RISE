@@ -85,7 +85,10 @@ def test_domain_code_does_not_import_integration_or_cli_packages() -> None:
         "rsimem.cli",
     )
     offenders = []
-    for scope in ("memory", "lifecycle"):
+    # memory_systems holds the concrete methods and backends; it must obey the
+    # same direction as the domain layer, which is why the channel
+    # vocabulary lives in memory/ rather than in the benchmark adapter.
+    for scope in ("memory", "lifecycle", "memory_systems"):
         for path in (PACKAGE / scope).rglob("*.py"):
             imports = _imports(path)
             forbidden = sorted(

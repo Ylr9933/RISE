@@ -17,6 +17,7 @@ from types import MappingProxyType
 from typing import Any, Mapping, Protocol, Sequence, runtime_checkable
 
 from rsimem.memory.contracts import MemoryKind
+from rsimem.memory.feedback_channels import FEEDBACK_CHANNELS
 from rsimem.memory.evidence_planes import EvidencePlane
 from rsimem.memory.lifecycle_surfaces import MemoryLifecycleSurface
 
@@ -106,22 +107,6 @@ class FeedbackCondition(StrEnum):
     CUSTOM = "custom"
 
 
-#: The legal feedback channels.  This set -- not the ladder -- is the primitive:
-#: a method may be given any subset of it, so that necessity can be measured one
-#: channel at a time (add-one / leave-one-out) instead of only along a nested
-#: walk.  ``terminal_outcome`` … ``counterfactual_replay`` are the task-evidence
-#: channels the ``F0``–``F5`` names cover; ``update_process_memory`` and
-#: ``resource_telemetry`` are deliberately outside every named level because they
-#: answer different questions (about the update process, and about cost).
-FEEDBACK_CHANNELS: frozenset[str] = frozenset({
-    "terminal_outcome",
-    "trajectory",
-    "canonical_events",
-    "provenance_joins",
-    "counterfactual_replay",
-    "update_process_memory",
-    "resource_telemetry",
-})
 
 
 @dataclass(frozen=True, slots=True)
