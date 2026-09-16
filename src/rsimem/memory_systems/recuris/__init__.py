@@ -2,6 +2,17 @@
 
 from __future__ import annotations
 
+from .ledger_bridge import (
+    RECURIS_LEDGER_SCHEMA_VERSION,
+    RecurisChange,
+    RecurisLedgerError,
+    RecurisLedgerIncomplete,
+    RecurisRound,
+    read_ledger_events,
+    read_ledger_jsonl,
+    record_campaign,
+    resolve_against_outcomes,
+)
 from .reader import (
     RECURIS_READER_SCHEMA_VERSION,
     RecurisArtifactError,
@@ -14,7 +25,16 @@ from .reader import (
 )
 
 __all__ = [
+    "RECURIS_LEDGER_SCHEMA_VERSION",
     "RECURIS_READER_SCHEMA_VERSION",
+    "RecurisChange",
+    "RecurisLedgerError",
+    "RecurisLedgerIncomplete",
+    "RecurisRound",
+    "read_ledger_events",
+    "read_ledger_jsonl",
+    "record_campaign",
+    "resolve_against_outcomes",
     "RecurisArtifactError",
     "RecurisEpisode",
     "RecurisFingerprintMissing",

@@ -53,7 +53,37 @@ detected** (the observed tasks are all there is to compare against, which is why
 reconciles against a manifest), and the payload is content-free by construction, so the
 trajectory is deliberately *not* carried here -- that is the `trajectory` channel's job.
 
-## 4. The two fail-closed rules Recuris' own code teaches us
+## 4. Status: the campaign-ledger bridge is implemented
+
+`src/rsimem/memory_systems/recuris/ledger_bridge.py` (24 tests in
+`tests/core/test_recuris_ledger_bridge.py`) expresses each gated Recuris round as
+`CampaignLedger` `UpdateAttempt` records, so a Recuris campaign and our own land in one
+cross-round record.
+
+| Recuris | RSIMem | Why |
+|---|---|---|
+| `versions_dir / f"M{rnd}"` | `candidate_policy_version = "M{rnd}"` | Recuris' own package identity; the parent is `M{rnd-1}` |
+| `ledger_events/<sha256(event_id)>.json` (authoritative) and `ledger.jsonl` (derived) | `read_ledger_events` / `read_ledger_jsonl` | Recuris rebuilds the JSONL from the per-event files and "refuses unsafe resume" without them, so the authoritative form is the default reader |
+| `plan_summary[].component/cluster/fixes` | `attempt_key = (component, action, target)` | Recuris bans by `(cluster_id, carrier, primitive)`; same shape, one attempt per cluster |
+| gate verdict numbers | `decision_evidence` | the quantities the gate decided on |
+| `ceilings` (a sibling of `verdict`) | `ceilings.<name>` in the evidence | still a gate quantity, namespaced rather than dropped |
+| the round's paired net | `resolve(... observed_delta)` | Recuris already measured it; discarding it would throw away the campaign's own measurement |
+| no cost reported | `ResourceSample()` (all `None`) | "not measured" is not "free" |
+
+Two distinctions the tests pin. **Ceilings alone do not make a decision calibratable**:
+`verdict_evidence()` (the gate's own numbers) is what must be non-empty, and a round
+without it is refused, while `ceilings` still travel in the recorded evidence. And **a
+round with quantities but no net stays unresolved** rather than being resolved to zero,
+because a missing measurement is not a measured no-effect.
+
+Its refusals also mirror Recuris' own: a filename that disagrees with the sha256 of the
+event id, a duplicate event, an event id (`round:<rnd>:<outcome>`) that disagrees with
+the record's content, an outcome outside `accepted`/`rejected`/`converged`, a plan
+summary whose `fixes` are not strings (Recuris writes action names there; coercing a
+plan-shaped dict would mint a plausible-looking ban key), and a verdict carrying the
+private dev matrices Recuris deliberately strips before writing.
+
+## 5. The two fail-closed rules Recuris' own code teaches us
 
 1. **Refuse an incomplete matrix; never average what happens to be there.**
    `tools/avgk.py:43` defines `ResultValidationError`, "Raised when a result file is
@@ -71,7 +101,7 @@ trajectory is deliberately *not* carried here -- that is the `trajectory` channe
    `tools/scorecard.py` "refuses to print a score without first printing what
    actually happened").
 
-## 5. Mapping onto RSIMem's components and channels
+## 6. Mapping onto RSIMem's components and channels
 
 | Recuris | RSIMem side |
 |---|---|
@@ -85,7 +115,7 @@ trajectory is deliberately *not* carried here -- that is the `trajectory` channe
 | `results.json` simulations | `terminal_outcome` + `trajectory` per episode |
 | `state.md` and its five companions | **the L-axis input surface** — what the L0/L1 contrast must withhold |
 
-## 6. Do not conflate two different ablations (carried from round 11)
+## 7. Do not conflate two different ablations (carried from round 11)
 
 `--rounds 0` (evaluate M0, no evolution) and `recuris tau2-emonly` (cards without the
 machinery) are **supported switches**, but neither is the L-axis ablation: the first
@@ -96,7 +126,7 @@ any of the six items), so it needs a disclosed narrow-only patch whose identity 
 is byte-identical. That patch is third-party code and follows `RSIMEM_MODIFICATIONS.md`
 practice.
 
-## 7. Blockers, stated plainly
+## 8. Blockers, stated plainly
 
 - Nothing here was executed; these are read shapes, and Recuris has **no test suite**.
 - The shipped `skill_memories/tau2_retail` champion is hand-evolved, so re-running the
