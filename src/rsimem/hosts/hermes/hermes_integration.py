@@ -14,10 +14,13 @@ from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from types import MappingProxyType
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from rsimem.evaluation.ledger import MemoryLedgerObserver
-from rsimem.memory.selection_policy import active_selection_policies
+from rsimem.memory.selection_policy import (
+    active_selection_policies,
+    apply_char_budget,
+)
 from rsimem.memory import (
     MemoryEvent,
     MemoryEventKind,
@@ -299,6 +302,54 @@ def _capped_retrieval_limit(requested: int) -> int:
 def _effective_episodic_limit(probe: "HermesEquivalenceProbe") -> int:
     """The probe's episodic limit under the active retrieval policy."""
     return _capped_retrieval_limit(probe.episodic_limit)
+
+
+#: The exposure sources a policy body may quote in ``per_source_quota``.  They are
+#: the four surfaces this host actually exposes: the two semantic namespaces, the
+#: episodic search results, and the skill views.
+EXPOSURE_SOURCES: tuple[str, ...] = ("memory", "user", "episodic", "skills")
+
+
+def _exposed_indices(source: str, sizes: Sequence[int]) -> tuple[int, ...]:
+    """Which of a surface's items reach the model, narrowed by the exposure policy.
+
+    One rule for every exposure site, and it may only remove: the runtime's own
+    order is never rearranged, and with no policy every index is returned, which
+    keeps an unwired run byte-identical.
+
+    ``per_source_quota`` caps the number of items for one named source, and
+    ``max_context_chars`` drops whole items that no longer fit.  The budget is
+    applied **per exposure site**, not across the whole context: a global budget
+    needs a cross-source order to spend itself in, which is what
+    ``ExposurePolicyBody.render_order`` is for and which is not consumed yet.
+    Reading this as a global budget would overstate what a policy did.
+    """
+    policy = active_selection_policies().exposure
+    if policy.is_identity:
+        return tuple(range(len(sizes)))
+    if source not in EXPOSURE_SOURCES:
+        raise ValueError(f"unknown exposure source: {source}")
+    quota = (
+        None
+        if policy.per_source_quota is None
+        else policy.per_source_quota.get(source)
+    )
+    candidates = len(sizes) if quota is None else min(quota, len(sizes))
+    kept = apply_char_budget(
+        ((str(index), sizes[index]) for index in range(candidates)),
+        max_chars=policy.max_context_chars,
+    )
+    return tuple(int(name) for name in kept)
+
+
+def _exposed_hits(source: str, hits: Sequence[Any]) -> tuple[Any, ...]:
+    """The hits that actually reach the model, in the runtime's own order.
+
+    Callers must record injection evidence for exactly this subset: evidence about
+    artifacts the policy withheld would claim an exposure that never happened.
+    """
+    sizes = tuple(len(hit.artifact.content) for hit in hits)
+    return tuple(hits[index] for index in _exposed_indices(source, sizes))
 
 
 def _native_episodic(home: Path, probe: HermesEquivalenceProbe) -> tuple[_EpisodicHitView, ...]:
@@ -709,12 +760,15 @@ class _AdapterPromptMemoryStore:
         hits = self._hits.get(target, ())
         if not hits:
             return None
+        exposed = _exposed_hits(target, hits)
+        if not exposed:
+            return None
         if target not in self._injected:
-            self.runtime.mark_injected(hits, surface="system_prompt")
+            self.runtime.mark_injected(exposed, surface="system_prompt")
             self._injected.add(target)
         return _render_semantic_block(
             target,
-            tuple(hit.artifact.content for hit in hits),
+            tuple(hit.artifact.content for hit in exposed),
         )
 
 
@@ -890,7 +944,7 @@ class _AdapterSessionDb:
         }
 
     def get_messages_as_conversation(self, session_id: str) -> list[dict[str, Any]]:
-        hits = self._hits_by_session.get(session_id, ())
+        hits = _exposed_hits("episodic", self._hits_by_session.get(session_id, ()))
         by_id: dict[int, tuple[str, str]] = {}
         for hit in hits:
             for message_id, role, content in (
@@ -1143,11 +1197,11 @@ def _capture_adapter_skills(
         observers=(collector,),
     )
     try:
-        list_hits = runtime.query(MemoryQuery(
+        list_hits = _exposed_hits("skills", runtime.query(MemoryQuery(
             MemoryKind.PROCEDURAL,
             "",
             limit=100,
-        ))
+        )))
         with TemporaryDirectory(prefix="rsimem-hermes-skills-") as directory:
             skills_dir = Path(directory) / "skills"
             _materialize_procedural_hits(skills_dir, list_hits)
@@ -1157,11 +1211,11 @@ def _capture_adapter_skills(
 
                 skills_list_result = registry.dispatch("skills_list", {})
                 runtime.mark_injected(list_hits, surface="skills_list")
-                view_hits = runtime.query(MemoryQuery(
+                view_hits = _exposed_hits("skills", runtime.query(MemoryQuery(
                     MemoryKind.PROCEDURAL,
                     probe.procedural_skill_name,
                     limit=5,
-                ))
+                )))
                 skill_view_result = registry.dispatch(
                     "skill_view",
                     {"name": probe.procedural_skill_name},
@@ -1212,8 +1266,9 @@ def _capture_adapter(
         semantic_hits: dict[str, tuple[Any, ...]] = {}
         for namespace in ("memory", "user"):
             hits = runtime.query(MemoryQuery(MemoryKind.SEMANTIC, "", namespace=namespace, limit=100))
-            runtime.mark_injected(hits, surface="system_prompt")
-            semantic_hits[namespace] = hits
+            exposed = _exposed_hits(namespace, hits)
+            runtime.mark_injected(exposed, surface="system_prompt")
+            semantic_hits[namespace] = exposed
         semantic = _SemanticView(
             _render_semantic_block(
                 "memory", tuple(hit.artifact.content for hit in semantic_hits["memory"])
@@ -1231,11 +1286,14 @@ def _capture_adapter(
             )),
         )
 
-        episodic_hits = runtime.query(MemoryQuery(
-            MemoryKind.EPISODIC,
-            probe.episodic_query,
-            limit=_effective_episodic_limit(probe),
-        ))
+        episodic_hits = _exposed_hits(
+            "episodic",
+            runtime.query(MemoryQuery(
+                MemoryKind.EPISODIC,
+                probe.episodic_query,
+                limit=_effective_episodic_limit(probe),
+            )),
+        )
         runtime.mark_injected(episodic_hits, surface="session_search")
         episodic = tuple(
             _EpisodicHitView(
@@ -1248,9 +1306,10 @@ def _capture_adapter(
             for hit in episodic_hits
         )
 
-        procedural_hits = runtime.query(MemoryQuery(
-            MemoryKind.PROCEDURAL, "", limit=100
-        ))
+        procedural_hits = _exposed_hits(
+            "skills",
+            runtime.query(MemoryQuery(MemoryKind.PROCEDURAL, "", limit=100)),
+        )
         runtime.mark_injected(procedural_hits, surface="skill_view")
         procedural = tuple(
             _ProceduralSkillView(

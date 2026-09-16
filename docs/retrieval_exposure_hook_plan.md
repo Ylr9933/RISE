@@ -385,21 +385,101 @@ raise ValueError("thin component is observation-only; policy update is fail-clos
 策略索取更多等于索取别人没提供的东西。这条规则只写在一处（`_capped_retrieval_limit`），
 所以两条路径不会各自漂移。
 
-### B 类的最终定位：**exposure 的落点在 `_native_*` 的装配处**，不在证据点
+### ⚠️ B 类的定位**已被第 12 轮更正**：exposure 的落点是**候选注入处**，不是 `_native_*`
 
-- `_capture_native` 产出的 `_HermesSurfaceView` **在 `src/rsimem` 内没有消费者**
-  ⇒ **semantic / procedural 的整块注入发生在我们的代码之外**；
-- **但内容是在 `_native_semantic`（`:277`，拼 `memory_block`/`user_block`）与
-  `_native_procedural`（`:362`，读 skill 内容）里装配的** ⇒
-  **`exposure.max_context_chars` / `per_source_quota` 应该在那里生效**（产出时就截断），
-  这既是行为性的、又在我们能改的范围里；
-- `_native_procedural` **没有 limit 旋钮**（全量 glob `SKILL.md`），其证据里的
-  `"limit": 100` 是**硬编码标签、不是真 limit** ⇒ 它不属于 A 类，而是与 semantic 一样
-  受 **exposure 预算**约束。
+**我第 9/10 轮写在这里的结论（"接进 `_native_semantic` / `_native_procedural` 的装配处"）是错的**，
+第 12 轮接线时按行号核对后发现它会把**比较基线**当成被测面：
 
-**⇒ step 3 剩余工作**：把 exposure 预算接进 `_native_semantic` / `_native_procedural` 的装配处
-（用已有的 `apply_char_budget`），恒等（`max_context_chars is None`）时**不截断** ⇒ 逐字不变；
-并补"无 policy == 现状"的对照测试。
+| 调用点 | 角色 | 证据 |
+| --- | --- | --- |
+| `_capture_native(...)` | **基线**（native 参照面） | `:1388` `baseline = _capture_native(home, probe)` |
+| `_capture_adapter(...)` | **候选**（adapter 自己的面） | `:1408` `candidate = _capture_adapter(home, probe, collector)` |
+| `_surface_checks(baseline, candidate)` | 两者对比 | `:1413` |
 
-**⇒ step 3 的范围澄清（诚实版）**：**retrieval 半边已完成**（我们的代码只拥有那两处检索）；
-**exposure 半边需要接在内容装配处**，而不是计划最初写的证据点。
+⇒ 在 `_native_*`（`_capture_native` 内部）收窄，等于**把基线一起收窄**，
+`_surface_checks` 就变成"收窄后的 native"对"未收窄的 adapter"，
+**会伪造等价/不等价**；而且在 `native` 模式下候选本身就是 `_capture_native`（`:1410`/`:1412`），
+两臂同时被改，实验变量不再单一。**native 参照面必须永远保持原样。**
+
+**真正的注入点 = 7 处 `mark_injected(...)`**，它们既决定"模型看到什么"、又产出注入证据：
+
+| 位置 | 面 | `per_source_quota` 名字 |
+| --- | --- | --- |
+| `_AdapterPromptMemoryStore.format_for_system_prompt` (`:763`) | system prompt 的 semantic 块 | `memory` / `user` |
+| `_ObservedNativeSessionDb.get_messages_as_conversation` (`:947`) | agent 侧会话读取 | `episodic` |
+| `_capture_adapter_skills` 的 `skills_list` (`:1200`) | 技能列表 | `skills` |
+| `_capture_adapter_skills` 的 `skill_view` (`:1214`) | 技能正文 | `skills` |
+| `_capture_adapter` semantic (`:1269`) | 候选 semantic 面 | `memory` / `user` |
+| `_capture_adapter` episodic (`:1289`) | 候选 episodic 面 | `episodic` |
+| `_capture_adapter` procedural (`:1309`) | 候选 procedural 面 | `skills` |
+
+### ✅ 已完成（第 12 轮）：exposure 半边接线，一条规则 + 证据同步
+
+- **一条规则**：`_exposed_indices(source, sizes)`（`hermes_integration.py:321`）——
+  先按 `per_source_quota[source]` 截断，再用**已有的** `apply_char_budget` 花 `max_context_chars`；
+  **只删、绝不重排**；`is_identity` 时**原样返回全部下标** ⇒ 无 policy 逐字等于现状。
+- **证据必须与曝光一致**：`_exposed_hits(source, hits)`（`:345`）返回真正被曝光的 hit 子集，
+  **7 个 `mark_injected` 全部改道它**。若只渲染一部分却按全量记 `INJECTED`，
+  证据就会宣称一次**没发生过**的曝光（`mark_injected` 里的 `artifact_ids`/`content_chars` 就是曝光证据）。
+- **`per_source_quota` 的四个名字**是 `EXPOSURE_SOURCES = ("memory","user","episodic","skills")`；
+  未在 quota 里的源**不被清空**（只受预算约束），未知源**报错**（拼错源名不该静默无效果）。
+- **诚实限制**：`max_context_chars` 目前**按站点分别生效**，不是跨源的全局预算——
+  全局预算需要一个跨源的花钱顺序，那正是 `ExposurePolicyBody.render_order` 的用途，**尚未消费**。
+  把它读成全局预算会高估策略的效果；已写进 `_exposed_indices` 的 docstring。
+
+**step 4 验收（`tests/hosts/test_exposure_policy.py`，20 passed）**——五组：
+选择（quota/预算/不重排/未知源）／**证据只报被曝光的 artifact**／
+**无 policy 时渲染文本与注入事件逐字不变**／
+**装策略后 AdaMem `request_digest` 仍等于冻结钉子 `278d246e…`**（且 feedback builder 不读该策略）／
+**结构性守卫**：`mark_injected` 调用数必须与 `_exposed_hits` 调用数匹配（7==7），
+新加一个绕过 helper 的注入点会让它变红（已用变异源实测）。
+
+**⚠️ 已注意到的派生影响**：收窄**候选**面会让 `_surface_checks` 报出不等价——
+这是**正确的**（收窄臂本就该与 native 不同），不是 bug；
+硬条件只在"无 policy"那一侧要求逐字相同。
+
+---
+
+## ⚠️ 第 12 轮的第二个发现：exposure **本来就是两半**，而两半各自读不同的配置
+
+接线时发现树里**早就有**一套 exposure 机器，而且**是活的**：
+
+| 半 | 实现 | 现状 |
+| --- | --- | --- |
+| **行为半**：决定"渲染什么" | `memory/selection_policy.py` 的 `ExposurePolicyBody`（字符预算 / 每源配额 / 渲染顺序） | 第 12 轮刚接进 `hermes_integration.py` 的 7 个注入点 |
+| **证据半**：产出 `decision_id` + 注入回执 | `memory/exposure_policy.py` 的 `DeterministicExposurePolicy`（token 预算 / `max_artifacts` / `mode` / `injection_position`）→ `ExposureDecision` + `InjectionReceipt`（含 `render_fingerprint`） | **已经在桥里跑**：`hermes_past_bridge.py:389` 构造、`:1375-1382` 绑定回执、`:1383` 记入 policy evidence |
+
+**桥是"事后观测"，不是"事前决定"**（`hermes_past_bridge.py:1355-1375`）：
+它拿**已经渲染好的 prompt**，用 `hit.artifact.content in prompt` 反查哪些 artifact 出现在里面，
+再用 `source_revision` + `prompt_digest` 造一个 `TriggerEvent(event_type="memory_exposure")`，
+调用 `self._exposure_policy.decide(exposure_event, artifact_ids)`。
+
+**⇒ 关键点（好消息）**：桥用的是**默认配置**（`max_artifacts=None`、`max_tokens=None`），
+所以它的 `decide()` **总是全选**、只做记账。因此我在注入点收窄之后，
+桥反查到的 artifact 会**自然变少、回执仍然忠实**——两半不会互相撒谎。
+
+**⇒ 但缺口是真的**：桥记下的 `decision_id` 来自**默认配置**，
+**并不能表达真正收窄了这次曝光的那个策略**。也就是说现在"决定"与"记账"读的**不是同一份配置**：
+
+| 问题 | 说明 |
+| --- | --- |
+| 单位不一致 | 行为半是**字符**（`_SEMANTIC_LIMITS` 是字符、`_render_semantic_block` 报字符），证据半是**token**（`max_tokens`/`artifact_token_counts`）⇒ 不能直接把 `max_context_chars` 塞进 `max_tokens`，那是**谎报单位** |
+| 粒度不一致 | 行为半有 `per_source_quota`（按 `memory`/`user`/`episodic`/`skills`），证据半只有全局 `max_artifacts` |
+| 配置不同源 | 桥 `:389` 用 `DeterministicExposurePolicy()` 默认构造，**不读** `selection_policy` 的当前 body |
+
+**⇒ 下一步（统一，且必须保住硬条件）**：
+
+1. 让桥的 `decide()` 读**同一个** body（即 `selection_policy` 的当前 `exposure`），
+   这样"决定"与"记账"是同一份配置 ⇒ `decision_id` 才配得上 `_THIN_EVIDENCE_FIELDS[EXPOSURE]`
+   要求的 `decision_id`/`position`/`token_budget`/`render_identity`；
+2. **单位问题必须显式决定**（二选一并写进契约，不要含糊）：
+   (a) 引擎增加一个明确命名的**字符**预算字段（推荐，与宿主原生单位一致），或
+   (b) 宿主在调用前把字符折算成 token（需要 tokenizer，且会引入新的不确定来源）；
+3. **粒度**：把 `per_source_quota` 表达成"按 namespace 的 `max_artifacts`"，
+   桥正好是**按 namespace 分别** `decide()` 的（`:1355` 起），所以这个映射是自然的；
+4. **硬条件不许破**：恒等策略下**不得新增任何事件/回执**
+   （"无 policy == 现状"是逐字节条件，而"多一条 decision 事件"就是破条件）
+   ⇒ 规则定为「**只有策略真的收窄了，才产出 decision/receipt**」。
+
+**为什么这一轮不顺手做掉**：第 2 条的单位选择会改证据语义，第 4 条若做错会直接打破 step 4 的硬条件；
+半做会产出"看起来统一、实际两套单位"的更坏状态。已把它作为下一步并写明三个待决点。
