@@ -50,3 +50,31 @@ receive the override" test still holds for a model outside the set.
 This is a disclosed benchmark modification.  It changes what the agent sends on
 the wire, so it invalidates the frozen `hermesAgent.gitTreeDigest` recorded in
 `docs/archive/baseline_manifest_20260901.json`.
+
+## 2026-09-16 — default reasoning effort set to `low`
+
+**Files:** `src/past_bench/models/self_evolve.py`, `src/past_bench/runner/self_evolve.py`
+(`reasoning_effort` default `""` -> `"low"`)
+
+Empty meant "unset", which `runtime/adapters/hermes.py:799` turns into `None` and
+the agent resolves to its default of **medium** (`run_agent.py:601`).  Measured
+consequence: one model call took **913.2s** for **73** visible output tokens,
+with the stale-stream watchdog never firing (so data kept flowing) and no
+retries -- i.e. the time went into hidden reasoning, not into a stall.
+
+`medium` therefore pushed every episode into the per-task 300s wall budget
+(`models/task.py:58`), truncating the agent mid-work.  Setting `low` uniformly:
+
+  * is a client-side model setting, **not** `--task-timeout-override`, which the
+    benchmark documents as DEBUG ONLY with "runs MUST use the task default"
+    (`cli.py:3612`).  So this is not a deviation from the task's wall budget;
+  * applies to every arm and row identically, so the comparison is unaffected;
+  * should collapse the long call to seconds, after which the 300s budget stops
+    binding.
+
+Falsifiable prediction, to be confirmed by re-running one family: that call falls
+from ~900s to ~seconds and the family no longer hits 300s.  If it does not, the
+hidden-reasoning explanation is wrong and the upstream-latency hypothesis
+returns.
+
+Only the default changed; an explicit `reasoning_effort` in a sequence still wins.

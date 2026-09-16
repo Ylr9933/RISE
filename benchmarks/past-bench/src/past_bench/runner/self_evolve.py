@@ -107,7 +107,7 @@ def build_hermes_extra_body(
     memory_flush_min_turns: int,
     skill_creation_nudge_interval: int,
     background_review_wait_s: float,
-    reasoning_effort: str = "",
+    reasoning_effort: str = "low",
     initial_home_fixture_dir: Path | None = None,
     preseed_artifacts_dir: Path | None = None,
     rsimem_mode: str = "native",
