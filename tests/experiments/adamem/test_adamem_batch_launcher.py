@@ -68,6 +68,45 @@ def test_batch_writes_manifest_before_replicate_execution(tmp_path: Path, monkey
     assert report["finished_at"]
 
 
+def test_batch_propagates_custom_feedback_provenance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sequence, config, registry = _inputs(tmp_path)
+    seen: list[tuple[str, ...] | None] = []
+
+    def fake_run(**kwargs):
+        seen.append(kwargs["feedback_channels"])
+        return type("Receipt", (), {"payload": lambda self: {"outcome": "static"}})()
+
+    monkeypatch.setattr(launcher, "run_trajectory", fake_run)
+    launcher.run_replicate_batch(
+        source_sequence=sequence, family_id="SM01", condition=AdaMemCondition.MEM0_STATIC,
+        output_root=tmp_path / "out", past_bin=tmp_path / "past", past_root=tmp_path,
+        config=config, registry=registry, base_url="https://example.test/v1",
+        api_key=None, batch_id="batch", cutover_label="learn-a", dry_run=True,
+        feedback_channels={"trajectory"}, observed_code_revision={"git_revision": "fixture", "working_tree": "clean"},
+    )
+    manifest = json.loads((tmp_path / "out" / "batch" / "batch_manifest.json").read_text())
+    assert manifest["feedback_channels"] == ["trajectory"]
+    assert manifest["observed_code_revision"] == {"git_revision": "fixture", "working_tree": "clean"}
+    assert seen == [("trajectory",)] * 3
+
+
+def test_default_batch_records_effective_named_feedback_view(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sequence, config, registry = _inputs(tmp_path)
+
+    def fake_run(**kwargs):
+        return type("Receipt", (), {"payload": lambda self: {"outcome": "updated"}})()
+
+    monkeypatch.setattr(launcher, "run_trajectory", fake_run)
+    launcher.run_replicate_batch(
+        source_sequence=sequence, family_id="SM01", condition=AdaMemCondition.ADAMEM_FULL_TRAJECTORY,
+        output_root=tmp_path / "out", past_bin=tmp_path / "past", past_root=tmp_path,
+        config=config, registry=registry, base_url="https://example.test/v1",
+        api_key=None, batch_id="batch", cutover_label="learn-a", dry_run=True,
+    )
+    manifest = json.loads((tmp_path / "out" / "batch" / "batch_manifest.json").read_text())
+    assert manifest["feedback_channels"] == ["trajectory"]
+
+
 def test_single_replicate_retry_keeps_failed_attempt_and_resolves_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -7,12 +7,19 @@ import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 import yaml
 
-from .adamem.adamem_experiment import AdaMemComparisonManifest, AdaMemCondition, AdaMemRunSpec
-from .adamem.adamem_launcher import run_trajectory
+from .adamem.adamem_experiment import (
+    AdaMemComparisonManifest,
+    AdaMemCondition,
+    AdaMemRunSpec,
+    feedback_view_for_condition,
+)
+from .adamem.adamem_launcher import _observed_code_revision, run_trajectory
+from .adamem.adamem_runtime import _channel_digest
+from rsimem.memory_systems.adamem.adapter import AdaMemFeedbackView, resolve_feedback_channels
 
 
 def _digest(path: Path) -> str:
@@ -63,6 +70,8 @@ def run_replicate_batch(
     replicate_count: int = 3, temperature: float = 0.0, dry_run: bool = False,
     max_workers: int = 3, code_revision: Mapping[str, object] | None = None,
     native_hermes: bool = False, condition_label: str | None = None,
+    feedback_channels: Iterable[str] | None = None,
+    observed_code_revision: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Run one B0 or B2 condition with isolated, bounded replicates."""
     if type(max_workers) is not int or not 1 <= max_workers <= 3:
@@ -73,6 +82,14 @@ def run_replicate_batch(
         base_model=base_model, meta_agent_model=meta_agent_model,
         replicate_count=replicate_count, temperature=temperature,
     )
+    declared_view = feedback_view_for_condition(condition)
+    selected_channels = tuple(sorted(resolve_feedback_channels(
+        feedback_view=AdaMemFeedbackView.CUSTOM, channels=feedback_channels,
+    ))) if feedback_channels is not None else tuple(sorted(
+        resolve_feedback_channels(feedback_view=declared_view)
+    )) if declared_view is not None else ()
+    explicit_channels = selected_channels if feedback_channels is not None else None
+    observed_revision = dict(observed_code_revision or _observed_code_revision())
     batch_root, started_at = output_root / batch_id, datetime.now(timezone.utc).isoformat()
     runs = tuple(run for run in manifest.runs if run.condition is condition)
     label = condition_label or condition.value
@@ -81,6 +98,9 @@ def run_replicate_batch(
         "manifest": manifest.payload(), "replicate_count": replicate_count,
         "max_workers": max_workers, "run_ids": [run.run_id for run in runs],
         "started_at": started_at, "condition_order": [label], "retry_reason": None,
+        "feedback_channels": list(selected_channels),
+        "feedback_channel_digest": _channel_digest(selected_channels),
+        "observed_code_revision": observed_revision,
     })
 
     def execute(run: AdaMemRunSpec):
@@ -93,6 +113,8 @@ def run_replicate_batch(
             port_offset=20000 + (run.replicate - 1) * 100, dry_run=dry_run,
             code_revision=code_revision, native_hermes=native_hermes,
             condition_label=condition_label,
+            feedback_channels=explicit_channels,
+            observed_code_revision=observed_revision,
         )
 
     outcomes: dict[str, object] = {}
@@ -115,6 +137,8 @@ def run_replicate_batch(
         "condition_order": [condition.value],
         "provider_health": {"status": "healthy" if accepted else "degraded", "evidence": "complete_run_usage" if accepted else "infrastructure_failure"},
         "retry_reason": None, "code_revision": dict(code_revision or {}),
+        "feedback_channels": list(selected_channels),
+        "observed_code_revision": observed_revision,
     }
     _write(batch_root / "batch_result.json", report)
     return report
@@ -129,6 +153,8 @@ def run_replicate_attempt(
     temperature: float = 0.0, dry_run: bool = False,
     code_revision: Mapping[str, object] | None = None, native_hermes: bool = False,
     condition_label: str | None = None, retry_of: Path | None = None,
+    feedback_channels: Iterable[str] | None = None,
+    observed_code_revision: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Run one isolated logical replicate without overwriting prior attempts.
 
@@ -152,6 +178,14 @@ def run_replicate_attempt(
     )
     root = output_root / attempt_id
     label = condition_label or condition.value
+    declared_view = feedback_view_for_condition(condition)
+    selected_channels = tuple(sorted(resolve_feedback_channels(
+        feedback_view=AdaMemFeedbackView.CUSTOM, channels=feedback_channels,
+    ))) if feedback_channels is not None else tuple(sorted(
+        resolve_feedback_channels(feedback_view=declared_view)
+    )) if declared_view is not None else ()
+    explicit_channels = selected_channels if feedback_channels is not None else None
+    observed_revision = dict(observed_code_revision or _observed_code_revision())
     attempt_manifest = {
         "schema": "rsimem-replicate-attempt-v1",
         "attempt_id": attempt_id,
@@ -163,6 +197,8 @@ def run_replicate_attempt(
         "run_id": run.run_id,
         "started_at": datetime.now(timezone.utc).isoformat(),
         "code_revision": dict(code_revision or {}),
+        "feedback_channels": list(selected_channels),
+        "observed_code_revision": observed_revision,
     }
     _write(root / "attempt_manifest.json", attempt_manifest)
     try:
@@ -175,6 +211,8 @@ def run_replicate_attempt(
             port_offset=20000 + (logical_replicate - 1) * 100, dry_run=dry_run,
             code_revision=code_revision, native_hermes=native_hermes,
             condition_label=condition_label,
+            feedback_channels=explicit_channels,
+            observed_code_revision=observed_revision,
         )
         outcome: dict[str, object] = receipt.payload()
         accepted = True

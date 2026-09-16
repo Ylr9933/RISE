@@ -265,9 +265,15 @@ class AdaMemUpdateResult:
     patch_digest: str | None
     outcome: str
     reason_code: str
+    channels: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "feedback_view", AdaMemFeedbackView(self.feedback_view))
+        selected = resolve_feedback_channels(
+            feedback_view=self.feedback_view,
+            channels=self.channels if self.feedback_view is AdaMemFeedbackView.CUSTOM else None,
+        )
+        object.__setattr__(self, "channels", tuple(sorted(selected)))
         if self.outcome not in {"updated", "no_update"}:
             raise ValueError("AdaMem update outcome is invalid")
         _identifier(self.reason_code, "AdaMem update reason")
@@ -370,7 +376,9 @@ def build_feedback_request(
         # Named views must keep the exact payload frozen before the channel set
         # became explicit, so the selection is recorded only for custom views --
         # otherwise every historical ``request_digest`` would move.
-        request["channels"] = sorted(frozenset(channels or ()))
+        request["channels"] = sorted(
+            resolve_feedback_channels(feedback_view=view, channels=channels)
+        )
     return request
 
 
@@ -422,19 +430,34 @@ def update_policy(
     request = build_feedback_request(
         policy=parent, feedback_view=feedback_view, feedback=feedback, channels=channels,
     )
+    selected_channels = tuple(
+        sorted(resolve_feedback_channels(feedback_view=feedback_view, channels=channels))
+    )
     feedback_digest = _digest(request["feedback"])
     request_digest = _digest(request)
     try:
         raw = reflect(request)
         patch = json.loads(raw)
     except (TypeError, ValueError, json.JSONDecodeError):
-        return AdaMemUpdateResult(parent, parent, feedback_view, feedback_digest, request_digest, None, "no_update", "reflect_parse_failed")
+        return AdaMemUpdateResult(
+            parent, parent, feedback_view, feedback_digest, request_digest, None,
+            "no_update", "reflect_parse_failed", selected_channels,
+        )
     candidate = apply_policy_patch(parent, patch)
     if candidate is None:
-        return AdaMemUpdateResult(parent, parent, feedback_view, feedback_digest, request_digest, _digest(patch), "no_update", "patch_shape_invalid")
+        return AdaMemUpdateResult(
+            parent, parent, feedback_view, feedback_digest, request_digest, _digest(patch),
+            "no_update", "patch_shape_invalid", selected_channels,
+        )
     if candidate == parent:
-        return AdaMemUpdateResult(parent, parent, feedback_view, feedback_digest, request_digest, _digest(patch), "no_update", "empty_patch")
-    return AdaMemUpdateResult(parent, candidate, feedback_view, feedback_digest, request_digest, _digest(patch), "updated", "patch_applied")
+        return AdaMemUpdateResult(
+            parent, parent, feedback_view, feedback_digest, request_digest, _digest(patch),
+            "no_update", "empty_patch", selected_channels,
+        )
+    return AdaMemUpdateResult(
+        parent, candidate, feedback_view, feedback_digest, request_digest, _digest(patch),
+        "updated", "patch_applied", selected_channels,
+    )
 
 
 __all__ = [

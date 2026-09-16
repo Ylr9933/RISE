@@ -7,10 +7,12 @@ from pathlib import Path
 from typing import Mapping
 
 from rsimem.memory.surface_policy import RuntimeSurfacePolicy
+from rsimem.memory_systems.adamem.adapter import AdaMemFeedbackView, resolve_feedback_channels
 
 from experiments.replicate_batch_audit import audit_batch
 from .adamem_experiment import AdaMemCondition
 from .adamem_launcher import compare_run_manifests
+from .adamem_runtime import _channel_digest
 
 
 _FORBIDDEN_FEEDBACK_KEYS = {
@@ -60,10 +62,6 @@ def audit_matched_family(*, family_id: str, batch_roots: Mapping[AdaMemCondition
     reports = {condition: audit_batch(root) for condition, root in batch_roots.items()}
     manifests = {condition: _run_manifests(batch_roots[condition], reports[condition]) for condition in expected_conditions}
     base = manifests[AdaMemCondition.MEM0_STATIC][1]
-    expected_views = {
-        AdaMemCondition.MEM0_STATIC: None,
-        AdaMemCondition.ADAMEM_FULL_TRAJECTORY: "trajectory_only",
-    }
     policy = RuntimeSurfacePolicy.from_payload(base["surface_policy"])
     if policy.policy_id != "mem0-semantic-v1":
         raise ValueError("validation run does not use frozen Mem0 surface policy")
@@ -73,18 +71,41 @@ def audit_matched_family(*, family_id: str, batch_roots: Mapping[AdaMemCondition
                 raise ValueError("validation family identity drift")
             if manifest.get("surface_policy") != base.get("surface_policy"):
                 raise ValueError("validation surface policy drift")
-            if manifest.get("feedback_view") != expected_views[condition]:
+            if condition is AdaMemCondition.MEM0_STATIC:
+                expected_view, expected_channels = None, []
+            else:
+                expected_view = manifest.get("feedback_view")
+                if expected_view not in {AdaMemFeedbackView.TRAJECTORY_ONLY.value, AdaMemFeedbackView.OUTCOME_ONLY.value, AdaMemFeedbackView.CUSTOM.value}:
+                    raise ValueError("validation feedback view is invalid")
+                declared = manifest.get("feedback_channels")
+                if not isinstance(declared, list):
+                    raise ValueError("validation feedback channels are missing")
+                try:
+                    expected_channels = list(sorted(resolve_feedback_channels(
+                        feedback_view=expected_view, channels=declared if expected_view == AdaMemFeedbackView.CUSTOM.value else None,
+                    )))
+                except ValueError as exc:
+                    raise ValueError("validation feedback channels are invalid") from exc
+            if manifest.get("feedback_view") != expected_view:
                 raise ValueError(f"{condition.value} feedback view drift")
+            if manifest.get("feedback_channels", []) != expected_channels:
+                raise ValueError("validation feedback channel set drift")
+            if manifest.get("feedback_channel_digest") != _channel_digest(expected_channels):
+                raise ValueError("validation feedback channel digest drift")
             compare_run_manifests(
                 batch_roots[AdaMemCondition.MEM0_STATIC] / str(reports[AdaMemCondition.MEM0_STATIC]["replicates"][replicate - 1]["run_id"]) / "run_manifest.json",
                 batch_roots[condition] / str(reports[condition]["replicates"][replicate - 1]["run_id"]) / "run_manifest.json",
             )
             receipt = _load(batch_roots[condition] / str(reports[condition]["replicates"][replicate - 1]["run_id"]) / "policy_receipt.json")
-            if receipt.get("feedback_view") != expected_views[condition]:
+            if receipt.get("feedback_view") != expected_view:
                 raise ValueError("policy receipt feedback view drift")
+            if receipt.get("feedback_channels", []) != expected_channels or receipt.get("feedback_channel_digest") != _channel_digest(expected_channels):
+                raise ValueError("policy receipt feedback channel drift")
             if condition is not AdaMemCondition.MEM0_STATIC:
                 request = _load(batch_roots[condition] / str(reports[condition]["replicates"][replicate - 1]["run_id"]) / "feedback_request.json")
                 _assert_feedback_safe(request)
+                if request.get("feedback_view") != expected_view or request.get("feedback_channels", expected_channels) != expected_channels:
+                    raise ValueError("feedback request channel provenance drift")
     return {
         "schema": "rsimem-adamem-mem0-refactor-matched-audit-v1",
         "accepted": True,
