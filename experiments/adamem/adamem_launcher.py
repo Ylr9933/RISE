@@ -222,18 +222,21 @@ def _reflect_via_openai(
 
 def _past_command(
     *, past_bin: Path, past_root: Path, sequence: Path, trace_dir: Path,
-    config: Path, registry: Path, model: str, base_url: str, policy_path: Path | None,
+    config: Path, registry: Path, model: str, api_key: str | None, base_url: str,
+    policy_path: Path | None,
     port_offset: int, state_dir: Path | None = None, hermes_home_dir: Path | None = None,
     artifact_dir: Path | None = None,
     native_hermes: bool = False,
     native_policy_path: Path | None = None,
 ) -> list[str]:
+    if not api_key:
+        raise ValueError("PAST-Bench run requires an explicit API key")
     command = [
         str(past_bin), "evolve", "--sequence", str(sequence), "--agent", "hermes",
         "--runtime", "local", "--sandbox", "--sandbox-tools", "--no-judge",
         "--compare-no-persistence", "--config", str(config),
         "--registry", str(registry), "--trace-dir", str(trace_dir), "--model", model,
-        "--base-url", base_url, "--rsimem-mode", "native+ledger",
+        "--api-key", api_key, "--base-url", base_url, "--rsimem-mode", "native+ledger",
         "--rsimem-semantic-writeback-mode",
         "disabled" if native_hermes else "static",
         "--port-offset", str(port_offset),
@@ -389,7 +392,7 @@ def run_trajectory(
                 _past_command(
                     past_bin=past_bin, past_root=past_root, sequence=static_manifest_file,
                     trace_dir=run_root / "static", config=config, registry=registry,
-                    model=base_model, base_url=base_url, policy_path=None,
+                    model=base_model, api_key=api_key, base_url=base_url, policy_path=None,
                     port_offset=port_offset,
                     state_dir=run_root / run.state_directory / "static",
                     hermes_home_dir=run_root / "hermes_home" / "static",
@@ -417,7 +420,7 @@ def run_trajectory(
             _past_command(
                 past_bin=past_bin, past_root=past_root, sequence=prefix_manifest_file,
                 trace_dir=prefix_root, config=config, registry=registry, model=base_model,
-                base_url=base_url, policy_path=None,
+                api_key=api_key, base_url=base_url, policy_path=None,
                 port_offset=port_offset,
                 state_dir=run_root / run.state_directory / "prefix",
                 hermes_home_dir=run_root / "hermes_home" / "prefix",
@@ -536,7 +539,7 @@ def run_trajectory(
             _past_command(
                 past_bin=past_bin, past_root=past_root, sequence=suffix_manifest_file,
                 trace_dir=suffix_root, config=config, registry=registry, model=base_model,
-                base_url=base_url,
+                api_key=api_key, base_url=base_url,
                 policy_path=(policy_file if (policy_updated or native_hermes) else None),
                 port_offset=port_offset,
                 state_dir=run_root / run.state_directory / "suffix",
