@@ -11,10 +11,14 @@ experiments/  ->  rsimem (memory, lifecycle, hosts, benchmarks, evaluation)
 `experiments/replicate_batch*`; legacy protocol packages have been retired.
 `memory/` and `lifecycle/` are host-neutral
 contracts, runtime primitives, and evidence code. Concrete systems live under
-`memory_systems/`, organized by memory kind: `semantic/mem0_flat`,
-`semantic/hermes_native`, `episodic/hermes_native`, and
-`procedural/hermes_native`; `registry.py` is the capability declaration and
-native-registry construction boundary. `hosts/` integrates Hermes and other
+`memory_systems/`, organised by memory **system**, not by memory kind:
+`hermes_native/` wraps the stores a Hermes home actually has (`MEMORY.md` +
+`USER.md`, the SQLite session transcript, the `skills/` tree), `static_writeback/`
+is our own extraction and writeback machinery, and `adamem/` is the method under
+test. `registry.py` is the capability declaration and native-registry construction
+boundary. Memory kind is capability *data* (`MemorySystemCapability.memory_kinds`)
+plus the backend registry's route keys -- never a directory; a per-kind directory
+would make kind the organising principle again, which the project retired. `hosts/` integrates Hermes and other
 execution hosts.
 `benchmarks/` adapts PAST-Bench fixtures. `evaluation/` records usage, audits,
 and reports without changing policy or memory state. `cli/` only parses

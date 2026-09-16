@@ -1,3 +1,33 @@
+# ⛔ SUPERSEDED — 2026-09-16：不要按本文执行「退役/删除」
+
+本文的前提是错的，已被实测推翻，**保留仅为历史记录**。
+
+**实测结论**：`mem0_flat` 那套（现 `memory_systems/static_writeback/`）**不是**已退役的
+并行路线，而是 `semantic_writeback_mode="static"` 的**唯一实现**，而 `static` 是
+`benchmarks/past-bench/src/past_bench/runner/self_evolve.py:150` 允许的唯一非 `disabled`
+写入模式，bridge (`hermes_past_bridge.py:411-412`) 还要求它只在 `native+ledger` 下运行——
+**它就是我们仪器的写入机制**。见证链：
+`self_evolve.py:170`（static ⇒ 设 `adamem_policy_path`）→ `hermes_past_bridge.py:431/519/535`
+→ `memory/live_writeback.py:699-776`（`FrozenUtilityGate` / `StaticPromptAdapter` /
+`StaticSemanticPolicy`）。**删掉它 = 删掉仪器的一种受支持配置。**
+
+**实际做法改为「删语义、不删代码」**，已完成：
+- `a815ea3` 结构去 kind 化：`memory_systems/{semantic,episodic,procedural}/` 三个目录消失，
+  改为按系统组织（`hermes_native/`、`static_writeback/`、`adamem/`）；
+- `45cbf48` 标识符去 mem0：`Mem0Flat*`→`Static*`、`FrozenMem0*`→`Frozen*`、
+  `bind_to_mem0_flat`→`bind_to_static_writeback` 等；
+- `453fe83` 线上值中立化（`mem0-flat.semantic.extraction`→`static-writeback...` 等，含一个
+  临时兼容窗口）；
+- `1d4e848` 兼容窗口按指示关闭，并新增常驻守卫测试：`src/rsimem` 内不得再出现
+  `mem0-flat` / `mem0_flat`。
+
+**唯一保留的 mem0 字样**是真实的第三方归属，不得删：`static_writeback/prompts.py` 的
+`MEMBASE_*`（`zjunlp/MemBase`，MIT，commit `d2aca6c`，路径
+`membase/baselines/mem0/configs/prompts.py`）与 `STATIC_WRITEBACK_EXTRACTION_ROOT_SOURCE =
+"pinned-membase-mem0-root"`——提示词文本改编自 MemBase 的 mem0 baseline，**实现是我们自己的**。
+
+---
+
 # Mem0 退役计划与分层架构（Mem0 Retirement Plan）
 
 Status: `plan; 用户 2026-09-16 提出"用 Hermes memory 作 baseline、删掉 Mem0 历史代码"`
