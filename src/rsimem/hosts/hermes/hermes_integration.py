@@ -284,17 +284,21 @@ def _native_semantic(home: Path) -> _SemanticView:
     )
 
 
-def _effective_episodic_limit(probe: "HermesEquivalenceProbe") -> int:
-    """The host's episodic limit, narrowed by the active retrieval policy.
+def _capped_retrieval_limit(requested: int) -> int:
+    """A requested retrieval limit, narrowed by the active retrieval policy.
 
-    The policy may only narrow.  The probe's limit is the host's own request, so a
-    policy that widened it would be asking for more than the host offered, and with
-    no policy installed the limit is the probe's own -- which is what keeps an
-    unwired run byte-identical.
+    One rule for every retrieval site: the policy may only narrow.  The request is
+    whoever asked -- the host's probe or the agent's own search -- so a policy that
+    widened it would claim more than was offered, and with no policy installed the
+    request is returned unchanged, which keeps an unwired run byte-identical.
     """
-    requested = probe.episodic_limit
     policy = active_selection_policies().retrieval.top_k_episodic
     return requested if policy is None else min(requested, policy)
+
+
+def _effective_episodic_limit(probe: "HermesEquivalenceProbe") -> int:
+    """The probe's episodic limit under the active retrieval policy."""
+    return _capped_retrieval_limit(probe.episodic_limit)
 
 
 def _native_episodic(home: Path, probe: HermesEquivalenceProbe) -> tuple[_EpisodicHitView, ...]:
@@ -757,6 +761,12 @@ class _ObservedNativeSessionDb:
         self._injected_sessions: set[str] = set()
 
     def search_messages(self, *, query: str, **kwargs) -> list[dict[str, Any]]:
+        # The agent (or Hermes) supplies this limit, so the policy caps it rather
+        # than replacing it.  When the caller passed none the keyword is left out
+        # entirely: the store's own default is not ours to guess, and inventing one
+        # would change behaviour with no policy installed.
+        if isinstance(kwargs.get("limit"), int):
+            kwargs = {**kwargs, "limit": _capped_retrieval_limit(kwargs["limit"])}
         self.observer.record(MemoryEvent(
             MemoryEventKind.QUERY,
             MemoryKind.EPISODIC,

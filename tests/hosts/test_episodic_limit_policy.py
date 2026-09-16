@@ -70,6 +70,74 @@ def test_every_episodic_limit_consumer_goes_through_the_helper() -> None:
         line.strip() for line in source.splitlines()
         if "probe.episodic_limit" in line and "_effective_episodic_limit" not in line
         and not line.lstrip().startswith("#")
-        and "requested = probe.episodic_limit" not in line
+        and "_capped_retrieval_limit(" not in line
     ]
     assert bare == [], bare
+
+
+# -- the shared cap, and the agent-facing search -------------------------------
+
+
+def test_the_shared_cap_narrows_and_never_widens() -> None:
+    from rsimem.hosts.hermes.hermes_integration import _capped_retrieval_limit
+
+    assert _capped_retrieval_limit(7) == 7  # identity leaves the request alone
+    with use_selection_policies(SelectionPolicies(
+        retrieval=RetrievalPolicyBody(top_k_episodic=2),
+    )):
+        assert _capped_retrieval_limit(7) == 2
+    with use_selection_policies(SelectionPolicies(
+        retrieval=RetrievalPolicyBody(top_k_episodic=99),
+    )):
+        assert _capped_retrieval_limit(7) == 7  # cannot claim more than asked
+
+
+class _RecordingDb:
+    """Stands in for Hermes' SessionDB and records what it was asked for."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def search_messages(self, *, query: str, **kwargs: object) -> list[dict[str, object]]:
+        self.calls.append({"query": query, **kwargs})
+        return []
+
+
+class _RecordingObserver:
+    def __init__(self) -> None:
+        self.events: list[object] = []
+
+    def record(self, event: object) -> None:
+        self.events.append(event)
+
+
+def _wrapper() -> tuple[object, _RecordingDb, _RecordingObserver]:
+    from rsimem.hosts.hermes.hermes_integration import _ObservedNativeSessionDb
+
+    db, observer = _RecordingDb(), _RecordingObserver()
+    return _ObservedNativeSessionDb(db, observer), db, observer
+
+
+def test_search_messages_caps_the_agents_own_limit() -> None:
+    wrapper, db, _ = _wrapper()
+    with use_selection_policies(SelectionPolicies(
+        retrieval=RetrievalPolicyBody(top_k_episodic=2),
+    )):
+        wrapper.search_messages(query="q", limit=10)
+    assert db.calls == [{"query": "q", "limit": 2}]
+
+
+def test_search_messages_leaves_the_request_alone_with_no_policy() -> None:
+    wrapper, db, _ = _wrapper()
+    wrapper.search_messages(query="q", limit=10)
+    assert db.calls == [{"query": "q", "limit": 10}]
+
+
+def test_search_messages_does_not_invent_a_limit_the_caller_omitted() -> None:
+    """The store's default is not ours to guess: absent must stay absent."""
+    wrapper, db, _ = _wrapper()
+    with use_selection_policies(SelectionPolicies(
+        retrieval=RetrievalPolicyBody(top_k_episodic=2),
+    )):
+        wrapper.search_messages(query="q")
+    assert db.calls == [{"query": "q"}]
