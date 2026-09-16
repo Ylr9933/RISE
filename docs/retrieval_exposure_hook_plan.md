@@ -284,3 +284,42 @@ raise ValueError("thin component is observation-only; policy update is fail-clos
 
 **恒等不变式的落实**：A 类用 `truncate_candidates(ids, top_k=None)` ⇒ 返回原序列；
 `tuple(view.episodic)[:None]` ⇒ 整个元组 ⇒ 派生的 id 与 `content_chars` **逐字相同**。
+
+---
+
+## ⭐ 第 3 步的正确接法（第 8 轮决定性发现）：**参数化既有 limit，而不是在证据点事后截断**
+
+**先纠正一个会让接线变假的错误定位**：计划里那 5 个行号（`:400`/`:441`/`:612`/`:772`/`:1014`）
+**全是证据点，不是决策点**。证据都写在 `_record_native_surface`（`:368`）与
+`_record_native_prompt_memory` / `_record_native_skills` 里，而它们**只记录**
+`view` 里已经检索好的内容（`view` 由 `_capture_native`（`:493`）装配）。
+⇒ **在那里截断 = 证据说截断了、注入却没变**，正是要避免的假接线。
+
+**真正的决策点在** `_native_semantic`（`:272`）/ `_native_episodic`（`:286`）/ `_native_procedural`
+这些**构造候选集**的函数里。
+
+### 而且 episodic **已经有 top-k 旋钮**，不需要新造
+
+```python
+:124   episodic_limit: int = 5           # HermesEquivalenceProbe 字段，:131 校验为正
+:302   LIMIT ?  ← (probe.episodic_query, probe.episodic_limit)   # 真正的 SQL LIMIT
+:428   "limit": probe.episodic_limit     # 证据
+:896   {"query": ..., "limit": probe.episodic_limit}
+:1213  limit=probe.episodic_limit
+```
+
+⇒ **`retrieval.top_k_episodic` 的正确落地方式是"构建 probe 时把 `episodic_limit` 设为它"**，
+而不是在 `:441` 截断列表。优点：
+- **真正改变行为**（改的是 SQL LIMIT ⇒ 检索结果与注入同时变）；
+- **不需要改 `_native_episodic`**；
+- **恒等 = 既有默认 `5`**，所以"无 policy == 现状"天然成立；
+- 注入点只有一处：**probe 的构造处**。
+
+### 同理待查的两处
+
+- `_native_semantic`（`:272`）：**无 limit**（整块注入）⇒ 属 B 类，只能上**内容预算**（exposure）；
+- procedural：证据里有硬编码 `"limit": 100` ⇒ 很可能同样有既有 limit 可参数化（待读）。
+
+**⇒ 第 3 步改写为**：找到 probe 的构造处（以及 procedural 的 limit 源），
+用 `active_selection_policies()` 驱动它们；`exposure` 的预算接到内容装配处。
+**每接一处都要能证明恒等时逐字不变**（现有默认值），而不是靠事后截断来"看起来接上了"。
