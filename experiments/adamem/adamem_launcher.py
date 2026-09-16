@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from experiments.campaign_model import CAMPAIGN_MODEL_ID
+
 import argparse
 import hashlib
 import json
@@ -37,7 +39,7 @@ from .adamem_runtime import (
 )
 
 
-FROZEN_MODEL_ID = "gpt-5.6-terra"
+FROZEN_MODEL_ID = CAMPAIGN_MODEL_ID
 
 
 _past_environment = build_past_environment

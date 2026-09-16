@@ -9,6 +9,8 @@ explicit condition for the next formal baseline.
 
 from __future__ import annotations
 
+from experiments.campaign_model import CAMPAIGN_MODEL_ID
+
 import hashlib
 import json
 from dataclasses import dataclass
@@ -17,7 +19,7 @@ from enum import StrEnum
 
 SCHEMA = "rsimem-base-memory-comparison-manifest-v1"
 PROTOCOL_ID = "base-memory-comparison-v1"
-FROZEN_MODEL_ID = "gpt-5.6-terra"
+FROZEN_MODEL_ID = CAMPAIGN_MODEL_ID
 
 
 def _canonical(value: object) -> str:
