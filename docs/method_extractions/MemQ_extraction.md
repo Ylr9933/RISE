@@ -71,6 +71,15 @@ Cost is **not** a first-class objective — no Pareto front, no cost term in the
 
 - **Yes, runnable in such a harness — with one addition.** MemQ needs terminal outcome + trajectory (both provided) **plus** per-task retrieved-memory-ID records and the provenance parent edges; if the harness's "memory operation graph" exposes retrieval sets per task (F4), the fit is direct. No weights are trained, so no extra compute class is needed.
 - **Biggest blocker:** the update is only meaningful when the harness can attribute each new memory to the exact set of memories retrieved for that task (`retrieved_ids` + `memid_pair`); without a memory-operation/provenance graph the method degrades to plain γ=0 single-step EMA (MemRL), and the code's `compute_bellman_td_and_accumulate` silently produces no edges.
+
+> **Amendment (2026-09-17, verification pass).** The γ=0 degeneration is not only the
+> consequence of a missing graph — it is also the **config default**:
+> `value_driven.RLConfig.gamma = 0.0` (`value_driven.py:21`), while every shipped YAML
+> template sets `gamma: 0.5` (GPQA `0.35`). With γ=0 the child term is skipped
+> (`if child_id and gamma > 0`) *and* every BFS depth has `(0·λ)^depth < 1e-12` →
+> `continue`, so the provenance DAG is provably inert **even when supplied correctly**. A
+> declared `provenance_joins` channel under γ=0 is information starvation and must be
+> reported, not measured. See `docs/memq_adapter_contract.md` §3.
 - **Least sure about:** whether the code as shipped reproduces the paper's numbers — the update path lacks the paper's `ϵclip` normalization by default, the BFS depth default differs (7 vs 4), and there are no tests or released result artifacts to verify against.
 
 ## Confidence
