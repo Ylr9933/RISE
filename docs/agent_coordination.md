@@ -12,7 +12,69 @@ AdaMem），另一个在做代码理解与重构/冗余审计。这份文档是�
 > **`git log` / `git status` / 实测测试结果才是权威来源**；引用前请重新核对，
 > 并把新观测追加到第 8 节 Log。
 
-## 0. 派单（审计方 → 主线，**v3**，2026-09-16 晚）
+## 0. 派单（审计方 → 主线，**v4**，2026-09-16 深夜）
+
+> **v4 相对 v3 的差异**：审计方已把 `memory_systems` 全部重构完（去 mem0 语义 + 去掉
+> 按 memory kind 的目录组织），并把 campaign 模型切到 `gpt-5.6-terra`。原来的 W7 已
+> **由审计方做完**（见 §8 Log 与 `a815ea3` / `45cbf48` / `453fe83` / `7d06c53`）。
+> 因此主线手上只剩下面 **P1 → P3** 三件；P1 是**前置**，不修它后面全是白跑。
+
+### P1｜**先修 worktree 隔离**（前置，半小时）
+- **问题（已实测）**：`RSIMem/.venv` 的三个 editable 安装**指向不一致** ——
+  `rsimem`/`past_bench` 指向主工作区 `RSIMem`，但有人把 `hermes_agent` 重装指向了
+  worktree `RSIMem-w2-v3`。结果：**从 worktree 跑，`rsimem`/`past_bench` 仍然 import
+  主工作区** ⇒ 在 worktree 里改 `src/rsimem/**` **静默不生效**，测出来的是主工作区的代码。
+- **修法（零安装，已实测可行）**：worktree 里一律加 `PYTHONPATH` 前缀——
+  `PYTHONPATH=<wt>/src:<wt>/benchmarks/past-bench/src:<wt>/benchmarks/past-bench/agents/hermes-agent`
+  （实测三者全部解析到 `<wt>`；`PathFinder` 排在 `_EditableFinder` 之前所以覆盖生效）。
+  或者建独立 venv（`RSIMem-w2-v3/.venv` 现为空目录）。
+- **⚠️ 同时**：`tests/core/test_baseline.py::test_matching_baseline_identity_passes`
+  目前红的唯一原因就是这个混装。修好后它应该变绿。
+
+### P2｜**W7c：让通道子集真正能启动 + 进 provenance**（主线，W9 的前置）
+- **为什么**：W7 已在**库层**做完（`FeedbackView` 可表达任意子集、AdaMem 侧只产出被请求的通道），
+  但**没有任何启动路径能把子集带进一次真实 run**，而且**子集没进 provenance**——
+  run 里只会记 `feedback_view: "custom"`，**看不出这一臂给了哪些通道**，W9 的
+  add-one/leave-one-out 表就无法从 artifact 反查。
+- **做什么（一次做完，半做会产出不可诊断的 provenance）**：
+  1. `admem_launcher.py` 加 `--feedback-channels <csv>`（**默认空 = 现行为**）⇒ 既有
+     `request_digest` 与 materialization **必须逐字节不变**；
+  2. 通道集合写进 `AdaMemUpdateResult` / `AdaMemPolicyReceipt` / `run_manifest.json` /
+     `feedback_request.json`（`AdaMemUpdateResult` 在 `memory_systems/adamem/adapter.py`）；
+  3. `admem_validation_audit.py` 的 `feedback_view == "trajectory_only"` 硬断言改为
+     **按声明的通道集合校验**，否则新臂会被审计拒绝；
+  4. 矩阵驱动脚本（add-one：从空集逐个加；leave-one-out：从满配逐个减）。
+- **验收**：默认路径 byte-identical；任一子集可在 artifact 里反查；缺料 fail-closed。
+- **注意**：`memory_systems/**` 现在归审计方在改（Phase D/E），**动前先看 §8 Log 最新时间戳**。
+
+### P3｜**W5：修循环的 revision 校验**
+- **问题**：`formal_manifest.code_revision` → `run_replicate_batch(code_revision=…)` →
+  `run_manifest.json`；聚合只把 `run_manifest["code_revision"]` 与
+  `formal_manifest["code_revision"]` 比 —— **拿 manifest 与它自己传下去的值比，从不与实时
+  git 比**。后果：**dirty tree 与跑动中改代码都检测不到**。W7c 与 W5 都改 `experiments/adamem/*`，
+  可以一起做。
+- **修法（不破坏冻结 artifact）**：**新增** `observed_code_revision`，在 batch 启动时**实时读 git**
+  写入，聚合校验它；`code_revision` 保留为「声明值」；不一致即判 provenance 失败。
+- **验收**：新增一个测试：声明值一致但实时 git 不同 ⇒ 聚合 fail-closed。
+
+### ⚠️ v4 的两条强制知会（会直接影响你手上的 run）
+1. **campaign 模型已改为 `gpt-5.6-terra`**（`7d06c53`）。所有 frozen-model 默认值都改了，
+   `FROZEN_MODEL_ID` 现在是 terra ⇒ **旧 manifest 会被 base-memory / all-memory-off 的
+   frozen-model 断言拒绝**，这是有意的 fail-closed（不同模型=不同配置，不得混算）。
+2. **网关 override 已泛化**：`run_agent.py` 里那个 `reasoning_effort: "none"` 原来**只对
+   `gpt-5.6-luna` 按模型名生效**，而它其实是**网关路由**的属性（该路由拒绝"带工具的
+   no-reasoning 请求"）⇒ 任何别的模型走同一路由都会被拒。这很可能就是之前换模型 API 一直
+   失败的原因。现已改为集合判断 `_NO_REASONING_GATEWAY_MODELS`，luna 行为不变，terra 已覆盖。
+   已按规矩披露于 `benchmarks/past-bench/RSIMEM_MODIFICATIONS.md`。
+
+### 审计方（我）现在在做，**请勿并发改动**
+`memory_systems/**`、`memory/ingestion.py`、`memory/component_policy.py`、
+`docs/architecture.md`：Phase D（删兼容别名）、Phase E（文档纠偏）、
+`FEEDBACK_CHANNELS` 层间清理、W11a/W11c 四组分类退役。
+
+---
+
+## 0. 附：v3 原文（结构说明仍然有效）
 
 **⚠️ 结构变了：从「对齐基准」变成「信息必要性」。**
 论文故事见 `docs/story_and_code_realignment.md`（v2）：
