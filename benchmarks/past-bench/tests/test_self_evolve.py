@@ -185,11 +185,11 @@ def _adaptive_config() -> dict:
         "schema_version": 1,
         "prepared_policy_store_file": "adaptive-policy-store.json",
         "adaptive_policy_store_path": ".rsimem/adaptive-policies.json",
-        "adaptive_trusted_roots": ["mem0-flat.static-policy-v1"],
+        "adaptive_trusted_roots": ["static-writeback.static-policy-v1"],
         "adaptive_parameters": [{
             "parameter_id": "parameter.retrieval",
             "name": "retrieval_accept_threshold",
-            "prompt_ref": "mem0-flat.retrieval",
+            "prompt_ref": "static-writeback.retrieval",
             "baseline_value": 0.35,
         }],
     }
@@ -204,7 +204,7 @@ def _extraction_trial_profile(**overrides) -> dict:
         "validationOnly": True,
         "productionActivationAllowed": False,
         "trialId": "extraction-trial.fixture",
-        "slotId": "mem0-flat.semantic.extraction",
+        "slotId": "static-writeback.semantic.extraction",
         "parentArtifactId": "extraction-prompt.parent",
         "parentArtifactDigest": "a" * 64,
         "candidateArtifactId": "extraction-prompt.candidate",
@@ -227,7 +227,7 @@ def _extraction_offline_profile(**overrides) -> dict:
         "validationOnly": True,
         "productionActivationAllowed": False,
         "validationId": "sm03-heldout.fixture",
-        "slotId": "mem0-flat.semantic.extraction",
+        "slotId": "static-writeback.semantic.extraction",
         "parentArtifactId": "extraction-prompt.parent",
         "parentArtifactDigest": "a" * 64,
         "candidateArtifactId": "extraction-prompt.candidate",
@@ -455,7 +455,7 @@ def test_adaptive_semantic_writeback_transport_is_strict_and_fail_closed(
     assert writeback["adaptive_policy_store_path"] == (
         ".rsimem/adaptive-policies.json"
     )
-    assert writeback["adaptive_trusted_roots"] == ["mem0-flat.static-policy-v1"]
+    assert writeback["adaptive_trusted_roots"] == ["static-writeback.static-policy-v1"]
     assert writeback["adaptive_parameters"] == _adaptive_config()[
         "adaptive_parameters"
     ]
@@ -1160,7 +1160,7 @@ def test_hermes_adapter_parses_adaptive_writeback_transport(
     assert writeback.adaptive_policy_store_path == (
         ".rsimem/adaptive-policies.json"
     )
-    assert writeback.adaptive_trusted_roots == ("mem0-flat.static-policy-v1",)
+    assert writeback.adaptive_trusted_roots == ("static-writeback.static-policy-v1",)
     assert writeback.adaptive_parameters[0].parameter_id == "parameter.retrieval"
     assert captured["agent"] is agent
 

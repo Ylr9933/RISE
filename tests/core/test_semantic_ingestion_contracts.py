@@ -302,7 +302,7 @@ def test_trusted_builder_rejects_active_unresolved_and_open_tool_context() -> No
         )
 
 
-def test_fake_and_mem0_flat_are_interchangeable_behind_policy_interface() -> None:
+def test_fake_and_static_writeback_are_interchangeable_behind_policy_interface() -> None:
     decision = SemanticPolicyDecision(
         MemoryIngestStatus.SUCCESS,
         (InternalOperationProposal(
@@ -312,7 +312,7 @@ def test_fake_and_mem0_flat_are_interchangeable_behind_policy_interface() -> Non
         ),),
     )
     fake = BoundSemanticPolicy(_descriptor(), lambda request, candidates: decision)
-    mem0 = static_writeback_policy(
+    static_writeback = static_writeback_policy(
         lambda request, candidates: decision,
         policy_version="policy-v1",
         framework_version="framework-v1",
@@ -321,13 +321,13 @@ def test_fake_and_mem0_flat_are_interchangeable_behind_policy_interface() -> Non
     )
 
     fake_result = _coordinator(fake).ingest(_request(), _Candidates())
-    mem0_result = _coordinator(mem0).ingest(_request(), _Candidates())
-    assert fake_result is not None and mem0_result is not None
+    static_writeback_result = _coordinator(static_writeback).ingest(_request(), _Candidates())
+    assert fake_result is not None and static_writeback_result is not None
     assert fake_result.operations[0].action == InternalMemoryAction.ADD
-    assert mem0_result.operations[0].action == InternalMemoryAction.ADD
+    assert static_writeback_result.operations[0].action == InternalMemoryAction.ADD
     assert fake_result.policy_provider == "fake_semantic"
-    assert mem0_result.policy_provider == "mem0_flat"
-    assert fake_result.execution_id != mem0_result.execution_id
+    assert static_writeback_result.policy_provider == "static_writeback"
+    assert fake_result.execution_id != static_writeback_result.execution_id
 
 
 def test_update_and_delete_targets_are_bound_by_trusted_candidate_reader() -> None:

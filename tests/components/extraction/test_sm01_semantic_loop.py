@@ -313,13 +313,13 @@ def test_sm01_learn_mutate_restart_native_inject_and_use(tmp_path) -> None:
         for operation in graph.operations
     }
     assert owned_parameters[OperationKind.FACT_EXTRACTION] == (
-        "mem0-flat.fact-extraction",
+        "static-writeback.fact-extraction",
     )
     assert owned_parameters[OperationKind.RELATED_MEMORY_RETRIEVAL] == (
         "flat-retrieval-v1",
     )
     assert owned_parameters[OperationKind.INTERNAL_OPERATION_DECISION] == (
-        "mem0-flat.internal-operation",
+        "static-writeback.internal-operation",
     )
     successful_attribution = DeterministicFirstAttributor().attribute(graph)
     assert successful_attribution.records == ()

@@ -41,7 +41,7 @@ def _context() -> OperationContext:
         episode_id="episode-learn",
         session_id="session-learn",
         task_id="SM01_preference_adoption",
-        policy_version="mem0-flat-v1",
+        policy_version="static-writeback-v1",
         prompt_version="prompt-v1",
         framework_version="framework-v1",
     )
@@ -309,7 +309,7 @@ def test_deterministic_fixture_rebuilds_atomic_ingestion_subgraph(tmp_path: Path
     assert len(graph.mutations) == 1
     assert len(graph.mutations[0].proposal_operation_ids) == 2
     assert graph.policy_target_join() == ((
-        "mem0-flat-v1",
+        "static-writeback-v1",
         graph.mutations[0].target_artifact_id,
         "revision-1",
     ),)

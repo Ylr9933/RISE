@@ -122,7 +122,7 @@ def build_validation_manifest(
         "replicate_count": 3,
         "condition_order": [condition.value for condition in VALIDATION_CONDITIONS],
         "conditions": [condition.value for condition in VALIDATION_CONDITIONS],
-        "mem0_backend": "mem0-flat-hermes-v1",
+        "mem0_backend": "static-writeback-hermes-v1",
         "policy_update_space": "versioned_semantic_extraction_policy_only",
         "surface_policy": RuntimeSurfacePolicy.from_hermes_flags(
             memory_enabled=True, user_profile_enabled=True,

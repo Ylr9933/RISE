@@ -31,8 +31,8 @@ def _runtime() -> ComponentRuntime:
         registry=reference_component_capabilities(),
         extraction=semantic_extraction_reference_policy(),
         persistence=semantic_persistence_reference_policy(),
-        backend_id="mem0-flat-hermes-v1",
-        method_id="mem0-flat",
+        backend_id="static-writeback-hermes-v1",
+        method_id="static-writeback",
     )
 
 

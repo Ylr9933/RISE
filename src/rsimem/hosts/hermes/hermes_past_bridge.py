@@ -2663,7 +2663,7 @@ class HermesPastBenchBridge:
         """Join extraction/admission/commit outcomes to policy evidence.
 
         This is an observer-only projection.  It never changes the existing
-        Mem0-flat execution or mutation safety gates.
+        static writeback execution or mutation safety gates.
         """
 
         from rsimem.memory.policy_contracts import TriggerEvent

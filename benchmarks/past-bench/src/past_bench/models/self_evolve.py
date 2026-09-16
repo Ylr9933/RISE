@@ -529,7 +529,7 @@ class RSIMemExtractionTrialProfile(BaseModel):
         alias="productionActivationAllowed"
     )
     trial_id: str = Field(alias="trialId")
-    slot_id: Literal["mem0-flat.semantic.extraction"] = Field(alias="slotId")
+    slot_id: Literal["static-writeback.semantic.extraction"] = Field(alias="slotId")
     parent_artifact_id: str = Field(alias="parentArtifactId")
     parent_artifact_digest: str = Field(alias="parentArtifactDigest")
     candidate_artifact_id: str = Field(alias="candidateArtifactId")
@@ -579,7 +579,7 @@ class RSIMemExtractionOfflineValidationProfile(BaseModel):
     validation_only: Literal[True] = Field(alias="validationOnly")
     production_activation_allowed: Literal[False] = Field(alias="productionActivationAllowed")
     validation_id: str = Field(alias="validationId")
-    slot_id: Literal["mem0-flat.semantic.extraction"] = Field(alias="slotId")
+    slot_id: Literal["static-writeback.semantic.extraction"] = Field(alias="slotId")
     parent_artifact_id: str = Field(alias="parentArtifactId")
     parent_artifact_digest: str = Field(alias="parentArtifactDigest")
     candidate_artifact_id: str = Field(alias="candidateArtifactId")

@@ -86,11 +86,11 @@ def test_malformed_patch_is_rejected() -> None:
     assert apply_policy_patch(AdaMemPolicy.root(), {"unknown": "field"}) is None
 
 
-def test_mem0_binding_changes_only_extraction_component() -> None:
+def test_static_writeback_binding_changes_only_extraction_component() -> None:
     root = AdaMemPolicy.root()
     binding = bind_to_static_writeback(root)
     assert binding.policy_version == root.version
-    assert binding.extraction_component.slot_id == "mem0-flat.semantic.extraction"
+    assert binding.extraction_component.slot_id == "static-writeback.semantic.extraction"
     assert binding.extraction_component.source_provenance == root.digest
     assert binding.binding.artifact_id == binding.extraction_component.artifact_id
     assert binding.extraction_policy_artifact.policy_version == root.version

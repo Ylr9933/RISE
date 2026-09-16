@@ -36,7 +36,7 @@ from rsimem.memory_systems.static_writeback import (
 
 
 EXPECTED_ROOT_COMPONENT_ID = (
-    "prompt-component.9058cc5994f5ee77da51e21131aa0198be48d148"
+    "prompt-component.60de7e13a45b8ae3b62f530db47e8bdf25ad10de"
 )
 
 
@@ -81,7 +81,7 @@ def _bound_policy(
     return fingerprint, policy
 
 
-def test_mem0_adapter_binds_root_and_independent_extraction_replacement() -> None:
+def test_static_prompt_adapter_binds_root_and_independent_extraction_replacement() -> None:
     adapter = StaticPromptAdapter()
     registry = PromptAdapterRegistry()
     registry.register(adapter)
@@ -114,7 +114,7 @@ def test_mem0_adapter_binds_root_and_independent_extraction_replacement() -> Non
     )
 
 
-def test_mem0_adapter_requires_registration_slot_and_actual_bound_template() -> None:
+def test_static_prompt_adapter_requires_registration_slot_and_actual_bound_template() -> None:
     adapter = StaticPromptAdapter()
     registry = PromptAdapterRegistry()
     with pytest.raises(KeyError, match="unregistered prompt slot"):
@@ -144,7 +144,7 @@ def test_mem0_adapter_requires_registration_slot_and_actual_bound_template() -> 
         adapter.bound_template(wrong_binding)
 
 
-def test_mem0_policy_rejects_unbound_or_mismatched_extraction_fingerprint() -> None:
+def test_static_semantic_policy_rejects_unbound_or_mismatched_extraction_fingerprint() -> None:
     adapter = StaticPromptAdapter()
     registry = PromptAdapterRegistry()
     registry.register(adapter)
@@ -165,7 +165,7 @@ def test_mem0_policy_rejects_unbound_or_mismatched_extraction_fingerprint() -> N
         )
 
 
-def test_mem0_adapter_exports_reloadable_exact_root_policy() -> None:
+def test_static_prompt_adapter_exports_reloadable_exact_root_policy() -> None:
     adapter = StaticPromptAdapter()
     root_component = adapter.root_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT_ID)
     root_policy = adapter.export_root_policy_artifact(
@@ -206,7 +206,7 @@ def test_mem0_adapter_exports_reloadable_exact_root_policy() -> None:
     assert fake_rendered == adapter.bound_template(fingerprint).template
 
 
-def test_mem0_adapter_binds_rich_child_without_changing_frozen_components() -> None:
+def test_static_prompt_adapter_binds_rich_child_without_changing_frozen_components() -> None:
     adapter = StaticPromptAdapter()
     root = adapter.export_root_policy_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT_ID)
     child = ExtractionPromptPolicyArtifact.create_child(
@@ -256,7 +256,7 @@ def test_mem0_adapter_binds_rich_child_without_changing_frozen_components() -> N
     )
 
 
-def test_mem0_root_durability_rule_cannot_be_replaced() -> None:
+def test_static_root_durability_rule_cannot_be_replaced() -> None:
     root = StaticPromptAdapter().export_root_policy_artifact(
         STATIC_WRITEBACK_EXTRACTION_SLOT_ID
     )
@@ -277,7 +277,7 @@ def test_mem0_root_durability_rule_cannot_be_replaced() -> None:
         )
 
 
-def test_mem0_active_child_renders_identically_after_store_restart(tmp_path) -> None:
+def test_static_child_renders_identically_after_store_restart(tmp_path) -> None:
     adapter = StaticPromptAdapter()
     root = adapter.export_root_policy_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT_ID)
     child = ExtractionPromptPolicyArtifact.create_child(
@@ -332,7 +332,7 @@ def test_mem0_active_child_renders_identically_after_store_restart(tmp_path) -> 
     )
 
 
-def test_mem0_policy_artifact_bridge_fails_closed_on_contract_drift() -> None:
+def test_static_semantic_policy_artifact_bridge_fails_closed_on_contract_drift() -> None:
     adapter = StaticPromptAdapter()
     root = adapter.export_root_policy_artifact(STATIC_WRITEBACK_EXTRACTION_SLOT_ID)
     wrong_slot = replace(
@@ -347,7 +347,7 @@ def test_mem0_policy_artifact_bridge_fails_closed_on_contract_drift() -> None:
         source_provenance="fixture-wrong-wrapper",
     )
 
-    with pytest.raises(KeyError, match="unknown Mem0-flat prompt slot"):
+    with pytest.raises(KeyError, match="unknown static writeback prompt slot"):
         adapter.export_root_policy_artifact("other.semantic.extraction")
     with pytest.raises(ValueError, match="runtime slot"):
         adapter.bind_policy_artifact(

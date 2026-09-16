@@ -190,7 +190,7 @@ def audit_smoke_trio(roots: Mapping[BaseMemoryCondition, Path]) -> dict[str, obj
         raise ValueError("NoMemory must disable semantic memory")
     if not isinstance(descriptors[BaseMemoryCondition.HERMES_NATIVE], Mapping) or descriptors[BaseMemoryCondition.HERMES_NATIVE].get("backend_id") != "hermes-native-semantic-v1":
         raise ValueError("HermesNative backend identity is invalid")
-    if not isinstance(descriptors[BaseMemoryCondition.MEM0_STATIC], Mapping) or descriptors[BaseMemoryCondition.MEM0_STATIC].get("backend_id") != "mem0-flat-hermes-v1":
+    if not isinstance(descriptors[BaseMemoryCondition.MEM0_STATIC], Mapping) or descriptors[BaseMemoryCondition.MEM0_STATIC].get("backend_id") != "static-writeback-hermes-v1":
         raise ValueError("Mem0Static backend identity is invalid")
     usage = {condition.value: _complete_usage(normalized[condition], manifests[condition]) for condition in HISTORICAL_BASE_MEMORY_CONDITIONS}
     return {

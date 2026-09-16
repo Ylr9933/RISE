@@ -187,13 +187,13 @@ def _manifest(extraction_id: str, extraction_digest: str) -> SemanticPolicyManif
         route="hermes-native-semantic",
         boundary="task-completed-v1",
         backend="hermes-native-semantic",
-        framework_version="mem0-flat-framework-v1",
+        framework_version="static-writeback-framework-v1",
         model_profile="fixture-model-v1",
         extraction_component_id=extraction_id,
         extraction_component_digest=extraction_digest,
-        update_component_id="mem0-flat.semantic.update.root-v1",
+        update_component_id="static-writeback.semantic.update.root-v1",
         update_component_digest="1" * 64,
-        retrieval_component_id="mem0-flat.semantic.retrieval.root-v1",
+        retrieval_component_id="static-writeback.semantic.retrieval.root-v1",
         retrieval_component_digest="2" * 64,
     )
 

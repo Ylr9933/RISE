@@ -1,4 +1,4 @@
-"""Bind one active adaptive artifact to the fixed Mem0-flat utility gate."""
+"""Bind one active adaptive artifact to the fixed static writeback utility gate."""
 
 from __future__ import annotations
 
@@ -60,25 +60,25 @@ TRUSTED_ADAPTIVE_PARAMETERS = (
     TrustedAdaptiveParameter(
         parameter_id=UTILITY_PARAMETER_IDS[UtilityTarget.GENERATION],
         name=AdaptiveParameterName.EXTRACTION_ACCEPT_THRESHOLD,
-        prompt_ref="mem0-flat.generation",
+        prompt_ref="static-writeback.generation",
         baseline_value=0.35,
     ),
     TrustedAdaptiveParameter(
         parameter_id=UTILITY_PARAMETER_IDS[UtilityTarget.INTERNAL_OPERATION],
         name=AdaptiveParameterName.INTERNAL_OPERATION_ACCEPT_THRESHOLD,
-        prompt_ref="mem0-flat.internal-operation",
+        prompt_ref="static-writeback.internal-operation",
         baseline_value=0.35,
     ),
     TrustedAdaptiveParameter(
         parameter_id=CONSOLIDATION_UPDATE_PARAMETER_ID,
         name=AdaptiveParameterName.CONSOLIDATION_UPDATE_THRESHOLD,
-        prompt_ref="mem0-flat.consolidation-update",
+        prompt_ref="static-writeback.consolidation-update",
         baseline_value=0.35,
     ),
     TrustedAdaptiveParameter(
         parameter_id=UTILITY_PARAMETER_IDS[UtilityTarget.RETRIEVAL],
         name=AdaptiveParameterName.RETRIEVAL_ACCEPT_THRESHOLD,
-        prompt_ref="mem0-flat.retrieval",
+        prompt_ref="static-writeback.retrieval",
         baseline_value=0.35,
     ),
 )

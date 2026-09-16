@@ -1524,7 +1524,7 @@ class PureExtractionSourceProjector:
             raise ValueError("pure extraction projection requires an ingestion result")
         trace = policy.operation_trace(ingestion.idempotency_key)
         if trace is None:
-            raise ValueError("pure extraction projection requires a Mem0-flat operation trace")
+            raise ValueError("pure extraction projection requires a static writeback operation trace")
         if not isinstance(visible_semantic_keys, tuple) or len(visible_semantic_keys) != len(set(visible_semantic_keys)):
             raise ValueError("visible extraction semantic keys must be a unique tuple")
         if fact_semantic_keys is None:

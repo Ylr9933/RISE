@@ -87,7 +87,7 @@ def _backend_descriptor(condition: BaseMemoryCondition) -> dict[str, object]:
             "surface_policy": surface_policy.payload(),
         }
     return {
-        "backend_id": "mem0-flat-hermes-v1", "semantic_memory_enabled": True,
+        "backend_id": "static-writeback-hermes-v1", "semantic_memory_enabled": True,
         "hermes_memory_writer": False, "rsimem_mode": "native+ledger",
         "semantic_writeback_mode": "static", "persistence_variant": "with_persistence",
         "surface_policy": surface_policy.payload(),

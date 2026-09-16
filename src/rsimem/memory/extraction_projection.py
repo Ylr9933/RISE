@@ -1,4 +1,4 @@
-"""Project real Mem0-flat compilation results into extraction feedback evidence."""
+"""Project real static writeback compilation results into extraction feedback evidence."""
 
 from __future__ import annotations
 
@@ -933,7 +933,7 @@ class StaticExtractionSourceProjector:
             raise ValueError("extraction projection requires an ingestion result")
         trace = policy.operation_trace(ingestion.idempotency_key)
         if trace is None:
-            raise ValueError("extraction projection requires a Mem0-flat operation trace")
+            raise ValueError("extraction projection requires a static writeback operation trace")
         contract = self.registry.resolver(family_id).contract
         allowed_keys = set(contract.opportunity.memory_scope_keys)
         available_keys = tuple(available_semantic_keys)

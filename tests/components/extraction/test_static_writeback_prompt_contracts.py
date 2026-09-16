@@ -36,9 +36,9 @@ def test_catalog_uses_one_prompt_contract_and_pinned_membase_provenance() -> Non
     assert len(catalog) == 3
     assert len({item.artifact.prompt_id for item in catalog}) == 3
     assert {item.artifact.prompt_id for item in catalog} == {
-        "mem0-flat.fact-extraction",
-        "mem0-flat.internal-operation",
-        "mem0-flat.semantic-retrieval-scorer",
+        "static-writeback.fact-extraction",
+        "static-writeback.internal-operation",
+        "static-writeback.semantic-retrieval-scorer",
     }
     for prompt in catalog:
         artifact = prompt.artifact
@@ -142,7 +142,7 @@ def test_policy_v2_prompts_preserve_v1_contract_and_narrow_memory_ownership() ->
     fact = POLICY_FACT_EXTRACTION_PROMPT
     operation = POLICY_INTERNAL_OPERATION_PROMPT
     assert fact.artifact.version == operation.artifact.version == "v2"
-    assert fact.artifact.policy_version == operation.artifact.policy_version == "mem0-flat-v2"
+    assert fact.artifact.policy_version == operation.artifact.policy_version == "static-writeback-v2"
     assert fact.artifact.input_schema == FACT_EXTRACTION_PROMPT.artifact.input_schema
     assert operation.artifact.output_schema == INTERNAL_OPERATION_PROMPT.artifact.output_schema
     lowered = fact.template.lower()

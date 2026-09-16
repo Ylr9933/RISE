@@ -1,4 +1,4 @@
-"""Frozen utility gate for Mem0-flat generation, operations, and retrieval."""
+"""Frozen utility gate for static writeback generation, operations, and retrieval."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from ...memory.utility import (
 )
 
 
-FROZEN_UTILITY_GATE_VERSION = "mem0-flat-static-utility-gate-v1"
+FROZEN_UTILITY_GATE_VERSION = "static-writeback-utility-gate-v1"
 
 
 def _digest(value: object) -> str:

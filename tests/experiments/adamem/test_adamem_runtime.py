@@ -306,7 +306,7 @@ def test_suffix_materialization_does_not_require_process_local_history_anchor() 
     assert suffix["episodes"][0]["history_load_anchor"] == ""
 
 
-def test_no_update_retains_mem0_root_binding(tmp_path: Path) -> None:
+def test_no_update_retains_static_root_binding(tmp_path: Path) -> None:
     split = split_family_manifest(_source(), cutover_label="learn-a")
     parent = AdaMemPolicy.root()
     result = update_policy(
@@ -326,7 +326,7 @@ def test_run_manifest_allows_only_condition_identity_differences(tmp_path: Path)
         "source_sequence_digest": "a" * 64, "split_id": "split", "base_model": "gpt-5.6-luna",
         "meta_agent_model": "gpt-5.6-luna", "temperature": 0.0, "update_budget": 1,
         "policy_update_space": "versioned_semantic_extraction_policy_only",
-        "mem0_backend": "mem0-flat-hermes-v1", "past_bin_digest": "b" * 64,
+        "mem0_backend": "static-writeback-hermes-v1", "past_bin_digest": "b" * 64,
         "config_digest": "c" * 64, "registry_digest": "d" * 64, "port_offset": 1000,
     }
     left = tmp_path / "left.json"; right = tmp_path / "right.json"

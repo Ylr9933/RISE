@@ -656,7 +656,7 @@ class StaticSemanticBoundaryResult:
 
 
 class StaticSemanticWritebackRuntime:
-    """Execute fixed Mem0-flat semantic writeback inside one isolated PAST home."""
+    """Execute fixed static writeback semantic writeback inside one isolated PAST home."""
 
     def __init__(
         self,

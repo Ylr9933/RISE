@@ -1,4 +1,4 @@
-"""Mem0-flat binding for the host-neutral semantic extraction prompt slot."""
+"""static writeback binding for the host-neutral semantic extraction prompt slot."""
 
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ from .prompts import (
 )
 
 
-STATIC_WRITEBACK_PROMPT_ADAPTER_ID = "mem0-flat-prompt-adapter-v1"
-STATIC_WRITEBACK_EXTRACTION_SLOT_ID = "mem0-flat.semantic.extraction"
+STATIC_WRITEBACK_PROMPT_ADAPTER_ID = "static-writeback-prompt-adapter-v1"
+STATIC_WRITEBACK_EXTRACTION_SLOT_ID = "static-writeback.semantic.extraction"
 STATIC_WRITEBACK_EXTRACTION_MAX_BODY_CHARS = 8_000
 STATIC_WRITEBACK_EXTRACTION_ROOT_POLICY_VERSION = "root-v1"
 STATIC_WRITEBACK_EXTRACTION_ROOT_SOURCE = "pinned-membase-mem0-root"
@@ -70,7 +70,7 @@ _ROOT_RULES = (
 def _root_policy_spec() -> ExtractionPolicySpec:
     lines = tuple(POLICY_FACT_EXTRACTION_ROOT_BODY.splitlines())
     if len(lines) != len(_ROOT_RULES):
-        raise ValueError("Mem0-flat root extraction policy shape changed")
+        raise ValueError("static writeback root extraction policy shape changed")
     return ExtractionPolicySpec(tuple(
         ExtractionPolicyRule(rule_id, text, protected=protected)
         for (rule_id, protected), text in zip(_ROOT_RULES, lines, strict=True)
@@ -114,7 +114,7 @@ class StaticPromptAdapter(MemoryPromptAdapter):
     ) -> PromptBindingFingerprint:
         self._require_slot(slot_id)
         if not isinstance(artifact, ExtractionPromptPolicyArtifact):
-            raise TypeError("Mem0-flat extraction policy artifact has the wrong type")
+            raise TypeError("static writeback extraction policy artifact has the wrong type")
         component = artifact.to_prompt_component(STATIC_WRITEBACK_EXTRACTION_SLOT)
         return self.bind(slot_id, component)
 
@@ -125,13 +125,13 @@ class StaticPromptAdapter(MemoryPromptAdapter):
     ) -> None:
         self._require_slot(slot_id)
         if artifact.slot_id != slot_id:
-            raise ValueError("Mem0-flat prompt artifact belongs to another slot")
+            raise ValueError("static writeback prompt artifact belongs to another slot")
         if artifact.owner_adapter_id != self.adapter_id:
-            raise ValueError("Mem0-flat prompt artifact owner differs")
+            raise ValueError("static writeback prompt artifact owner differs")
         if artifact.slot_contract_digest != STATIC_WRITEBACK_EXTRACTION_SLOT.contract_digest:
-            raise ValueError("Mem0-flat prompt artifact contract differs")
+            raise ValueError("static writeback prompt artifact contract differs")
         if len(artifact.policy_body) > STATIC_WRITEBACK_EXTRACTION_MAX_BODY_CHARS:
-            raise ValueError("Mem0-flat extraction policy body is oversized")
+            raise ValueError("static writeback extraction policy body is oversized")
         compile_policy_fact_extraction_template(artifact.policy_body)
 
     def bind(
@@ -173,12 +173,12 @@ class StaticPromptAdapter(MemoryPromptAdapter):
         try:
             template = self._templates[fingerprint.binding_id]
         except KeyError as exc:
-            raise KeyError("Mem0-flat prompt binding is not active") from exc
+            raise KeyError("static writeback prompt binding is not active") from exc
         if template.artifact.template_digest != fingerprint.rendered_template_digest:
-            raise ValueError("Mem0-flat bound template fingerprint differs")
+            raise ValueError("static writeback bound template fingerprint differs")
         return template
 
     @staticmethod
     def _require_slot(slot_id: str) -> None:
         if slot_id != STATIC_WRITEBACK_EXTRACTION_SLOT_ID:
-            raise KeyError(f"unknown Mem0-flat prompt slot: {slot_id}")
+            raise KeyError(f"unknown static writeback prompt slot: {slot_id}")

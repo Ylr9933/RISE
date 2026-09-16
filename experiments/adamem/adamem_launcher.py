@@ -293,8 +293,8 @@ def run_trajectory(
         "temperature": temperature,
         "update_budget": update_budget,
         "policy_update_space": "versioned_semantic_extraction_policy_only",
-        "mem0_backend": "hermes-native-semantic-v1" if native_hermes else "mem0-flat-hermes-v1",
-        "method_id": "hermes-native" if native_hermes else "mem0-flat",
+        "mem0_backend": "hermes-native-semantic-v1" if native_hermes else "static-writeback-hermes-v1",
+        "method_id": "hermes-native" if native_hermes else "static-writeback",
         "declared_persistence_surfaces": list(declared_surfaces),
         "declared_persistence_surfaces_complete": declared_surfaces_complete,
         "declared_surface_is_semantic_only": declared_surfaces == ("memory",),
@@ -433,7 +433,7 @@ def run_trajectory(
     policy_updated = receipt.outcome == "updated"
     if not policy_updated and not native_hermes:
         _write_json(run_root / "policy_binding.json", {
-            "binding_source": "mem0-flat-root",
+            "binding_source": "static-writeback-root",
             "policy_version": "root-v1",
             "adamem_policy_applied": False,
             "reason_code": receipt.reason_code,

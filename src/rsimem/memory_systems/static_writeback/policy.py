@@ -1,4 +1,4 @@
-"""Mem0-flat semantic construction over fixed Hermes semantic storage."""
+"""static writeback semantic construction over fixed Hermes semantic storage."""
 
 from __future__ import annotations
 
@@ -411,7 +411,7 @@ class _RejectedDecision(Exception):
 
 
 class StaticSemanticPolicy(SemanticMemoryPolicy):
-    """Two-prompt Mem0-flat policy with deterministic trusted projections."""
+    """Two-prompt static writeback policy with deterministic trusted projections."""
 
     def __init__(
         self,
@@ -422,7 +422,7 @@ class StaticSemanticPolicy(SemanticMemoryPolicy):
         operation_prompt: PromptTemplate = POLICY_INTERNAL_OPERATION_PROMPT,
         policy_version: str | None = None,
         descriptor_policy_version: str | None = None,
-        framework_version: str = "mem0-flat-framework-v1",
+        framework_version: str = "static-writeback-framework-v1",
         feature_schema_version: str = "semantic-fact-features-v1",
         operation_recorder: AtomicOperationRecorder | None = None,
         utility_gate: FrozenUtilityGate | None = None,
@@ -483,7 +483,7 @@ class StaticSemanticPolicy(SemanticMemoryPolicy):
         if descriptor_policy_version is not None:
             bound_policy_version = descriptor_policy_version
         self._descriptor = SemanticPolicyDescriptor(
-            provider="mem0_flat",
+            provider="static_writeback",
             policy_version=bound_policy_version,
             framework_version=framework_version,
             prompt_version=(

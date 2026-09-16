@@ -1,4 +1,4 @@
-"""Mem0-flat/Hermes evidence adapter for host-neutral extraction validation."""
+"""static writeback/Hermes evidence adapter for host-neutral extraction validation."""
 
 from __future__ import annotations
 

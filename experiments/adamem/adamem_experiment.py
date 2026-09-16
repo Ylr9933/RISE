@@ -142,7 +142,7 @@ class AdaMemComparisonManifest:
         *, family_id: str, train_sequence_id: str, n_plus_one_sequence_id: str,
         fixture_digest: str, base_model: str, meta_agent_model: str,
         token_budget: int, update_budget: int, replicate_count: int = 1,
-        temperature: float = 0.0, mem0_backend: str = "mem0-flat-hermes-v1",
+        temperature: float = 0.0, mem0_backend: str = "static-writeback-hermes-v1",
     ) -> "AdaMemComparisonManifest":
         if type(replicate_count) is not int or replicate_count < 1:
             raise ValueError("AdaMem replicate count must be positive")

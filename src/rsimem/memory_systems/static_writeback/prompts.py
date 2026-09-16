@@ -468,11 +468,11 @@ def _prompt(
 def build_prompt_catalog(
     *,
     model_profile: str = "semantic-ingestion-default-v1",
-    policy_version: str = "mem0-flat-v1",
+    policy_version: str = "static-writeback-v1",
 ) -> tuple[PromptTemplate, ...]:
     return (
         _prompt(
-            "mem0-flat.fact-extraction",
+            "static-writeback.fact-extraction",
             _FACT_EXTRACTION_TEMPLATE,
             FACT_EXTRACTION_INPUT_SCHEMA,
             FACT_EXTRACTION_OUTPUT_SCHEMA,
@@ -486,7 +486,7 @@ def build_prompt_catalog(
             ),
         ),
         _prompt(
-            "mem0-flat.internal-operation",
+            "static-writeback.internal-operation",
             _INTERNAL_OPERATION_TEMPLATE,
             INTERNAL_OPERATION_INPUT_SCHEMA,
             INTERNAL_OPERATION_OUTPUT_SCHEMA,
@@ -495,7 +495,7 @@ def build_prompt_catalog(
             policy_version=policy_version,
         ),
         _prompt(
-            "mem0-flat.semantic-retrieval-scorer",
+            "static-writeback.semantic-retrieval-scorer",
             _RETRIEVAL_SCORER_TEMPLATE,
             RETRIEVAL_SCORER_INPUT_SCHEMA,
             RETRIEVAL_SCORER_OUTPUT_SCHEMA,
@@ -564,11 +564,11 @@ $related_memories
 def build_policy_prompt_catalog(
     *,
     model_profile: str = "semantic-ingestion-default-v1",
-    policy_version: str = "mem0-flat-v2",
+    policy_version: str = "static-writeback-v2",
 ) -> tuple[PromptTemplate, PromptTemplate]:
     return (
         _prompt(
-            "mem0-flat.fact-extraction",
+            "static-writeback.fact-extraction",
             _POLICY_FACT_EXTRACTION_TEMPLATE,
             FACT_EXTRACTION_INPUT_SCHEMA,
             FACT_EXTRACTION_OUTPUT_SCHEMA,
@@ -584,7 +584,7 @@ def build_policy_prompt_catalog(
             ),
         ),
         _prompt(
-            "mem0-flat.internal-operation",
+            "static-writeback.internal-operation",
             _POLICY_INTERNAL_OPERATION_TEMPLATE,
             INTERNAL_OPERATION_INPUT_SCHEMA,
             INTERNAL_OPERATION_OUTPUT_SCHEMA,

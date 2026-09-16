@@ -16,7 +16,7 @@ def _run(root: Path, condition: BaseMemoryCondition) -> None:
     backend = {
         BaseMemoryCondition.NO_MEMORY: {"backend_id": "none-v1", "semantic_memory_enabled": False},
         BaseMemoryCondition.HERMES_NATIVE: {"backend_id": "hermes-native-semantic-v1", "semantic_memory_enabled": True},
-        BaseMemoryCondition.MEM0_STATIC: {"backend_id": "mem0-flat-hermes-v1", "semantic_memory_enabled": True},
+        BaseMemoryCondition.MEM0_STATIC: {"backend_id": "static-writeback-hermes-v1", "semantic_memory_enabled": True},
     }[condition]
     manifest = {"manifest_id": condition.value, "runs": [], "sequence_digest": condition.value, "run_id": condition.value, "condition": condition.value, "backend": backend, "port_offset": 1, "state_directory": condition.value + "-state", "trace_directory": "trace", "artifact_directory": condition.value + "-artifacts", "hermes_home_directory": condition.value + "-home", "base_model": "gpt-5.6-luna", "source_sequence_digest": "a" * 64, "fixture_digest": "b" * 64, "temperature": 0.0, "token_budget": 1, "config_digest": "c" * 64, "registry_digest": "d" * 64}
     (root / "run_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")

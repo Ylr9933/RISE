@@ -22,7 +22,7 @@ class MemorySystemCapability:
 
 
 STATIC_WRITEBACK_CAPABILITY = MemorySystemCapability(
-    "mem0_flat", (MemoryKind.SEMANTIC,)
+    "static_writeback", (MemoryKind.SEMANTIC,)
 )
 HERMES_NATIVE_CAPABILITY = MemorySystemCapability(
     "hermes_native", (

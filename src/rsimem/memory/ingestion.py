@@ -819,14 +819,14 @@ def static_writeback_policy(
         SemanticPolicyDecision,
     ],
     *,
-    policy_version: str = "mem0-flat-v0",
-    framework_version: str = "mem0-flat-contract-v1",
+    policy_version: str = "static-writeback-v0",
+    framework_version: str = "static-writeback-contract-v1",
     prompt_version: str = "unbound-v0",
     feature_schema_version: str = "semantic-features-v0",
 ) -> BoundSemanticPolicy:
     return BoundSemanticPolicy(
         SemanticPolicyDescriptor(
-            provider="mem0_flat",
+            provider="static_writeback",
             policy_version=policy_version,
             framework_version=framework_version,
             prompt_version=prompt_version,

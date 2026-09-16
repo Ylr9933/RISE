@@ -38,7 +38,7 @@ def _context() -> OperationContext:
         "episode-attribution",
         "session-attribution",
         "task-attribution",
-        "mem0-flat-v2",
+        "static-writeback-v2",
         "prompt-v2",
         "framework-v1",
     )

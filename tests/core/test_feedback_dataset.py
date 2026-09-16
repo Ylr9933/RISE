@@ -42,7 +42,7 @@ from rsimem.memory.utility import STATIC_UTILITY_FEATURE_SCHEMA
 
 
 PRIVATE_MEMORY = "The private user prefers a four-column TSV."
-POLICY_VERSION = "mem0-flat.utility.fixture"
+POLICY_VERSION = "static-writeback.utility.fixture"
 FEATURE_SCHEMA = STATIC_UTILITY_FEATURE_SCHEMA
 
 

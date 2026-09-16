@@ -226,10 +226,10 @@ def _write_static_utility_evidence(
             backend="hermes-native-semantic",
             kind=MemoryKind.SEMANTIC,
         ),
-        policy_provider="mem0_flat",
-        policy_version="mem0-flat.utility.fixture",
-        framework_version="mem0-flat-framework-v1",
-        prompt_version="mem0-flat-prompts-v1",
+        policy_provider="static_writeback",
+        policy_version="static-writeback.utility.fixture",
+        framework_version="static-writeback-framework-v1",
+        prompt_version="static-writeback-prompts-v1",
         feature_schema_version="semantic-static-utility-features-v1",
         operations=(operation,),
         source_digest="b" * 64,
@@ -239,7 +239,7 @@ def _write_static_utility_evidence(
     )
     evidence = {
         "schema_version": 1,
-        "gate_version": "mem0-flat-static-utility-gate-v1",
+        "gate_version": "static-writeback-utility-gate-v1",
         "gate_digest": gate_digest,
         "feature_schema": "semantic-static-utility-features-v1",
         "request_id": request.idempotency_key,
@@ -496,7 +496,7 @@ def test_static_utility_evidence_joins_ingestion_and_audits_frozen_policy(
         "targets": {"generation": 1},
         "dispositions": {"accept": 1},
         "gateDigests": ["a" * 64],
-        "gateVersions": ["mem0-flat-static-utility-gate-v1"],
+        "gateVersions": ["static-writeback-utility-gate-v1"],
         "featureSchemas": ["semantic-static-utility-features-v1"],
         "policyVersions": ["semantic-static-utility-policy-v1"],
     }

@@ -71,7 +71,7 @@ class SemanticWritebackLoopResult:
 
 
 class SemanticWritebackLoop:
-    """Run Mem0-flat planning then validated transaction execution."""
+    """Run static writeback planning then validated transaction execution."""
 
     def __init__(
         self,

@@ -62,14 +62,14 @@ class UtilityTarget(StrEnum):
 
 
 UTILITY_PARAMETER_IDS = {
-    UtilityTarget.GENERATION: "parameter.mem0.extraction_accept_threshold",
+    UtilityTarget.GENERATION: "parameter.static-writeback.extraction_accept_threshold",
     UtilityTarget.INTERNAL_OPERATION: (
-        "parameter.mem0.internal_operation_accept_threshold"
+        "parameter.static-writeback.internal_operation_accept_threshold"
     ),
-    UtilityTarget.RETRIEVAL: "parameter.mem0.retrieval_accept_threshold",
+    UtilityTarget.RETRIEVAL: "parameter.static-writeback.retrieval_accept_threshold",
 }
 CONSOLIDATION_UPDATE_PARAMETER_ID = (
-    "parameter.mem0.consolidation_update_threshold"
+    "parameter.static-writeback.consolidation_update_threshold"
 )
 
 

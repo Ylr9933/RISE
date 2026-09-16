@@ -69,7 +69,7 @@ def test_hook_event_has_stable_content_free_identity() -> None:
         decision=MemoryHookDecision.OBSERVED,
         result_code="retrieval_miss",
         provenance_digest=provenance,
-        surface_policy_id="mem0-semantic-v1",
+        surface_policy_id="static-writeback-semantic-v1",
     )
     payload = event.payload()
     assert payload["event_id"] == event.event_id
@@ -83,7 +83,7 @@ def test_hook_event_rejects_non_digest_provenance() -> None:
             run_id="run.test", episode_id="episode.test", session_id="session.test",
             task_id="task.test", memory_type="semantic", hook_point="outcome",
             operation="outcome", decision="observed", result_code="task_completed",
-            provenance_digest="not-a-digest", surface_policy_id="mem0-semantic-v1",
+            provenance_digest="not-a-digest", surface_policy_id="static-writeback-semantic-v1",
         )
 
 
@@ -92,7 +92,7 @@ def test_hook_event_bridges_to_and_from_process_evidence_without_content() -> No
         kind=ProcessEventKind.RETRIEVAL,
         status=ProcessEventStatus.SUCCESS,
         run_id="run.bridge",
-        variant="mem0",
+        variant="static_writeback",
         trace_id="trace.bridge",
         episode_id="episode.bridge",
         session_id="session.bridge",
@@ -108,10 +108,10 @@ def test_hook_event_bridges_to_and_from_process_evidence_without_content() -> No
         hook_point=MemoryHookPoint.RETRIEVAL,
         operation="memory_search",
         result_code="retrieval_hit",
-        surface_policy_id="mem0-semantic-v1",
+        surface_policy_id="static-writeback-semantic-v1",
     )
     projected = hook.to_process_event(
-        variant="mem0",
+        variant="static_writeback",
         trace_id="trace.bridge.hook",
         host_event_id="host.bridge.hook",
         source_revision="revision.bridge",

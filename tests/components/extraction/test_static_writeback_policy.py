@@ -626,7 +626,7 @@ def test_completion_timeout_becomes_structured_failure(tmp_path) -> None:
     assert "SENTINEL" not in repr(result.observer_evidence())
 
 
-def test_operation_observer_failure_does_not_change_mem0_policy_result(tmp_path) -> None:
+def test_operation_observer_failure_does_not_change_static_writeback_policy_result(tmp_path) -> None:
     class FailingSink:
         def append(self, event):
             del event

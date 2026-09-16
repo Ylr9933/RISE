@@ -56,7 +56,7 @@ def extraction_activation_fixture(
         route="hermes-native-semantic",
         boundary="task-completed-v1",
         backend="hermes-native-semantic",
-        framework_version="mem0-flat-framework-v1",
+        framework_version="static-writeback-framework-v1",
         model_profile=model_profile,
         extraction_component_id=component_artifact_id,
         extraction_component_digest=component_artifact_digest,
@@ -81,11 +81,11 @@ def extraction_activation_fixture(
         component_artifact_id=component_artifact_id,
         component_body_digest=component_artifact_digest,
         binding_id=binding_id,
-        adapter_id="mem0-flat-prompt-adapter-v1",
+        adapter_id="static-writeback-prompt-adapter-v1",
         slot_id=(
             policy_artifact.slot_id
             if policy_artifact is not None
-            else "mem0-flat.semantic.extraction"
+            else "static-writeback.semantic.extraction"
         ),
         slot_contract_digest=(
             policy_artifact.slot_contract_digest

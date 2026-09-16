@@ -294,8 +294,8 @@ def reference_component_capabilities() -> ComponentCapabilityRegistry:
                 False, True, "observation_only_policy_hook_unavailable",
             ))
     return ComponentCapabilityRegistry((
-        ComponentCapability("mem0-flat-hermes-v1", "mem0-flat", MemoryComponent.EXTRACTION, MemoryKind.SEMANTIC, (ComponentOperation.FORM_CANDIDATE,), True, True),
-        ComponentCapability("mem0-flat-hermes-v1", "mem0-flat", MemoryComponent.PERSISTENCE, MemoryKind.SEMANTIC, semantic_ops, True, True),
+        ComponentCapability("static-writeback-hermes-v1", "static-writeback", MemoryComponent.EXTRACTION, MemoryKind.SEMANTIC, (ComponentOperation.FORM_CANDIDATE,), True, True),
+        ComponentCapability("static-writeback-hermes-v1", "static-writeback", MemoryComponent.PERSISTENCE, MemoryKind.SEMANTIC, semantic_ops, True, True),
         # Hermes' native background review has an independently bound policy
         # prompt and immutable binding receipt. Its native memory tool remains
         # the sole writer; persistence is intentionally not policy-controlled.

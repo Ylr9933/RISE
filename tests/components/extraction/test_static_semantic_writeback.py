@@ -321,12 +321,12 @@ def test_explicit_adaptive_runtime_rejects_empty_store_before_model_call(
     client = _client()
     store = JsonAdaptivePolicyStore(
         tmp_path / "adaptive-policies.json",
-        trusted_root_policy_versions=("mem0-flat.parent-v1",),
+        trusted_root_policy_versions=("static-writeback.parent-v1",),
     )
     parameter = TrustedAdaptiveParameter(
         parameter_id="parameter.retrieval",
         name=AdaptiveParameterName.RETRIEVAL_ACCEPT_THRESHOLD,
-        prompt_ref="mem0-flat.retrieval",
+        prompt_ref="static-writeback.retrieval",
         baseline_value=0.35,
     )
     with pytest.raises(ValueError, match="requires an active policy"):
