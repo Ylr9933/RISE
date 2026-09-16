@@ -706,3 +706,44 @@ cd <repo>/benchmarks/past-bench          # ← 必须从基准根跑：bootstrap
 2. **解读 trace 要按 `usage_purpose` 拆**：agent 自己会发起记忆复盘调用
    （`usage_component=memory_controller`、`usage_purpose=background_review`），
    **与 `rsimem_mode` 无关**，但计入耗时与 token。
+
+---
+
+## R7｜⚠️ **API pilot 必须在 low 档下重跑**（在铺开之前）
+
+**为什么必须重跑**：已完成的 pilot
+（`outputs/api_throughput_price_pilot_20260916_778f12a/pilot_summary.md`）是在 **`medium`** 档下跑的
+——它的输出根引用 `778f12a`，而 `reasoning_effort = low` 是之后才落地的（`30eb8de`）。
+按 **R2** 的纪律，**medium 时代的数据作废、不得与 low 合并**，所以那份 key 排名**不可用于选路**。
+
+**尤其是**：cheap 臂出现 **7 次 HTTP 503**。这很可能正是"长推理流把连接拖垮"——而 low 会改变这个行为，
+所以三家的**相对排名可能变**。旁证：审计方在 low 档下实测 cheap key 单族约 **1080s（≈18 分钟）**，
+而该 pilot 的 cheap 臂在 medium 下是 **3631s** ⇒ **low 比 medium 快约 3.4 倍**。
+
+**做什么**：
+1. 用**同一个 pilot 驱动**，在**当前 HEAD**（含 low 默认）上重跑；
+2. 三臂并行、**隔离 key / port / trace**（沿用上次的方法，那部分是对的）；
+3. **必须用新的 output root**（如 `outputs/api_throughput_price_pilot_<date>_low/`）。
+   旧的那份**保留为 medium-era provenance，不得合并**；
+4. 在 summary 里**写明 HEAD 与 `reasoning_effort`**——这次的教训就是"数据跑在哪个配置上"没写清楚。
+
+**先确认一件事**：stable（贵）那臂出现过 **`403 insufficient balance`**。
+**重跑前先确认该 key 的余额**，否则会把"余额耗尽"误读成"慢/不稳"。
+
+**预期**：low 档下单臂约 **18 分钟**，三臂并行**整轮 < 30 分钟**。
+若某臂显著慢于这个量级，**那本身就是结论**（说明该路由承受不住真实负载）。
+
+**判据（每臂都要报）**：wall / `sum(model_call_usage.duration_ms)` / tokens / provider_calls /
+retries / **wall − model（非模型耗时）** / HTTP 错误分布；
+最后给出"**选哪个 key** + 单族单价与墙钟"的建议。
+
+**上一版 pilot 的读数（medium-era，仅作对照、不可用于决策）**：
+
+| 臂 | 墙钟 | 模型时间 | 非模型 | 错误 |
+| --- | --- | --- | --- | --- |
+| cheap | 3631.3s | 3544.9s | 86.4s | 7× HTTP 503 |
+| stable（贵） | 1675.6s | 1605.1s | 70.5s | 1× 403 insufficient balance |
+| Tu-zi | 2421.2s | 2339.3s | 82.0s | 1× ReadTimeout |
+
+（三者都各有 1–3 个 usage-incomplete episode。）
+**附带确认**：非模型开销每臂仅 70–86 秒 ⇒ "沙箱/setup 很慢"已被两份独立数据否定。
