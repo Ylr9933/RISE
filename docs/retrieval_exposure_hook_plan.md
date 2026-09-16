@@ -255,3 +255,32 @@ raise ValueError("thin component is observation-only; policy update is fail-clos
 **⇒ 结论：方案 A 只隔离了一半。** 代码靠 `PYTHONPATH` 隔离，**但 venv 是共享的**，
 而 worktree 的自动 bootstrap 会把它抢走。彻底解法是**每个 worktree 一个 venv**（那正是
 `RSIMem-w2-v3/.venv` 那个空目录原本的用途）。
+
+---
+
+## 第 3 步接线前必须分清：**5 个点不是同一类**（第 8 轮实测）
+
+读了 `hermes_integration.py:368-445` 后确认，5 个点分两类，**用错策略就会做出"只改证据、不改行为"的假接线**：
+
+### A 类：真有候选列表 ⇒ 用 `retrieval` 的 top-k（**会真正改变行为**）
+
+| 点 | 宿主 | 说明 |
+| --- | --- | --- |
+| `:441` | `_record_native_surface` | `episodic_ids` 由 `view.episodic` 派生，`content_chars` 也由同一列表算 ⇒ **在派生之前截断列表**，证据与注入同时改变；存储侧本来就有 bm25 排序，top-k 前缀是正当策略 |
+| `:772` | `search_messages`（agent 侧鸭子类型方法） | 真正的检索入口；**没有我们的调用方可传参** ⇒ 必须读进程级 holder |
+| `:1014` | `_record_native_skills` | 同 `:441` 的形状（`all_ids` 由候选列表派生） |
+
+### B 类：整块注入、没有"排序候选"⇒ 该用 `exposure` 的**预算**，不是 top-k
+
+| 点 | 宿主 | 说明 |
+| --- | --- | --- |
+| `:400` | `_record_native_surface`（semantic） | `artifact_ids` 是**由索引合成的证据 id**，`content_chars` 是整块的字符数；**截断 id 不会改变注入内容** ⇒ 在这里套 top-k 只会得到"证据说截断了、实际全量注入了"的假接线。真正可做的是**内容预算**（`exposure.max_context_chars`），且必须作用在**内容装配处**（`_native_semantic(home)` 的产物被使用的下游），不是在这个证据点 |
+| `:612` | `_record_native_prompt_memory` | 待读，形状可能同 B 类 |
+
+**⇒ 第 3 步的正确做法**：
+- A 类三处：在**候选列表被用于派生 id/字符数之前**应用 `retrieval`（`top_k_*`），恒等时逐字不变；
+- B 类：把 `exposure` 的预算接到**内容装配处**；若那一处不在本文件内，就先只做 A 类，
+  并把 B 类作为**显式的未完成项**报出来，**不假装已接**。
+
+**恒等不变式的落实**：A 类用 `truncate_candidates(ids, top_k=None)` ⇒ 返回原序列；
+`tuple(view.episodic)[:None]` ⇒ 整个元组 ⇒ 派生的 id 与 `content_chars` **逐字相同**。
