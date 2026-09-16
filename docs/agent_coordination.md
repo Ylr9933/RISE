@@ -613,3 +613,78 @@ TMPDIR="$PWD/.tmp_pytest" .venv/bin/python -m pytest -q -p no:cacheprovider
 | 2026-09-16 24:02 | 审计方 | ✅ **工作树已回到 clean（`9c00779`）⇒ 主线现在可以冻结 clean-revision manifest 进入 W2。** 本次提交顺带恢复了另一件事：`docs/agent_coordination.md` 的 v3 派单改写与我此前多轮 Log **一直未提交**，现已一并冻结（103 行）。**全量 pytest 实测 `938 passed / 1 failed`**（923 → +15 新测试）；唯一失败即上面那条 venv 环境性失败，**与本次改动无因果**；`compileall`、`git diff --check` 干净。**审计方后续动作**：转 W10（τ²-Bench D2 可行性）。已核实 `Recuris/third_party/tau2/{setup.sh, recuris.patch(901 行), upstream.commit}` 齐备，但有**两条约束须先解决**：①clone/install 必须落在 workspace 内，且**不得装进共享 `.venv`**——那会改 `pipFreezeDigest` 从而打挂 `test_baseline.py` 的 pip-freeze 断言，必须用独立 venv；②W7c 未做之前 W9 无法开机。 |
 | 2026-09-16 | 主线实验方（隔离 worktree `w2-retrieval-exposure`） | **W0/W1 状态复核：** `a10e95a` clean freeze、W1a 配对协议和 W1b policy scoping 修复均已在当前祖先历史；W1b focused 回归通过。完成 W7c/P3 补强：`--feedback-channels` 及通道 provenance 贯穿 update result、receipt、run/batch/attempt manifest 和 request；加入 add-one/leave-one-out 矩阵驱动；batch 启动捕获 `observed_code_revision`，formal aggregate 对声明/实时 revision 不一致 fail-closed。验证：focused **57 passed**，全量 **948 passed**，`compileall` 与 `git diff --check` 通过。provider run 未启动；主工作树审计方未提交改动未触碰。 |
 | 2026-09-16 | 主线实验方（v4 复核） | `git fetch --prune origin` 成功；主工作区当前 HEAD 为 `3c95e12`（`1d4e848` 在祖先历史中），`RSIMem-w2` 已合并该主线且 P2/P3 在 `9edd73d`。P1：按规定 `PYTHONPATH` 前缀验证 `rsimem`、`past_bench`、`run_agent` 均从 `RSIMem-w2` 解析，`test_matching_baseline_identity_passes` 通过。P2/P3：focused **28 passed**，矩阵 CLI 生成 2 add-one + 2 leave-one-out arms；此前全量回归 **958 passed**，`compileall` / `git diff --check` 通过。未改动审计方保护区域的主工作树。 |
+
+
+---
+
+# 派单 v5（2026-09-16 晚，用户定调：实验由主线跑，审计方做代码）
+
+**分工**：主线 = 跑实验（下述三行）；审计方 = 代码（插桩透明性论证 ✅、
+`CampaignLedger` 进行中、之后 retrieval/exposure hook）。Recuris / MemQ 等这三件做完再一起讨论。
+
+## R1｜三行 × 26 family × 3 replicate（★ 长作业，约 3 天机时）
+
+| 行 | 含义 | 配对？ |
+| --- | --- | --- |
+| `AllMemoryOff` | no memory | **不需要**（它本身就是无持久化） |
+| `HermesNative` | hermes memory | **需要** `--compare-no-persistence`（为 `AblationLift`） |
+| `HermesNative + AdaMem` | 主表 L2 行 | **需要**配对 |
+
+⚠️ **先量再跑**：先用下面的形状**完整跑完一个族 + 一个 replicate 并计时**，按实测单价外推再决定批次。
+**不要用旧数字排期。**
+
+## R2｜⚠️⚠️ 成本：旧估计错了约 100 倍（今天实测）
+
+- 旧的"26 family 墙钟 4.3h"是在 **agent 空跑**下测的：那时 agent 返回 `(no response)`、
+  **tokens=0**、每族约 32 秒。
+- **真实速率：约 12 分钟/episode ⇒ 一个 8-episode 族约 1.5–2 小时。**
+  实测例：某次调用 **913 秒 / 73 output tokens**，`retry_count=0`、usage 完整 ⇒
+  **是单次生成极慢，不是重试**；另有约 1.5h/族 花在沙箱与 setup。
+- ⇒ `26 × 3 replicate × 3 行 = 234` 个族级 run ≈ **350 小时**；两行配对再翻倍 ⇒ **约 500–700 小时**。
+  **即使 8 路并行也要 3 天左右。必须现在起跑、断点续跑。**
+
+## R3｜✅ 唯一可用的调用形状（缺一项就退化成空跑，白烧机时）
+
+```bash
+cd <repo>/benchmarks/past-bench          # ← 必须从基准根跑：bootstrap 命令是相对路径
+<repo>/.venv/bin/past-bench evolve \
+  --family memory_ability/SM01_preference_adoption \  # ← 必须含 ability 目录
+  --agent hermes --model gpt-5.6-terra \
+  --registry <repo>/benchmarks/past-bench/configs/agents.yaml \
+  --config   <repo>/benchmarks/past-bench/config.yaml \
+  --runtime local \                       # ← 默认 container 直接报错
+  --sandbox --sandbox-tools --no-judge \  # ← 少了它 agent 拿地板分 0.2，对照变同义反复
+  --api-key <便宜key> --base-url https://kuaipao.ai/v1 \  # ← 两个都必须显式传
+  --rsimem-mode native|native+ledger \
+  --trace-dir /abs/path
+```
+
+**为什么必须显式传 key+url**：agent 侧 `resolve_provider("auto")` 的优先级是
+`auth.json.active_provider` → 显式 CLI key/url → `OPENAI_API_KEY`/`OPENROUTER_API_KEY`
+→ provider-specific key → 兜底。**环境变量传不进 agent 子进程**；只传 `--base-url` 不传
+`--api-key` 会得到一个无凭据的调用 ⇒ **401**。
+`provider: openrouter` 在 trace 里只是**"通用 OpenAI 兼容客户端"的标签**，**不是**去了 openrouter.com。
+（审计方为此白跑了好几轮，见 §8 Log。）
+
+## R4｜基础设施四条坑（今天全部踩过）
+
+1. **长作业必须用受管后台作业**：沙箱 `bwrap --die-with-parent` 会让 `setsid`/`disown`
+   起的进程在工具调用结束时**被连带杀掉**。
+2. **`pgrep` 看不到作业进程**：沙箱 `--unshare-pid` ⇒ 每个工具调用独立 PID 命名空间。
+   **只能看文件系统判进度**（日志/trace 计数），别用 `pgrep` 下结论。
+3. **`api_key.md` 要按块解析**：文件里有 5 组；第一组不可用、第二组是备用（tu-zi）、
+   **第三组"可用，便宜api"是要用的**（kuaipao）。按 `key:` 首次匹配会取错组。
+4. **受管作业的预算要按实测速率给**：审计方给了 2 小时，而单臂需要更久 ⇒ 被超时杀掉。
+
+## R5｜审计方在改的文件（请勿并发改）
+
+- `docs/instrument_transparency.md`（已完成并提交）
+- 接下来：`src/rsimem/campaign/**`（`CampaignLedger`）
+- 以及此前的 `memory_systems/**`、`memory/feedback_channels.py`
+
+## R6｜两条给主线的口径提醒
+
+1. **模型已换 `gpt-5.6-terra`**，旧 manifest 会被 frozen-model 断言 fail-closed 拒绝（有意）。
+2. **解读 trace 要按 `usage_purpose` 拆**：agent 自己会发起记忆复盘调用
+   （`usage_component=memory_controller`、`usage_purpose=background_review`），
+   **与 `rsimem_mode` 无关**，但计入耗时与 token。
