@@ -168,3 +168,44 @@ updatable = component in _POLICY_UPDATABLE_THIN
 
 **不要**把 `:176` 那三条 `observe` 断言删掉——它们是 fail-closed 的核心覆盖
 （跨 kind、隐藏证据、禁用键），与本次翻转无关。
+
+---
+
+## ⛔ 第 2 步的真相：**"薄组件 = 只观测"是三条独立的硬闸门**，不是一条声明
+
+读完 `ComponentObservationRuntime`（就在 `component_policy.py` 里）后，B 类失败的机制完全清楚了：
+**这个不变量在三个地方各自强制，翻 capability 会让它们在你预期的地方之外先抛错。**
+
+```python
+# ① ComponentEnvelope.__post_init__   (:330-331)
+if self.policy_hook:
+    raise ValueError("thin component envelope cannot expose a policy hook")
+
+# ② ComponentObservationRuntime.__init__  (:409-410)
+if capability is None or not capability.evidence_hook or capability.policy_hook:
+    raise ValueError("thin component envelope capability is invalid")
+
+# ③ ComponentObservationRuntime.require_policy_update  (:440-441)
+raise ValueError("thin component is observation-only; policy update is fail-closed")
+```
+
+而 `reference_thin_component_envelopes()` 会从 capability 派生 envelope 的 `policy_hook`
+⇒ **翻 capability 后，envelope 或 runtime 的构造先抛错**，测试根本走不到它自己的
+`observe` 断言上 ⇒ 这就是 B 类两个失败的来源（我上一轮猜的"先抛另一个错"得到了证实）。
+
+**⇒ 第 2 步的真实工作量（远超"翻一个 flag + 改测试"）**：
+
+1. **设计"可更新的薄 envelope"**：它现在必须携带 policy 信息。
+   **答案已经在手上**：就是 `src/rsimem/memory/selection_policy.py` 里的
+   `RetrievalPolicyBody` / `ExposurePolicyBody`（纯数据、内容安全）。
+2. **为那两个组件放开闸门 ①②**（`ORGANIZATION`/`USE` 必须继续被 ① ② 拒绝）。
+3. **把 ③ 从"永远抛错"改成"对可更新组件真正工作"**（返回/校验一个 policy binding），
+   对 `ORGANIZATION`/`USE` 保持 fail-closed。
+4. 测试从"一类（薄=只观测）"重构为"两类（只观测 / 可更新但仍 fail-closed）"。
+
+**⇒ 这是一次架构变更，必须一次做完并整体验证**，不能拆成"先翻 flag 再补"——
+因为中间的每一步都会让 ①② 抛错（也就是说，**没有"半翻"这个状态**）。
+
+**⚠️ 还有一个前置判断**：本变更触及 `src/rsimem/memory/component_policy.py`，
+它参与 campaign 的 `code_revision`。**若主线是从主工作区跑（方案 B），本变更必须等 campaign 结束**；
+只有方案 A（冻结 worktree）才允许并行。
