@@ -30,7 +30,6 @@ from .revocation import JsonRevocationRegistry
 from ..memory_systems.static_writeback import (
     STATIC_WRITEBACK_EXTRACTION_SLOT,
     STATIC_WRITEBACK_EXTRACTION_SLOT_ID,
-    accepts_extraction_slot_id,
     StaticPromptAdapter,
 )
 
@@ -376,9 +375,7 @@ def load_extraction_offline_validation_profile(
         or config["officialEvaluation"] is not False
         or config["validationOnly"] is not True
         or config["productionActivationAllowed"] is not False
-        or not accepts_extraction_slot_id(
-            config["slotId"], STATIC_WRITEBACK_EXTRACTION_SLOT_ID
-        )
+        or config["slotId"] != STATIC_WRITEBACK_EXTRACTION_SLOT_ID
         or config["slotContractDigest"] != STATIC_WRITEBACK_EXTRACTION_SLOT.contract_digest
         or config["frozenWrapperDigest"] != STATIC_WRITEBACK_EXTRACTION_SLOT.frozen_wrapper_digest
         or config["candidateArtifactFile"] != EXTRACTION_OFFLINE_CANDIDATE_FILE
@@ -553,9 +550,7 @@ def load_extraction_runtime_profile(
         or config["officialEvaluation"] is not False
         or config["validationOnly"] is not True
         or config["productionActivationAllowed"] is not False
-        or not accepts_extraction_slot_id(
-            config["slotId"], STATIC_WRITEBACK_EXTRACTION_SLOT_ID
-        )
+        or config["slotId"] != STATIC_WRITEBACK_EXTRACTION_SLOT_ID
         or config["slotContractDigest"]
         != STATIC_WRITEBACK_EXTRACTION_SLOT.contract_digest
         or config["frozenWrapperDigest"]

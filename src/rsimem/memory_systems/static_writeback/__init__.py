@@ -43,11 +43,6 @@ from .policy import (
     RelatedMemoryView,
     build_validation_candidate,
 )
-from .legacy_identities import (
-    accepts_adapter_id,
-    accepts_extraction_slot_id,
-    accepts_gate_version,
-)
 from .utility_gate import (
     FROZEN_UTILITY_GATE_VERSION,
     FrozenUtilityConfig,
@@ -55,9 +50,6 @@ from .utility_gate import (
 )
 
 __all__ = [
-    "accepts_adapter_id",
-    "accepts_extraction_slot_id",
-    "accepts_gate_version",
     "CompletionResult",
     "CompletionClient",
     "FACT_EXTRACTION_PROMPT",
