@@ -26,7 +26,34 @@ direction is τ²-Bench, which Recuris already adapts and which W10 already asse
 | the meta-agent's per-round inputs | `state.md`, `evidence.md`, `evidence/task_<id>.md`, `history_index.md`, `regression_evidence.md` | `metaagent/driver.py:7505-7525`, `:6452-6470` |
 | a frozen-candidate settlement | immutable package bytes in preregistered shards, with exact coverage and pairing checks | `metaagent/settle.py:1-6` |
 
-## 3. The two fail-closed rules Recuris' own code teaches us
+## 3. Status: the reader is implemented
+
+`src/rsimem/memory_systems/recuris/reader.py` (29 tests in
+`tests/core/test_recuris_reader.py`) reads a run and refuses exactly what Recuris'
+own scorer refuses:
+
+| Refusal | Mirrors |
+|---|---|
+| missing / duplicate / out-of-range trial | `tools/avgk.py:682-716` |
+| no numeric or non-finite reward | `tools/avgk.py:694-703` |
+| task set differs from the declared set (missing/extra named) | `tools/avgk.py:720-726` |
+| `info.num_trials` disagrees with the required trial count | `tools/avgk.py:627-630` |
+| no simulations at all | the "at least one graded episode" rule |
+| attribution requested for a carrier that never fired | `metaagent/gates.py:89-97` |
+
+`read_fingerprint` aggregates a fingerprint jsonl the same way
+`fingerprint.aggregate` does (counters summed across lines, plus the line count), and
+`terminal_outcome_payload()` emits the **existing** `terminal_outcome` channel shape
+(`graded_episode_count` / `passed_count` / `failed_count` / `outcomes`, one
+`{task_id, passed}` per episode, matching `build_outcome_only_feedback`), so a Recuris
+run becomes consumable by the channel vocabulary we already have instead of a new one.
+
+Two limits worth stating: **without `expected_task_ids` a wholly missing task cannot be
+detected** (the observed tasks are all there is to compare against, which is why `avgk`
+reconciles against a manifest), and the payload is content-free by construction, so the
+trajectory is deliberately *not* carried here -- that is the `trajectory` channel's job.
+
+## 4. The two fail-closed rules Recuris' own code teaches us
 
 1. **Refuse an incomplete matrix; never average what happens to be there.**
    `tools/avgk.py:43` defines `ResultValidationError`, "Raised when a result file is
@@ -44,7 +71,7 @@ direction is τ²-Bench, which Recuris already adapts and which W10 already asse
    `tools/scorecard.py` "refuses to print a score without first printing what
    actually happened").
 
-## 4. Mapping onto RSIMem's components and channels
+## 5. Mapping onto RSIMem's components and channels
 
 | Recuris | RSIMem side |
 |---|---|
@@ -58,7 +85,7 @@ direction is τ²-Bench, which Recuris already adapts and which W10 already asse
 | `results.json` simulations | `terminal_outcome` + `trajectory` per episode |
 | `state.md` and its five companions | **the L-axis input surface** — what the L0/L1 contrast must withhold |
 
-## 5. Do not conflate two different ablations (carried from round 11)
+## 6. Do not conflate two different ablations (carried from round 11)
 
 `--rounds 0` (evaluate M0, no evolution) and `recuris tau2-emonly` (cards without the
 machinery) are **supported switches**, but neither is the L-axis ablation: the first
@@ -69,7 +96,7 @@ any of the six items), so it needs a disclosed narrow-only patch whose identity 
 is byte-identical. That patch is third-party code and follows `RSIMEM_MODIFICATIONS.md`
 practice.
 
-## 6. Blockers, stated plainly
+## 7. Blockers, stated plainly
 
 - Nothing here was executed; these are read shapes, and Recuris has **no test suite**.
 - The shipped `skill_memories/tau2_retail` champion is hand-evolved, so re-running the
