@@ -66,3 +66,34 @@ Status: current. 2026-09-16. 每条都在本轮实际误导过我们，不是理
   ⇒ 头号数只覆盖 **20/26 族**。
 - **shipped config 与 `family.yaml` 不可再生一致**：重生成 215 episode（control 82），
   shipped 是 204（control 71）；10 个族声明了未 ship 的 `C04_control_wrong_mechanism`。引用以 shipped 为准。
+
+## 6. 300s 预算**不是硬杀**：它拦不住一次已经发出的长调用（实测）
+
+同一个 `LEARN_A` episode 的 trace（`native` 臂）事件时间戳：
+
+```
+02:50:53.061  runtime_request
+03:06:50.515  model_call_usage  dur=913.2s   ┐
+03:06:50.515  model_call_usage  dur=  5.0s   │ 五个事件时间戳几乎相同
+03:06:50.515  model_call_usage  dur=  5.8s   │ ⇒ 它们是【收尾时一次性落盘】的，
+03:06:50.515  model_call_usage  dur=  5.8s   │   timestamp 是写入时刻，不是调用时刻
+03:06:50.516  model_call_usage  dur= 19.8s   ┘
+03:06:50.544  trace_end
+03:06:51.159  grading_result
+span first->last = 958.1s        file mtime = 11:06:51 (+08:00) = 03:06:51 UTC ✔ 同一时钟
+```
+
+**两条结论**：
+
+1. **两套时钟同源**（trace 用 UTC、文件 mtime 用 +08:00，差正好 8 小时）。
+   ⇒ 之前"958s 与 300s 对不上"**不是时钟问题**。
+2. **该 episode 实际耗时 958 秒，远超 300 秒预算** ⇒ **300s 不是硬性 kill**。
+   它只能在**轮与轮之间**生效：
+   - `COLD`：多次快调用 ⇒ agent 在 ~300s 处停止 ⇒ `wall 300.7s`（看起来"撞上限"）；
+   - `LEARN_A`：一次 913 秒的调用**中途无法被打断** ⇒ 冲到 958s。
+
+**⚠️ 推论（尚未在代码中验证）**：预算是在轮次边界检查的，因此**单次调用延迟直接决定 episode 是否超预算**。
+⇒ 想控制 episode 墙钟，**唯一有效的手段仍是压低单次调用延迟**，而不是调预算数值。
+
+**方法学注意**：`model_call_usage` 的 `timestamp` 是**落盘时刻**，多个事件会挤在同一毫秒。
+**不能用它来算调用间隔**；要算调用时刻只能用 `duration_ms` 从后往前推，或读 `trace_end` 的墙钟。
