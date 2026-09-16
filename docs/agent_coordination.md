@@ -749,3 +749,49 @@ retries / **wall − model（非模型耗时）** / HTTP 错误分布；
 
 （三者都各有 1–3 个 usage-incomplete episode。）
 **附带确认**：非模型开销每臂仅 70–86 秒 ⇒ "沙箱/setup 很慢"已被两份独立数据否定。
+
+---
+
+## R8｜**主线主实验：三条件 × 3 replicate × 26 family，单一路由（tu-zi）**
+
+用户定调（2026-09-16）：**实验由主线跑**；本轮用 **tu-zi** 一条路由跑完三个条件。
+
+### 矩阵
+
+| 条件（= 主表三行） | 每个条件 |
+| --- | --- |
+| `AllMemoryOff`（no memory） | 26 family × **3 replicate** |
+| `HermesNative`（hermes memory） | 26 family × 3 replicate |
+| `HermesNative + AdaMem` | 26 family × 3 replicate |
+
+合计 **234 个族级 run**。用**各自现有的 per-condition launcher**，并为每个条件**冻结一份 manifest**。
+
+### ⚠️ 三条不可违反
+
+1. **单一路由**：全部用 tu-zi（`api_key.md` 块2，`base_url = https://coding.tu-zi.com/v1`）。
+   **不得按 replicate 或条件换 key**——三行要互相比较，混路由会把"路由差异"混进"行差异"；
+   而 replicate 之间混路由会把基础设施差异混进方差。
+2. **`reasoning_effort` 保持默认 `low`**（`30eb8de`），**显式覆盖 medium/high 一律不接受**。
+3. **产物必须可断点续跑 + 逐 replicate attempt-resolution**（pilot 显示每臂都有 2–3 次
+   APIError/超时，且**三臂都有 usage-incomplete episode**，所以不可能一次跑完不出错）。
+
+### 先做两个探针（在铺开 234 个 run 之前）
+
+- **探针 1｜单族计时**：确认 tu-zi 单族仍 ≈ **18.3 分钟**（pilot 实测 1095.8s）。
+- **探针 2｜同 key 并发度**：在 **同一 key** 上并发 **2 个族**，比较单族墙钟是否退化。
+  **这是 pilot 唯一没测到的东西**，它决定 71 小时能不能压到 1–1.5 天。
+  若明显退化，则回报实测并行度，我们据此决定是否改用 stable 那条线（pilot 实测 **8.04 分钟**，快一倍多）。
+
+### 记录要求（沿用 pilot 的口径）
+
+每臂每族记：wall / `sum(model_call_usage.duration_ms)` / tokens / provider_calls / retries /
+**wall − model** / HTTP 错误分布；并在产物里写明 **HEAD、路由、`reasoning_effort`**（R7 的教训：
+数据跑在哪个配置上必须一眼可查）。三条件各自的 `sequence_comparison.json`（配对者）与
+`v2-report` 产物要成套，供主表与 `v2_ability_report.json` 使用。
+
+### 与审计方的分工
+
+- 主线：R1–R8 的**跑**；
+- 审计方：第 2/3/4 步（retrieval/exposure hook，含**发布 MemQ 需要的两类 provenance 边**）。
+- 审计方当前停在**第 3 件第 2 步**（翻 capability 已试做→回退→诊断细化，见
+  `docs/retrieval_exposure_hook_plan.md`）。**全量 977 passed / 0 failed，main 可安全合并。**
