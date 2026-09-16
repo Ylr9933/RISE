@@ -1,0 +1,80 @@
+# The Recuris adapter: which direction RSIMem can actually implement
+
+Scope: the RSIMem-side contract for **Recuris** (`/mnt/20t/xubuqiang/Study/Recuris`,
+git `7d3745a`). The method itself is characterised in
+`docs/method_extractions/Recuris_extraction.md`; this file is the adapter plan, and it
+exists because round 11 established that Recuris is a **peer harness**, not a memory
+library RSIMem can host the way it hosts AdaMem.
+
+## 1. The two directions are not equally available
+
+| Direction | What it needs | Status |
+|---|---|---|
+| **RSIMem → Recuris** (feed tasks so Recuris can run) | a Recuris-side benchmark adapter. Recuris ships adapters for `tau2`, `tb21`, `skillflow` only (`src/recuris/adapters/`), and `docs/architecture.md` is explicit that an adapter "translates one benchmark's message shapes into the kernel's, and nothing else. **No benchmark is modified.**" | ❌ **third-party work**, and PAST-Bench has no Recuris adapter |
+| **Recuris → RSIMem** (read a Recuris run back as evidence) | file readers on our side only | ✅ **implementable alone**, and the subject of this plan |
+
+So the honest first deliverable is the reader. The prerequisite for the other
+direction is τ²-Bench, which Recuris already adapts and which W10 already assembled
+(`.scratch/w10/tau2-bench`).
+
+## 2. What Recuris writes (verified shapes)
+
+| Artifact | Shape | Locator |
+|---|---|---|
+| `results.json` (or a run dir; the dir case picks the newest `*.json`) | root `{"simulations": [...]}`; each simulation carries `task_id`, `trial`, `seed`, `reward_info.reward`, `termination_reason`, `messages`, `extra_body`, `reasoning_effort` | `tools/scorecard.py:115-125`, `:144-150`; `tools/avgk.py:47-59` |
+| `fingerprint.jsonl` | the per-run mechanism fingerprint, passed to the scorecard as `--fingerprint fp.jsonl` | `tools/scorecard.py:1-12` |
+| the meta-agent's per-round inputs | `state.md`, `evidence.md`, `evidence/task_<id>.md`, `history_index.md`, `regression_evidence.md` | `metaagent/driver.py:7505-7525`, `:6452-6470` |
+| a frozen-candidate settlement | immutable package bytes in preregistered shards, with exact coverage and pairing checks | `metaagent/settle.py:1-6` |
+
+## 3. The two fail-closed rules Recuris' own code teaches us
+
+1. **Refuse an incomplete matrix; never average what happens to be there.**
+   `tools/avgk.py:43` defines `ResultValidationError`, "Raised when a result file is
+   not a complete, scoreable trial matrix". A reader that averaged a partial matrix
+   would publish a number under an average's name — exactly the failure our own
+   `resource_telemetry` refuses in `total()` (partial ⇒ `None` plus `coverage()`).
+   The rule transfers verbatim: **a Recuris run with missing trials is starved, not
+   partially scored.**
+2. **Carry the fingerprint, and refuse to attribute without it.**
+   `metaagent/gates.py:89-97` `fingerprint_verify` is False unless the prescribed
+   carrier fired at least once, "so a change which merely captured the output format
+   cannot claim the improvement it did not cause". A run whose fingerprint is absent
+   therefore cannot be credited to a mechanism — the reader must surface the
+   fingerprint as evidence rather than let the score speak alone (which is also why
+   `tools/scorecard.py` "refuses to print a score without first printing what
+   actually happened").
+
+## 4. Mapping onto RSIMem's components and channels
+
+| Recuris | RSIMem side |
+|---|---|
+| `E` (experiential cards) | ORGANIZATION, and the write-time provenance edges (failure → card) |
+| `ρ` (delivery) | RETRIEVAL + EXPOSURE — the two thin components the hook work made writable |
+| `C` (checkers) | USE |
+| the package files | PERSISTENCE (still read-only on the native route) |
+| `held_out_paired_gate` | `AcceptanceRule` (done) |
+| `gates.Ledger` | `CampaignLedger` (done) |
+| `fingerprint_verify` | the attribution anchors + provenance edges (produced since round 10) |
+| `results.json` simulations | `terminal_outcome` + `trajectory` per episode |
+| `state.md` and its five companions | **the L-axis input surface** — what the L0/L1 contrast must withhold |
+
+## 5. Do not conflate two different ablations (carried from round 11)
+
+`--rounds 0` (evaluate M0, no evolution) and `recuris tau2-emonly` (cards without the
+machinery) are **supported switches**, but neither is the L-axis ablation: the first
+merges "no evolution" with "no self-history" and the second changes which components of
+`M` exist. Withholding the method's own update history while the loop runs is **not
+parameterised** (`state_md()`, `metaagent/driver.py:6452-6470`; no `add_argument` gates
+any of the six items), so it needs a disclosed narrow-only patch whose identity setting
+is byte-identical. That patch is third-party code and follows `RSIMEM_MODIFICATIONS.md`
+practice.
+
+## 6. Blockers, stated plainly
+
+- Nothing here was executed; these are read shapes, and Recuris has **no test suite**.
+- The shipped `skill_memories/tau2_retail` champion is hand-evolved, so re-running the
+  loop need not reproduce it — the shipped package and the loop's product are different
+  artefacts.
+- Feeding Recuris our own benchmark needs a Recuris-side adapter (third-party), so the
+  τ²-Bench route is the only near-term way to put Recuris and our instrument in the same
+  run.
