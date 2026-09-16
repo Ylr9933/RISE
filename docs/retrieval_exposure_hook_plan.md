@@ -64,3 +64,78 @@ Status: ready to implement. 2026-09-16. 所有行号均已核对。
 - **一次解锁 15 个方法**（EvolveMem 的 42 字段 θ + EvolveLab 的 14 个算子都落在这两个组件）；
 - 它的 hook 是**数据级**的（一个配置 dict、一个选择决策），不像 `extraction` 那样要改 agent 行为，**实现风险更低**；
 - 且它把"通道"从"只看得见"推进到"可被方法改写"，是 W9 必要性矩阵之外唯一还能扩大方法名册的动作。
+
+---
+
+## 面向 MemQ / Recuris 的取数设计（用户 2026-09-16 指示）
+
+接线时不要只做 top-k。这两个组件的证据字段恰好是外部方法**取数**的落点：
+
+### MemQ 需要的：`provenance_joins`（父子边），目前**有通道、无生产者**
+
+- MemQ 消费 **终局 reward + trajectory + 每次任务的检索集 ID 与 provenance 父子边**
+  （`memq/service/memory_service.py:697-803`）；**缺边时
+  `compute_bellman_td_and_accumulate` 会静默产出零边**，退化成 γ=0 单步 EMA 而**看起来仍然跑过了**。
+- **边从哪里来**：`_THIN_EVIDENCE_FIELDS[ORGANIZATION]` 现有
+  `{source_ids, candidate_artifact_ids}` —— **`source_ids` 就是"这条记忆由哪些来源合成"**，
+  也就是父子边的原料；`RETRIEVAL` 侧则有 `ranked_artifact_ids` / `selected_artifact_ids`
+  （**任务 → 被取用的记忆**这条边）。
+- ⇒ **接线时应同时发布两类边**：①写入期（ORGANIZATION：`source_ids` → 新 artifact）
+  ②取用期（RETRIEVAL：`query_id/task` → `selected_artifact_ids`）。
+  这正是 `provenance_joins` 的生产者，也是把 MemQ 从"必须补缺口 B"变成"可直接接"的关键。
+
+### Recuris 需要的：归因与跨轮台账
+
+- 它的诊断器输入是 matrix(outcome) + trajectories + `failure_details` + `failure_owners`
+  + fingerprint ⇒ 需要 **"哪个组件/产物出了问题"** 的定位。
+- `RETRIEVAL`/`EXPOSURE` 的 `decision_id`、`query_id`、`source_id` 正是**归因的锚点**；
+  保住这些字段（不要为省事合并成单个 id），Recuris 才能把失败落到具体组件。
+- 跨轮台账由 `src/rsimem/campaign/ledger.py`（`CampaignLedger`，已完成）承担。
+
+### 因此第 3 步的额外验收
+
+- [ ] 接线时**不丢** `query_id` / `source_id` / `decision_id`（归因锚点）；
+- [ ] **发布 provenance 边**（写入期 + 取用期），使 `provenance_joins` 有真实生产者；
+- [ ] 边是**内容安全**的（只有 id 与类型，不含记忆正文）；
+- [ ] 缺边时**不能静默通过**——沿用本项目 fail-closed 原则，宁可报 `information_starved`。
+  （MemQ 的静默零边正是我们要避免的反面教材。）
+
+---
+
+## 第 2 步（翻 capability）**已试做一次并主动回退**——原因与精确待办
+
+**试做内容**（已回退，代码不在树上）：在 `component_policy.py` 的 `:289` 循环里引入
+
+```python
+_POLICY_UPDATABLE_THIN: frozenset[MemoryComponent] = frozenset({
+    MemoryComponent.RETRIEVAL, MemoryComponent.EXPOSURE,
+})
+# 循环内：
+updatable = component in _POLICY_UPDATABLE_THIN
+... updatable, True, "supported" if updatable else "observation_only_policy_hook_unavailable"
+```
+
+**结果**：`tests/core/test_component_policy.py` **恰好 6 个测试失败**，而它们**正是断言旧契约
+"薄组件 = 只观测"的契约测试**：
+
+| 行 | 测试 | 失败参数 |
+| --- | --- | --- |
+| `:150` | `test_thin_component_envelopes_emit_stable_observation_only_evidence` | `retrieval-query`、`exposure-render` |
+| `:176` | `test_thin_component_envelopes_fail_closed_for_cross_kind_and_hidden_evidence` | — |
+| `:203` | `test_thin_surface_fixture_blocks_cross_surface_component_writes` | `semantic` / `episodic` / `procedural` |
+
+**⇒ 第 2 步必须与测试更新一起做**（这是一次**有意的契约变更**，不是回归）：
+
+- 更新后应表达：**`ORGANIZATION` 与 `USE` 仍是 observation-only；`RETRIEVAL` 与 `EXPOSURE` 变为
+  policy-updatable**（`available == policy_hook and evidence_hook` 对这两者变为真）；
+- **不要直接删这三个测试**——它们的价值在于 fail-closed 保证（跨 kind、隐藏证据、跨 surface 写入都必须继续被拒），
+  其中大部分断言与本次翻转**无关**，只是被参数化一起带红了；
+- 建议做法：把那 6 个参数从"observation-only"组里**移出并新增一组**
+  "policy-updatable 且仍 fail-closed"的期望，而不是删断言。
+
+**另一处已核实的细节**：`ComponentCapability.reason_code` 默认 `"supported"` 且
+`__post_init__` 用 `_require_id` 校验它（`component_policy.py:243-247`）⇒ **不能传 `None`**，
+翻转时应显式传 `"supported"`。
+
+**为什么当时回退**：主工作区是对外合并源（主线从 main 合并），不能留红；
+而安全更新那三个参数化测试需要完整读遍该文件，当时上下文不足以完成并验证。
