@@ -24,8 +24,9 @@ from __future__ import annotations
 
 import math
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 #: Keys that would carry task material through a policy body.  Declared locally,
 #: for the same reason as in the campaign ledger: importing the benchmark's guard
@@ -182,6 +183,64 @@ IDENTITY_RETRIEVAL_POLICY = RetrievalPolicyBody()
 IDENTITY_EXPOSURE_POLICY = ExposurePolicyBody()
 
 
+@dataclass(frozen=True, slots=True)
+class SelectionPolicies:
+    """The retrieval and exposure policies in force for one configuration."""
+
+    retrieval: RetrievalPolicyBody = IDENTITY_RETRIEVAL_POLICY
+    exposure: ExposurePolicyBody = IDENTITY_EXPOSURE_POLICY
+
+    @property
+    def is_identity(self) -> bool:
+        return self.retrieval.is_identity and self.exposure.is_identity
+
+    def payload(self) -> dict[str, object]:
+        return {"retrieval": self.retrieval.payload(), "exposure": self.exposure.payload()}
+
+
+#: The policies in force when a caller has declared none.  Identity by construction,
+#: which is what makes the hook safe to wire: an unwired run must stay byte-identical.
+_DEFAULT_SELECTION_POLICIES = SelectionPolicies()
+_active_selection_policies: SelectionPolicies = _DEFAULT_SELECTION_POLICIES
+
+
+def active_selection_policies() -> SelectionPolicies:
+    """The policies in force for this process.
+
+    Deliberately process-wide rather than a parameter threaded through every call
+    site: one of the sites is ``search_messages``, a duck-typed method the *agent*
+    calls, so no caller of ours exists to pass a parameter through.  The cost is
+    that this is not thread-safe and holds one configuration at a time, which the
+    campaign's shape already assumes -- a run is one configuration.
+    """
+    return _active_selection_policies
+
+
+def set_selection_policies(policies: SelectionPolicies) -> None:
+    """Install the policies for this process.  Prefer ``use_selection_policies``."""
+    global _active_selection_policies
+    if not isinstance(policies, SelectionPolicies):
+        raise ValueError("selection policies must be a SelectionPolicies")
+    _active_selection_policies = policies
+
+
+@contextmanager
+def use_selection_policies(policies: SelectionPolicies) -> Iterator[SelectionPolicies]:
+    """Install policies for a block and restore the previous ones afterwards."""
+    global _active_selection_policies
+    previous = _active_selection_policies
+    set_selection_policies(policies)
+    try:
+        yield policies
+    finally:
+        _active_selection_policies = previous
+
+
+def reset_selection_policies() -> None:
+    """Return to the identity policies.  Tests should not rely on process order."""
+    set_selection_policies(_DEFAULT_SELECTION_POLICIES)
+
+
 def truncate_candidates(
     candidate_ids: Sequence[str], *, top_k: int | None, min_score: float | None = None,
     scores: Mapping[str, float] | None = None,
@@ -234,5 +293,7 @@ def apply_char_budget(
 
 __all__ = [
     "ExposurePolicyBody", "IDENTITY_EXPOSURE_POLICY", "IDENTITY_RETRIEVAL_POLICY",
-    "RetrievalPolicyBody", "apply_char_budget", "truncate_candidates",
+    "RetrievalPolicyBody", "SelectionPolicies", "active_selection_policies",
+    "apply_char_budget", "reset_selection_policies", "set_selection_policies",
+    "truncate_candidates", "use_selection_policies",
 ]

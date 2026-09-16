@@ -13,8 +13,13 @@ from rsimem.memory.selection_policy import (
     IDENTITY_RETRIEVAL_POLICY,
     ExposurePolicyBody,
     RetrievalPolicyBody,
+    SelectionPolicies,
+    active_selection_policies,
     apply_char_budget,
+    reset_selection_policies,
+    set_selection_policies,
     truncate_candidates,
+    use_selection_policies,
 )
 
 
@@ -95,3 +100,49 @@ def test_payloads_are_json_shaped() -> None:
     }
     body = ExposurePolicyBody(max_context_chars=100, render_order=("semantic",))
     assert body.payload()["render_order"] == ["semantic"]
+
+
+# -- the process-level holder -------------------------------------------------
+
+
+def test_the_default_selection_policies_are_the_identity() -> None:
+    """Unwired must mean unchanged: this is what step 3's hard condition rests on."""
+    assert active_selection_policies().is_identity is True
+    assert active_selection_policies() is not None
+
+
+def test_installing_and_resetting_selection_policies() -> None:
+    try:
+        set_selection_policies(SelectionPolicies(
+            retrieval=RetrievalPolicyBody(top_k_semantic=3, policy_version="p.v1"),
+            exposure=ExposurePolicyBody(max_context_chars=500),
+        ))
+        assert active_selection_policies().is_identity is False
+        assert active_selection_policies().retrieval.top_k_semantic == 3
+        assert active_selection_policies().exposure.max_context_chars == 500
+    finally:
+        reset_selection_policies()
+    assert active_selection_policies().is_identity is True
+
+
+def test_the_context_manager_restores_even_on_failure() -> None:
+    with pytest.raises(RuntimeError):
+        with use_selection_policies(SelectionPolicies(
+            retrieval=RetrievalPolicyBody(top_k_semantic=1),
+        )):
+            assert active_selection_policies().is_identity is False
+            raise RuntimeError("boom")
+    assert active_selection_policies().is_identity is True
+
+
+def test_installing_something_else_is_refused() -> None:
+    with pytest.raises(ValueError, match="must be a SelectionPolicies"):
+        set_selection_policies("not-policies")  # type: ignore[arg-type]
+
+
+def test_the_holder_payload_names_both_bodies() -> None:
+    payload = SelectionPolicies(
+        retrieval=RetrievalPolicyBody(top_k_episodic=2),
+    ).payload()
+    assert payload["retrieval"]["top_k_episodic"] == 2
+    assert payload["exposure"]["max_context_chars"] is None
