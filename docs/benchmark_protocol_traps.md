@@ -97,3 +97,37 @@ span first->last = 958.1s        file mtime = 11:06:51 (+08:00) = 03:06:51 UTC �
 
 **方法学注意**：`model_call_usage` 的 `timestamp` 是**落盘时刻**，多个事件会挤在同一毫秒。
 **不能用它来算调用间隔**；要算调用时刻只能用 `duration_ms` 从后往前推，或读 `trace_end` 的墙钟。
+
+## 7. 默认推理档位是 **medium**，而它直接造成 "单次调用 900 秒"
+
+**入口（唯一）**：
+```
+runtime/adapters/hermes.py:798-800
+    reasoning_config = parse_reasoning_effort(str(hermes_cfg.get("reasoning_effort") or ""))
+runtime/adapters/hermes.py:843   reasoning_config=reasoning_config,
+hermes_constants.py:20           VALID_REASONING_EFFORTS = ("xhigh","high","medium","low","minimal")
+hermes_constants.py:23-36        "" -> None（用默认）; "none" -> {"enabled": False}; 其他合法档 -> {"enabled": True, "effort": ...}
+run_agent.py:601                 self.reasoning_config = reasoning_config  # None = 默认（OpenRouter 为 medium）
+```
+
+⇒ **不设就是 medium。** 而 `medium` 会让模型流式输出很长的隐藏思考。
+
+**实测证据（`native` 臂，LEARN_A）**：
+
+| | |
+| --- | --- |
+| 一次调用耗时 | **913.2s**（同 episode 其他调用 5.0 / 5.8 / 5.8 / 19.8s） |
+| 可见 output tokens | 仅 **73** |
+| `reasoning_tokens` | **None**（网关不上报） |
+| stall watchdog | **从未触发**（`grep "Stream stale"` 为空）⇒ 连接一直在供数 |
+| `retry_count` | 0，无重试 |
+
+⇒ **不是 stall、不是客户端 bug、不是重试**：是**长隐藏推理**（reasoning chunk 一直到达，因此既不触发 90s 空闲 watchdog，也不计入 `output_tokens`）。
+
+**决定（用户 2026-09-16）**：**统一使用 `reasoning_effort = low`**，所有臂、所有行一致。
+
+**为什么这不涉及协议偏离**：它是客户端模型配置，**不是** `--task-timeout-override`（后者被基准明文禁止）。
+三臂同档 ⇒ 对照仍成立；且预计把 913s 压回秒级 ⇒ 300s 预算不再触发 ⇒ "要不要动任务超时"这个问题自动消失。
+
+**⚠️ 可检验预测（尚未验证）**：设 `low` 后重跑同一族，那一次调用应从 ~900s 降到 ~秒级，整族墙钟显著下降、不再撞 300s。
+**若预测不成立，则"长隐藏推理"的解释被推翻**，需回到"上游网关慢"的假设。
