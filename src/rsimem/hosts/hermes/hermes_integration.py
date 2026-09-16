@@ -17,6 +17,7 @@ from types import MappingProxyType
 from typing import Any, Callable, Iterable, Mapping
 
 from rsimem.evaluation.ledger import MemoryLedgerObserver
+from rsimem.memory.selection_policy import active_selection_policies
 from rsimem.memory import (
     MemoryEvent,
     MemoryEventKind,
@@ -283,6 +284,19 @@ def _native_semantic(home: Path) -> _SemanticView:
     )
 
 
+def _effective_episodic_limit(probe: "HermesEquivalenceProbe") -> int:
+    """The host's episodic limit, narrowed by the active retrieval policy.
+
+    The policy may only narrow.  The probe's limit is the host's own request, so a
+    policy that widened it would be asking for more than the host offered, and with
+    no policy installed the limit is the probe's own -- which is what keeps an
+    unwired run byte-identical.
+    """
+    requested = probe.episodic_limit
+    policy = active_selection_policies().retrieval.top_k_episodic
+    return requested if policy is None else min(requested, policy)
+
+
 def _native_episodic(home: Path, probe: HermesEquivalenceProbe) -> tuple[_EpisodicHitView, ...]:
     db_path = home / "state.db"
     if not db_path.exists():
@@ -299,7 +313,7 @@ def _native_episodic(home: Path, probe: HermesEquivalenceProbe) -> tuple[_Episod
                WHERE messages_fts MATCH ?
                ORDER BY rank_score
                LIMIT ?""",
-            (probe.episodic_query, probe.episodic_limit),
+            (probe.episodic_query, _effective_episodic_limit(probe)),
         ).fetchall()
         result = []
         for row in rows:
@@ -425,7 +439,7 @@ def _record_native_surface(
         "hermes-native-episodic",
         query_chars=len(probe.episodic_query),
         attributes={
-            "limit": probe.episodic_limit,
+            "limit": _effective_episodic_limit(probe),
             "namespace": "default",
             "query_digest": hashlib.sha256(probe.episodic_query.encode("utf-8")).hexdigest(),
         },
@@ -893,7 +907,7 @@ def _dispatch_real_session_search(
     with _deterministic_session_summarizer():
         return registry.dispatch(
             "session_search",
-            {"query": probe.episodic_query, "limit": probe.episodic_limit},
+            {"query": probe.episodic_query, "limit": _effective_episodic_limit(probe)},
             db=db,
             current_session_id="execution-equivalence-current",
         )
@@ -1210,7 +1224,7 @@ def _capture_adapter(
         episodic_hits = runtime.query(MemoryQuery(
             MemoryKind.EPISODIC,
             probe.episodic_query,
-            limit=probe.episodic_limit,
+            limit=_effective_episodic_limit(probe),
         ))
         runtime.mark_injected(episodic_hits, surface="session_search")
         episodic = tuple(
