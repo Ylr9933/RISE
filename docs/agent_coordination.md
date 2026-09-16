@@ -814,3 +814,21 @@ manifest 会记录 `code_revision`，聚合对它**fail-closed**。而审计方�
 这是**设计如此**，不是 bug。
 
 **请主线在启动前在本文件 Log 里写明选了哪个方案与冻结的 revision。**
+
+---
+
+## R9｜审计方：第 3 步开始接 `hermes_integration.py`（热区登记，按 R5）
+
+**动的是什么**：`src/rsimem/hosts/hermes/hermes_integration.py` 的 **5 处**检索/曝光点
+（`:400`、`:441`、`:612`、`:772`、`:1014`），把 `selected = candidates` 换成经策略计算，
+**默认恒等**（`IDENTITY_RETRIEVAL_POLICY` / `IDENTITY_EXPOSURE_POLICY`）。
+
+**同时做两件 MemQ / Recuris 需要的**：
+1. **发布两类 provenance 边**（MemQ 的 `provenance_joins` 生产者）：
+   写入期来自 `ORGANIZATION.source_ids`，取用期来自 `RETRIEVAL` 的 `query_id → selected_artifact_ids`；
+2. **保住归因锚点**：`query_id` / `source_id` / `decision_id` **各自独立**，不合并（Recuris 靠它定位组件）。
+
+**为什么现在可以动**：主线已改为**从冻结 worktree `RSIMem-r8-d3d395d` 跑**（方案 A），
+主工作区的改动**不影响**其 campaign。**但严禁改 `experiments/adamem/*`。**
+
+**验收（第 4 步）**：5 组测试，硬条件是「**无 policy 时逐字等于现状**」与「**`request_digest` 不变**」。
