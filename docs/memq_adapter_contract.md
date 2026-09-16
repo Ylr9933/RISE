@@ -57,25 +57,42 @@ structural counts silently change.
 ## 3. Three fail-closed rules
 
 Every one of these guards a way MemQ reports success while doing nothing. They are the
-reason the adapter is not a thin format conversion.
+reason the adapter is not a thin format conversion. **Implemented in
+`src/rsimem/memory_systems/memq/projection.py`** (`project_memory_edges`,
+`project_memid_pair`, `memq_update_input`), with 25 tests in
+`tests/core/test_memq_projection.py`.
 
-1. **γ > 0 and λ > 0 are required when `provenance_joins` is consumed.**
-   `value_driven.RLConfig` defaults `gamma = 0.0` (`value_driven.py:21`), and with γ = 0 the
-   child term is skipped (`if child_id and gamma > 0`) and every BFS depth has
-   `(0·λ)^depth = 0 < 1e-12` → `continue`. The DAG becomes provably **inert**: supplying it
-   perfectly changes nothing. The shipped YAMLs do set γ = 0.5 (0.35 for GPQA), so this is a
-   config-omission trap, not the normal path. *A declared channel that cannot influence the
-   update is information starvation and must be reported, exactly like a missing one.*
-2. **Every projected parent id must resolve to a memory artifact in the store.**
+1. **The DAG half requires gamma > 0 *and* lambda > 0.** `value_driven.RLConfig` defaults
+   `gamma = 0.0` (`value_driven.py:21`) while every shipped YAML sets 0.5 (GPQA 0.35).
+   The two halves of the edge die separately, and the distinction matters:
+   - the **child-value bootstrap** is skipped when gamma = 0 (`if child_id and gamma > 0`),
+     so delta degenerates to `reward - Q(parent)`;
+   - the **structural BFS** is dead when gamma*lambda tends to 0, because every depth has
+     `(gamma*lambda)**depth < 1e-12` -> `continue`, so `memid_pair` cannot move any ancestor;
+   - the **`retrieved_ids` list still updates parents** under gamma = 0 -- that *is* MemRL
+     single-step, which is a legitimate arm, not a broken one.
+   So the rule is precise rather than blanket: `require_structure=True` (the default) raises
+   `MemQStructureInert` unless both factors are positive, and a gamma = 0 arm is reachable
+   only by explicitly passing `require_structure=False`, where `memq_update_input` reports
+   `dag_is_live: false` instead of hiding it.
+2. **Every projected parent and child id must resolve in MemQ's store.**
    MemQ skips unresolvable parents silently (`parent_item = self._store.get(parent_id); if
-   parent_item is None: continue`), so feeding it operation ids or artifact ids that its
-   store does not know would yield `td_count = 0` — the zero-edge failure in a new place.
-   The adapter must therefore project *the store's* ids and assert resolvability at
-   projection time, not after the run.
-3. **Missing required edges raise; they never become an empty edge list.**
-   The `"[MemQ] No edges"` log line is a warning-shaped success. RSIMem's side must raise
-   (`ProvenanceStarved` today) so the arm is reported as starved rather than measured as a
-   no-op result.
+   parent_item is None: continue`), so feeding it operation ids, or our artifact ids when
+   the store keys are different, yields `td_count = 0`. `project_memory_edges` therefore
+   requires the caller to pass the store's own id set and raises `MemQUnresolvableMemory`
+   naming the offenders -- including the case where a plausible *operation* id is
+   substituted for a memory id.
+3. **Absent, ungraded and `None` stay distinguishable.**
+   - a missing `new_memory_ids[evidence_id]` key raises `MemQUnresolvedNewMemory`
+     ("never recorded"), while an explicit `None` means "created nothing" and is projected
+     as `new_mem_id: None`, which MemQ represents honestly as `child_q = 0`;
+   - an ungraded observation (`outcome_success is None`) raises `MemQRewardUndefined`
+     rather than defaulting to failure, because a defaulted reward invents the TD target;
+   - missing required edges raise (`ProvenanceStarved` at the graph level) rather than
+     becoming an empty list, so the arm is reported starved instead of measured as a no-op.
+   `effective_depth()` also recomputes how far credit actually reaches under MemQ's own
+   `< 1e-12` stop rule, so a configured `structural_max_depth: 7` is not read as
+   "seven hops" when the decay factor stops it at four.
 
 ## 4. Division of labour (what is instrument, what is method)
 
@@ -93,6 +110,11 @@ happened. So the RSIMem-side artefact is an adapter in `src/rsimem/memory_system
   necessary only if we want RSIMem to drive the Q-update as a component policy.
 - **not needed:** `resource_telemetry`. MemQ logs tokens and phase timings for its own runs
   (`bfcl_rl_runner.py:932-938`, `:1044-1046`) but its update never reads them.
+- **deliberately not in `memory_systems/registry.py`:** that registry enumerates memory
+  *backends* RSIMem's own runtime can drive (`MemorySystemCapability` + `MemoryKind`), and
+  MemQ does not implement `MemoryBackend` — it has its own store and loop. `memory_systems/memq/`
+  therefore holds a *projection*, and adding a `capability_for("memq")` entry would claim
+  something untrue.
 
 ## 5. Blockers, stated plainly
 
