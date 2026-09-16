@@ -10,7 +10,7 @@ from rsimem.memory.component_boundary import (
 
 def _manifest() -> dict[str, object]:
     return {
-        "base_model": "gpt-5.6-luna", "meta_agent_model": "gpt-5.6-luna",
+        "base_model": "gpt-5.6-terra", "meta_agent_model": "gpt-5.6-terra",
         "temperature": 0.0, "update_budget": 1, "source_sequence_digest": "source",
         "config_digest": "config", "registry_digest": "registry",
         "surface_policy": {"memory": True},

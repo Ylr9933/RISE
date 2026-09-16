@@ -25,7 +25,7 @@ def test_batch_manifest_has_three_isolated_replicates(tmp_path: Path) -> None:
     runs = [run for run in manifest.runs if run.condition is AdaMemCondition.MEM0_STATIC]
     assert len(runs) == 3
     assert len({run.mem0_collection for run in runs}) == 3
-    assert manifest.base_model == "gpt-5.6-luna"
+    assert manifest.base_model == "gpt-5.6-terra"
 
 
 @pytest.mark.parametrize("max_workers", (0, 4))

@@ -36,7 +36,7 @@ def _read(path: Path) -> dict[str, Any]:
 
 def build_batch_manifest(
     *, source_sequence: Path, family_id: str, config: Path, registry: Path,
-    base_model: str = "gpt-5.6-luna", meta_agent_model: str = "gpt-5.6-luna",
+    base_model: str = "gpt-5.6-terra", meta_agent_model: str = "gpt-5.6-terra",
     token_budget: int = 4096, update_budget: int = 1, replicate_count: int = 3,
     temperature: float = 0.0,
 ) -> AdaMemComparisonManifest:
@@ -59,7 +59,7 @@ def run_replicate_batch(
     *, source_sequence: Path, family_id: str, condition: AdaMemCondition,
     output_root: Path, past_bin: Path, past_root: Path, config: Path, registry: Path,
     base_url: str, api_key: str | None, batch_id: str, cutover_label: str,
-    base_model: str = "gpt-5.6-luna", meta_agent_model: str = "gpt-5.6-luna",
+    base_model: str = "gpt-5.6-terra", meta_agent_model: str = "gpt-5.6-terra",
     replicate_count: int = 3, temperature: float = 0.0, dry_run: bool = False,
     max_workers: int = 3, code_revision: Mapping[str, object] | None = None,
     native_hermes: bool = False, condition_label: str | None = None,
@@ -125,7 +125,7 @@ def run_replicate_attempt(
     output_root: Path, past_bin: Path, past_root: Path, config: Path, registry: Path,
     base_url: str, api_key: str | None, attempt_id: str, logical_batch_id: str,
     logical_replicate: int, attempt_index: int, cutover_label: str,
-    base_model: str = "gpt-5.6-luna", meta_agent_model: str = "gpt-5.6-luna",
+    base_model: str = "gpt-5.6-terra", meta_agent_model: str = "gpt-5.6-terra",
     temperature: float = 0.0, dry_run: bool = False,
     code_revision: Mapping[str, object] | None = None, native_hermes: bool = False,
     condition_label: str | None = None, retry_of: Path | None = None,

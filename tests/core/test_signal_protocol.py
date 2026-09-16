@@ -18,7 +18,7 @@ def _protocol() -> ProcessSignalAnalysisProtocol:
         training_family_ids=("SM02_constraint_retention",),
         task_template_group_ids=("sm02-process-pilot-train-v1",),
         task_manifest_digest="a" * 64,
-        provider_model="coding.tu-zi.com/gpt-5.6-luna",
+        provider_model="coding.tu-zi.com/gpt-5.6-terra",
         replicate_count=3,
         observation_window="window.pre_registered.v1",
         case_dedup_rule="logical_case_v1",
@@ -41,7 +41,7 @@ def test_protocol_rejects_duplicate_or_unfrozen_configuration() -> None:
             training_family_ids=("SM02_constraint_retention", "SM02_constraint_retention"),
             task_template_group_ids=("sm02-process-pilot-train-v1",),
             task_manifest_digest="a" * 64,
-            provider_model="coding.tu-zi.com/gpt-5.6-luna",
+            provider_model="coding.tu-zi.com/gpt-5.6-terra",
             replicate_count=3,
             observation_window="window.pre_registered.v1",
             case_dedup_rule="logical_case_v1",
@@ -113,7 +113,7 @@ def test_protocol_manifest_binding_is_deterministic_and_result_independent() -> 
         "modelProfile": {
             "resolved": {
                 "providerBaseUrl": "https://coding.tu-zi.com/v1",
-                "modelId": "gpt-5.6-luna",
+                "modelId": "gpt-5.6-terra",
             },
         },
     }
@@ -122,7 +122,7 @@ def test_protocol_manifest_binding_is_deterministic_and_result_independent() -> 
     assert protocol.training_family_ids == ("SM02_constraint_retention",)
     assert protocol.task_template_group_ids == ("sm02-process-pilot-train-v1",)
     assert protocol.task_manifest_digest == "a" * 64
-    assert protocol.provider_model == "https://coding.tu-zi.com/v1/gpt-5.6-luna"
+    assert protocol.provider_model == "https://coding.tu-zi.com/v1/gpt-5.6-terra"
     assert protocol.no_signal_case_id == PROCESS_SIGNAL_NO_SIGNAL_CASE_ID
 
     changed = dict(manifest)

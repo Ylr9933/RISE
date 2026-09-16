@@ -265,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--source-formal-manifest", type=Path, default=DEFAULT_SOURCE_FORMAL_MANIFEST)
     build.add_argument("--output-root", type=Path, required=True)
     build.add_argument("--base-url", default=DEFAULT_BASE_URL)
-    build.add_argument("--base-model", default="gpt-5.6-luna")
+    build.add_argument("--base-model", default="gpt-5.6-terra")
     build.set_defaults(func=cmd_build_manifest)
 
     audit = sub.add_parser("audit-manifest", help="re-validate a frozen manifest")

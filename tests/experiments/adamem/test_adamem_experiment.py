@@ -14,7 +14,7 @@ def _manifest(replicates: int = 1) -> AdaMemComparisonManifest:
     return AdaMemComparisonManifest.create(
         family_id="SM01_preference_adoption", train_sequence_id="train.v1",
         n_plus_one_sequence_id="n-plus-one.v1", fixture_digest="a" * 64,
-        base_model="gpt-5.6-luna", meta_agent_model="gpt-5.6-luna",
+        base_model="gpt-5.6-terra", meta_agent_model="gpt-5.6-terra",
         token_budget=4096, update_budget=1, replicate_count=replicates,
     )
 

@@ -17,7 +17,7 @@ from enum import StrEnum
 
 SCHEMA = "rsimem-base-memory-comparison-manifest-v1"
 PROTOCOL_ID = "base-memory-comparison-v1"
-FROZEN_MODEL_ID = "gpt-5.6-luna"
+FROZEN_MODEL_ID = "gpt-5.6-terra"
 
 
 def _canonical(value: object) -> str:

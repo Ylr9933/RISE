@@ -31,7 +31,17 @@ def test_luna_chat_request_explicitly_disables_reasoning() -> None:
     assert kwargs["extra_body"]["reasoning_effort"] == "none"
 
 
-def test_other_models_do_not_receive_luna_override() -> None:
+def test_the_campaign_model_also_gets_the_gateway_override() -> None:
+    """Terra is served by the same route, so it needs the same field."""
+    agent = AIAgent(
+        model="gpt-5.6-terra", api_key="test", base_url="https://example.test/v1",
+        reasoning_config={"enabled": False}, max_tokens=64, temperature=0.0,
+    )
+    kwargs = agent._build_api_kwargs([{"role": "user", "content": "hello"}])
+    assert kwargs["extra_body"]["reasoning_effort"] == "none"
+
+
+def test_other_models_do_not_receive_the_gateway_override() -> None:
     agent = AIAgent(
         model="gpt-5.4", api_key="test", base_url="https://example.test/v1",
         reasoning_config={"enabled": False}, max_tokens=64, temperature=0.0,

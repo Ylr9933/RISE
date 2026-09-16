@@ -20,7 +20,7 @@ def test_freeze_binds_exactly_26_verified_family_configs(tmp_path: Path) -> None
         "schema": "rsimem-adamem-full-suite-formal-manifest-v1",
         "family_count": 26,
         "replicate_count": 3,
-        "base_model": "gpt-5.6-luna",
+        "base_model": "gpt-5.6-terra",
         "formal_manifest_digest": "source-digest",
         "families": [
             {"family_id": f"F{index:02d}", "config": str(config),

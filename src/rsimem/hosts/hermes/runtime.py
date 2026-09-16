@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 
 
-FROZEN_AUXILIARY_SESSION_SEARCH_MODEL = "gpt-5.6-luna"
+FROZEN_AUXILIARY_SESSION_SEARCH_MODEL = "gpt-5.6-terra"
 
 
 def build_past_environment(

@@ -29,7 +29,7 @@ def test_manifest_requires_all_isolated_backends() -> None:
     )
     assert {run.condition for run in manifest.runs} == set(HISTORICAL_BASE_MEMORY_CONDITIONS)
     assert len({run.hermes_home_directory for run in manifest.runs}) == 3
-    assert manifest.base_model == "gpt-5.6-luna"
+    assert manifest.base_model == "gpt-5.6-terra"
 
 
 def test_no_memory_preserves_persistence_and_only_removes_semantic_memory() -> None:
@@ -92,7 +92,7 @@ def test_all_memory_off_materializes_only_its_explicit_run(tmp_path: Path) -> No
 
 def test_compare_rejects_model_or_fixture_drift() -> None:
     common = {"manifest_id": "left", "runs": [], "sequence_digest": "a", "run_id": "one", "condition": "NoMemory", "backend": {}, "port_offset": 1,
-              "state_directory": "state", "trace_directory": "trace", "artifact_directory": "artifacts", "hermes_home_directory": "home", "base_model": "gpt-5.6-luna"}
+              "state_directory": "state", "trace_directory": "trace", "artifact_directory": "artifacts", "hermes_home_directory": "home", "base_model": "gpt-5.6-terra"}
     right = {**common, "run_id": "two", "condition": "Mem0Static", "base_model": "gpt-5.4"}
     with pytest.raises(ValueError, match="identity drift"):
         compare_run_manifests(common, right)
@@ -100,7 +100,7 @@ def test_compare_rejects_model_or_fixture_drift() -> None:
 
 def test_compare_accepts_fresh_assembly_and_backend_sequence_difference() -> None:
     left = {"manifest_id": "one", "runs": ["one"], "sequence_digest": "a", "run_id": "one", "condition": "NoMemory", "backend": {"id": "none"}, "port_offset": 1,
-            "state_directory": "state-one", "trace_directory": "trace-one", "artifact_directory": "artifacts-one", "hermes_home_directory": "home-one", "base_model": "gpt-5.6-luna"}
+            "state_directory": "state-one", "trace_directory": "trace-one", "artifact_directory": "artifacts-one", "hermes_home_directory": "home-one", "base_model": "gpt-5.6-terra"}
     right = {**left, "manifest_id": "two", "runs": ["two"], "sequence_digest": "b", "run_id": "two", "condition": "Mem0Static", "backend": {"id": "mem0"}, "port_offset": 2,
              "state_directory": "state-two", "trace_directory": "trace-two", "artifact_directory": "artifacts-two", "hermes_home_directory": "home-two"}
     assert set(compare_run_manifests(left, right)) == {"manifest_id", "runs", "sequence_digest", "run_id", "condition", "backend", "port_offset", "state_directory", "trace_directory", "artifact_directory", "hermes_home_directory"}
@@ -179,6 +179,6 @@ def test_auxiliary_session_search_uses_same_provider(monkeypatch: pytest.MonkeyP
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     env = _past_environment(base_url="https://provider.example/v1", api_key="run-key")
     assert env["AUXILIARY_SESSION_SEARCH_BASE_URL"] == "https://provider.example/v1"
-    assert env["AUXILIARY_SESSION_SEARCH_MODEL"] == "gpt-5.6-luna"
+    assert env["AUXILIARY_SESSION_SEARCH_MODEL"] == "gpt-5.6-terra"
     assert env["AUXILIARY_SESSION_SEARCH_API_KEY"] == "run-key"
     assert env["ANTHROPIC_API_KEY"] == "run-key"

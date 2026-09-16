@@ -175,7 +175,9 @@ def test_launcher_rejects_base_meta_model_drift_before_execution(tmp_path: Path)
             condition=AdaMemCondition.MEM0_STATIC, cutover_label="learn", output_root=tmp_path,
             past_bin=tmp_path / "past", past_root=tmp_path, config=tmp_path / "config",
             registry=tmp_path / "registry", base_model="gpt-5.6-terra",
-            meta_agent_model="gpt-5.6-luna", base_url="https://example.test/v1", api_key=None,
+            # deliberately a different model: this test asserts the launcher
+            # refuses a base/meta mismatch before it executes anything
+            meta_agent_model="gpt-5.4", base_url="https://example.test/v1", api_key=None,
             update_budget=1, temperature=0.0, dry_run=True,
         )
 
@@ -323,8 +325,8 @@ def test_run_manifest_allows_only_condition_identity_differences(tmp_path: Path)
     common = {
         "schema": "rsimem-adamem-run-manifest-v1", "protocol_id": "adamem-trajectory-baseline-v1",
         "run_id": "a", "condition": "B0_mem0_static", "feedback_view": None,
-        "source_sequence_digest": "a" * 64, "split_id": "split", "base_model": "gpt-5.6-luna",
-        "meta_agent_model": "gpt-5.6-luna", "temperature": 0.0, "update_budget": 1,
+        "source_sequence_digest": "a" * 64, "split_id": "split", "base_model": "gpt-5.6-terra",
+        "meta_agent_model": "gpt-5.6-terra", "temperature": 0.0, "update_budget": 1,
         "policy_update_space": "versioned_semantic_extraction_policy_only",
         "mem0_backend": "static-writeback-hermes-v1", "past_bin_digest": "b" * 64,
         "config_digest": "c" * 64, "registry_digest": "d" * 64, "port_offset": 1000,

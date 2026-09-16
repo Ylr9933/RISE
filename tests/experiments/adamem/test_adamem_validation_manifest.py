@@ -20,7 +20,7 @@ def _write_source(tmp_path: Path, family_ids: tuple[str, ...]) -> Path:
     source = {
         "schema": "rsimem-adamem-full-suite-formal-manifest-v1",
         "formal_manifest_digest": "protocol-digest",
-        "base_model": "gpt-5.6-luna",
+        "base_model": "gpt-5.6-terra",
         "replicate_count": 3,
         "families": [
             {

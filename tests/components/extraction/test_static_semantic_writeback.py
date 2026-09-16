@@ -67,7 +67,7 @@ def _candidate(*, parent: ExtractionPromptPolicyArtifact) -> ExtractionPromptPol
             "future-useful-scope", ExtractionPolicyRule("future-useful-scope", text),
         ),),
         generation_provenance=ExtractionGenerationProvenance(
-            "gpt-5.6-luna", "1" * 64, "static-writeback.fixture", "cutoff.fixture",
+            "gpt-5.6-terra", "1" * 64, "static-writeback.fixture", "cutoff.fixture",
             "2" * 64, "3" * 64,
             RawResourceUsage(input_tokens=1, output_tokens=1, model_requests=1),
         ),

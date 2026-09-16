@@ -107,6 +107,12 @@ HONCHO_TOOL_NAMES = {
 }
 
 
+#: Models served by the gateway route that rejects tool-bearing requests
+#: carrying an implied reasoning mode.  Extend when a new model is added to
+#: the campaign; see benchmarks/past-bench/RSIMEM_MODIFICATIONS.md.
+_NO_REASONING_GATEWAY_MODELS = frozenset({"gpt-5.6-luna", "gpt-5.6-terra"})
+
+
 def _transient_retry_limit() -> int:
     """Return the bounded retry budget for transient model-provider failures."""
     raw = os.getenv("HERMES_MAX_RETRIES", "3")
@@ -4717,13 +4723,16 @@ class AIAgent:
                         "effort": "medium"
                     }
 
-        # The Luna gateway defaults tool-bearing chat-completions requests to
+        # This gateway defaults tool-bearing chat-completions requests to
         # reasoning unless this OpenAI-compatible field is explicit.  Its
         # /v1/chat/completions route rejects that combination, so preserving
         # the configured no-reasoning mode requires a top-level override.
+        # The behaviour belongs to the gateway, not to one model: keying it on
+        # a single model name silently dropped the override for every other
+        # model served by the same route.  See RSIMEM_MODIFICATIONS.md.
         if (
             self.reasoning_config == {"enabled": False}
-            and self.model.lower() == "gpt-5.6-luna"
+            and self.model.lower() in _NO_REASONING_GATEWAY_MODELS
         ):
             extra_body["reasoning_effort"] = "none"
 

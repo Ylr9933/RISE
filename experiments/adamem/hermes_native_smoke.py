@@ -60,7 +60,7 @@ def _assert_native_batch(root: Path, expected_condition: str, dry_run: bool) -> 
 def run_smoke(
     *, formal_manifest: Path, output_root: Path, past_bin: Path, past_root: Path,
     config: Path, registry: Path, base_url: str, api_key: str | None,
-    base_model: str = "gpt-5.6-luna", meta_agent_model: str = "gpt-5.6-luna",
+    base_model: str = "gpt-5.6-terra", meta_agent_model: str = "gpt-5.6-terra",
     dry_run: bool = False,
 ) -> dict[str, object]:
     formal = load(formal_manifest)
@@ -125,8 +125,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--registry", type=Path, required=True)
     parser.add_argument("--base-url", required=True)
-    parser.add_argument("--base-model", default="gpt-5.6-luna")
-    parser.add_argument("--meta-agent-model", default="gpt-5.6-luna")
+    parser.add_argument("--base-model", default="gpt-5.6-terra")
+    parser.add_argument("--meta-agent-model", default="gpt-5.6-terra")
     parser.add_argument("--api-key-env", default="GPT_LUNA_API_KEY")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)

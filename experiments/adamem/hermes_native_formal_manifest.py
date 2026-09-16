@@ -26,7 +26,7 @@ def _file_digest(path: Path) -> str:
 
 def build_formal_manifest(
     *, source_formal_manifest: Path, output_root: Path, code_revision: Mapping[str, object],
-    base_url: str, base_model: str = "gpt-5.6-luna",
+    base_url: str, base_model: str = "gpt-5.6-terra",
 ) -> dict[str, object]:
     """Bind frozen fixtures to the native semantic-extraction adapter only."""
     source = load(source_formal_manifest)

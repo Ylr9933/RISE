@@ -25,3 +25,28 @@ RSIMem vendors the benchmark to make experiment runtime changes reproducible. Lo
   store. Task definitions, answer keys, grading criteria and the
   persistence-control semantics themselves are untouched.
   Regression tests: `tests/hosts/test_paired_protocol_policy_scoping.py`.
+
+## 2026-09-16 — generalize the no-reasoning gateway override
+
+**File:** `agents/hermes-agent/run_agent.py` (`_build_api_kwargs`)
+**Test:** `tests/test_hermes_luna_reasoning.py`
+
+This gateway defaults tool-bearing `/v1/chat/completions` requests to reasoning,
+and rejects that combination unless a top-level `reasoning_effort` is explicit.
+The existing override preserved the configured no-reasoning mode, but keyed on
+one model name:
+
+```python
+and self.model.lower() == "gpt-5.6-luna"
+```
+
+The behaviour is a property of the route, not of that model, so every other
+model served by it silently lost the override.  The campaign is moving to
+`gpt-5.6-terra`, which would have hit exactly that rejection.  The condition now
+tests membership in a named set, `_NO_REASONING_GATEWAY_MODELS`, containing both
+models; behaviour for `gpt-5.6-luna` is unchanged, and the "other models do not
+receive the override" test still holds for a model outside the set.
+
+This is a disclosed benchmark modification.  It changes what the agent sends on
+the wire, so it invalidates the frozen `hermesAgent.gitTreeDigest` recorded in
+`docs/archive/baseline_manifest_20260901.json`.

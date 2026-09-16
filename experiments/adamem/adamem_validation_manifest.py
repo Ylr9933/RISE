@@ -72,7 +72,7 @@ def build_validation_manifest(
     source = load(source_formal_manifest)
     if source.get("schema") != "rsimem-adamem-full-suite-formal-manifest-v1":
         raise ValueError("validation source must be the frozen AdaMem full-suite manifest")
-    if source.get("base_model") != "gpt-5.6-luna" or source.get("replicate_count") != 3:
+    if source.get("base_model") != "gpt-5.6-terra" or source.get("replicate_count") != 3:
         raise ValueError("validation source model or replicate identity drifted")
     records = {
         str(item["family_id"]): item
@@ -114,8 +114,8 @@ def build_validation_manifest(
         "source_formal_protocol_digest": source["formal_manifest_digest"],
         "output_root": str(output_root.resolve()),
         "base_url": base_url,
-        "base_model": "gpt-5.6-luna",
-        "meta_agent_model": "gpt-5.6-luna",
+        "base_model": "gpt-5.6-terra",
+        "meta_agent_model": "gpt-5.6-terra",
         "temperature": 0.0,
         "token_budget": 4096,
         "update_budget": 1,

@@ -37,7 +37,7 @@ from .adamem_runtime import (
 )
 
 
-FROZEN_MODEL_ID = "gpt-5.6-luna"
+FROZEN_MODEL_ID = "gpt-5.6-terra"
 
 
 _past_environment = build_past_environment

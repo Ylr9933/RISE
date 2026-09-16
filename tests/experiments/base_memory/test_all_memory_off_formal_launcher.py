@@ -24,7 +24,7 @@ def _source_manifest(tmp_path: Path) -> Path:
         "schema": "rsimem-adamem-full-suite-formal-manifest-v1",
         "family_count": 26,
         "replicate_count": 3,
-        "base_model": "gpt-5.6-luna",
+        "base_model": "gpt-5.6-terra",
         "formal_manifest_digest": "source-digest",
         "families": [
             {"family_id": f"F{index:02d}", "config": str(config), "config_digest": _digest(config), "category": "cross-workflow"}
