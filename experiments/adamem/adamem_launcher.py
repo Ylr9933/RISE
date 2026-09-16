@@ -22,6 +22,7 @@ from rsimem.evaluation.acceptance import require_complete_phase
 from rsimem.hosts.hermes.runtime import build_past_environment
 
 from rsimem.memory_systems.adamem.adapter import (
+    AdaMemFeedbackView,
     AdaMemPolicy,
     bind_to_static_writeback,
     resolve_feedback_channels,
@@ -32,6 +33,7 @@ from rsimem.memory.surface_policy import RuntimeSurfacePolicy
 from .adamem_experiment import AdaMemCondition, AdaMemRunSpec, feedback_view_for_condition
 from .adamem_runtime import (
     AdaMemPolicyReceipt,
+    _channel_digest,
     build_pure_process_feedback,
     materialize_phase_manifest,
     materialize_static_manifest,
@@ -52,6 +54,35 @@ def _write_json(path: Path, value: object) -> None:
 
 def _file_digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _observed_code_revision(repo_root: Path | None = None) -> dict[str, object]:
+    """Read the live source revision at run start for provenance validation."""
+
+    root = (repo_root or Path.cwd()).expanduser().resolve()
+
+    def git(*args: str) -> str:
+        try:
+            return subprocess.run(
+                ["git", *args], cwd=root, check=True, capture_output=True,
+                text=True,
+            ).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            return ""
+
+    return {
+        "git_revision": git("rev-parse", "HEAD"),
+        "working_tree": "clean" if git("status", "--porcelain=v1") == "" else "dirty",
+    }
+
+
+def _parse_feedback_channels(raw: str | None) -> tuple[str, ...] | None:
+    if raw is None:
+        return None
+    values = tuple(item.strip() for item in raw.split(",") if item.strip())
+    if len(values) != len(set(values)):
+        raise ValueError("--feedback-channels must not contain duplicates")
+    return values
 
 
 def _read_yaml(path: Path) -> dict[str, object]:
@@ -113,6 +144,7 @@ def compare_run_manifests(left_path: Path, right_path: Path) -> dict[str, tuple[
     allowed = {
         "run_id", "condition", "feedback_view", "port_offset", "split_id",
         "state_directory", "trace_directory", "artifact_directory", "mem0_collection",
+        "feedback_channels", "feedback_channel_digest",
     }
     differences = {
         key: (left[key], right[key]) for key in left if left[key] != right[key]
@@ -231,7 +263,9 @@ def run_trajectory(
     port_offset: int = 1000, dry_run: bool = False,
     condition_label: str | None = None,
     code_revision: Mapping[str, object] | None = None,
+    observed_code_revision: Mapping[str, object] | None = None,
     native_hermes: bool = False,
+    feedback_channels: tuple[str, ...] | None = None,
 ) -> AdaMemPolicyReceipt:
     """Execute prefix/update/suffix with a policy state transition at the cutover."""
 
@@ -276,6 +310,24 @@ def run_trajectory(
     prefix_root = run_root / "prefix"
     suffix_root = run_root / "suffix"
     policy_root = AdaMemPolicy.root()
+    configured_channels = (
+        tuple(sorted(resolve_feedback_channels(
+            feedback_view=AdaMemFeedbackView.CUSTOM,
+            channels=feedback_channels,
+        )))
+        if feedback_channels is not None else None
+    )
+    declared_view = feedback_view_for_condition(condition)
+    effective_view = (
+        AdaMemFeedbackView.CUSTOM if configured_channels is not None else declared_view
+    )
+    selected_channels = (
+        configured_channels
+        if configured_channels is not None
+        else tuple(sorted(resolve_feedback_channels(feedback_view=declared_view)))
+        if declared_view is not None else ()
+    )
+    observed_revision = dict(observed_code_revision or _observed_code_revision())
     root_file = run_root / "policies" / "policy_root.json"
     _write_json(root_file, policy_root.payload())
     _write_json(run_root / "trajectory_split.json", split.payload())
@@ -284,10 +336,9 @@ def run_trajectory(
         "protocol_id": "adamem-trajectory-baseline-v1",
         "run_id": run.run_id,
         "condition": condition_label or condition.value,
-        "feedback_view": (
-            feedback_view_for_condition(condition).value
-            if feedback_view_for_condition(condition) is not None else None
-        ),
+        "feedback_view": effective_view.value if effective_view is not None else None,
+        "feedback_channels": list(selected_channels),
+        "feedback_channel_digest": _channel_digest(selected_channels),
         "source_sequence_digest": _file_digest(source_sequence),
         "split_id": split.split_id,
         "base_model": base_model,
@@ -314,6 +365,7 @@ def run_trajectory(
         "port_offset": port_offset,
         "replicate": run.replicate,
         "code_revision": dict(code_revision or {}),
+        "observed_code_revision": observed_revision,
         "state_directory": run.state_directory,
         "trace_directory": run.trace_directory,
         "artifact_directory": run.artifact_directory,
@@ -346,7 +398,9 @@ def run_trajectory(
                 ), cwd=past_root, check=True, env=environment,
             )
             _require_accepted_phase(run_root / "static")
-        receipt = AdaMemPolicyReceipt.static(split=split, policy=policy_root)
+        receipt = AdaMemPolicyReceipt.static(
+            split=split, policy=policy_root, feedback_channels=selected_channels,
+        )
         _write_json(run_root / "policy_receipt.json", receipt.payload())
         return receipt
 
@@ -373,7 +427,7 @@ def run_trajectory(
         )
         _require_accepted_phase(prefix_root)
 
-    feedback_view = feedback_view_for_condition(condition)
+    feedback_view = effective_view
     policy = policy_root
     # Every condition that declares a feedback view gets a real update attempt.
     # The family's declared persistence surface is recorded, never enforced.
@@ -385,7 +439,10 @@ def run_trajectory(
             # from the view's name, so that a custom subset cannot silently be
             # handed the wrong shape (e.g. trajectory fields for a view that
             # never asked for the trajectory channel).
-            selected = resolve_feedback_channels(feedback_view=feedback_view)
+            selected = resolve_feedback_channels(
+                feedback_view=feedback_view,
+                channels=selected_channels if feedback_view is AdaMemFeedbackView.CUSTOM else None,
+            )
             feedback: dict[str, object] = {}
             if "terminal_outcome" in selected:
                 feedback["terminal_outcome"] = {
@@ -397,6 +454,7 @@ def run_trajectory(
         else:
             feedback = build_pure_process_feedback(
                 feedback_view=feedback_view, trace_paths=_trace_paths(prefix_root),
+                channels=selected_channels if feedback_view is AdaMemFeedbackView.CUSTOM else None,
             )
         if api_key is None and not dry_run:
             raise ValueError("AdaMem update requires an API key")
@@ -418,6 +476,7 @@ def run_trajectory(
         result = update_policy(
             parent=policy_root, feedback_view=feedback_view, feedback=feedback,
             reflect=reflect,
+            channels=selected_channels if feedback_view is AdaMemFeedbackView.CUSTOM else None,
         )
         policy = result.candidate_policy
         receipt = AdaMemPolicyReceipt.from_update(split=split, result=result)
@@ -425,6 +484,8 @@ def run_trajectory(
             "feedback_view": feedback_view.value,
             "feedback_digest": result.feedback_digest,
             "request_digest": result.request_digest,
+            "feedback_channels": list(result.channels),
+            "feedback_channel_digest": _channel_digest(result.channels),
         })
         if not dry_run:
             if updater_usage is None:
@@ -503,6 +564,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--meta-agent-model", default=FROZEN_MODEL_ID)
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--api-key-env", default="GPT_LUNA_API_KEY")
+    parser.add_argument(
+        "--feedback-channels",
+        help="Comma-separated explicit AdaMem feedback channels (custom view).",
+    )
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--port-offset", type=int, default=1000)
     parser.add_argument("--dry-run", action="store_true")
@@ -522,6 +587,7 @@ def main(argv: list[str] | None = None) -> int:
         base_url=args.base_url, api_key=os.environ.get(args.api_key_env),
         update_budget=1, temperature=args.temperature, dry_run=args.dry_run,
         port_offset=args.port_offset,
+        feedback_channels=_parse_feedback_channels(args.feedback_channels),
     )
     receipt = run_trajectory(condition=condition, **common)
     print(json.dumps(receipt.payload(), ensure_ascii=True, sort_keys=True))

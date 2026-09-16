@@ -58,6 +58,7 @@ def test_formal_aggregate_uses_three_replicate_macros(monkeypatch, tmp_path: Pat
                 _write(run_root / "run_manifest.json", {
                     "condition": label,
                     "code_revision": revision,
+                    "observed_code_revision": revision,
                     "replicate": replicate,
                     "run_id": run_id,
                 })
@@ -90,3 +91,22 @@ def test_formal_aggregate_uses_three_replicate_macros(monkeypatch, tmp_path: Pat
     assert b2["std"] > 0
     assert result["paired_evaluation_delta_by_replicate"]["values"] == pytest.approx([0.1, 0.1, 0.1])
     assert result["b2_policy_outcomes"] == {"updated": 78}
+
+
+def test_formal_aggregate_rejects_live_revision_drift(tmp_path: Path) -> None:
+    revision = {"git_revision": "declared", "working_tree": "clean"}
+    run_root = tmp_path / "run"
+    _write(run_root / "run_manifest.json", {
+        "condition": "HermesNative_static",
+        "code_revision": revision,
+        "observed_code_revision": {"git_revision": "live-drift", "working_tree": "clean"},
+    })
+    _write(run_root / "static" / "sequence_results.json", _phase(0.5, 3))
+    _write(run_root / "policy_receipt.json", {"outcome": "static", "reason_code": "fixture"})
+    with pytest.raises(ValueError, match="observed code revision drifted"):
+        aggregate._run_record(
+            run_root=run_root,
+            condition=AdaMemCondition.MEM0_STATIC,
+            phase="static",
+            expected_revision=revision,
+        )

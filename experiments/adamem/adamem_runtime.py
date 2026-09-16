@@ -39,6 +39,10 @@ def _digest(value: object) -> str:
     return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
 
 
+def _channel_digest(channels: Iterable[str]) -> str:
+    return _digest(list(sorted(set(channels))))
+
+
 def _require_identifier(value: object, name: str) -> str:
     if not isinstance(value, str) or not value or len(value) > 256:
         raise ValueError(f"{name} must be non-empty text")
@@ -312,6 +316,7 @@ class AdaMemPolicyReceipt:
     outcome: str
     reason_code: str
     activation: str
+    feedback_channels: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _require_identifier(self.split_id, "AdaMem split ID")
@@ -319,6 +324,11 @@ class AdaMemPolicyReceipt:
         _require_identifier(self.candidate_policy_version, "AdaMem candidate policy version")
         if self.feedback_view is not None:
             object.__setattr__(self, "feedback_view", AdaMemFeedbackView(self.feedback_view))
+        selected = resolve_feedback_channels(
+            feedback_view=self.feedback_view,
+            channels=self.feedback_channels if self.feedback_view is AdaMemFeedbackView.CUSTOM else None,
+        ) if self.feedback_view is not None else frozenset(self.feedback_channels)
+        object.__setattr__(self, "feedback_channels", tuple(sorted(selected)))
         if self.outcome not in {"updated", "no_update", "static"}:
             raise ValueError("AdaMem policy receipt outcome is invalid")
         if self.activation not in {"activated", "retained"}:
@@ -333,11 +343,18 @@ class AdaMemPolicyReceipt:
             request_digest=result.request_digest, patch_digest=result.patch_digest,
             outcome=result.outcome, reason_code=result.reason_code,
             activation="activated" if result.outcome == "updated" else "retained",
+            feedback_channels=result.channels,
         )
 
     @classmethod
-    def static(cls, *, split: AdaMemTrajectorySplit, policy: AdaMemPolicy) -> "AdaMemPolicyReceipt":
-        return cls(split.split_id, None, policy.version, policy.version, None, None, "static", "updater_disabled", "retained")
+    def static(
+        cls, *, split: AdaMemTrajectorySplit, policy: AdaMemPolicy,
+        feedback_channels: Iterable[str] = (),
+    ) -> "AdaMemPolicyReceipt":
+        return cls(
+            split.split_id, None, policy.version, policy.version, None, None,
+            "static", "updater_disabled", "retained", tuple(feedback_channels),
+        )
 
     # There is deliberately no ``not_applicable`` receipt here.  AdaMem has no
     # capability-based reason to abstain, so the only way this experiment could
@@ -358,6 +375,8 @@ class AdaMemPolicyReceipt:
             "request_digest": self.request_digest, "patch_digest": self.patch_digest,
             "outcome": self.outcome, "reason_code": self.reason_code,
             "activation": self.activation,
+            "feedback_channels": list(self.feedback_channels),
+            "feedback_channel_digest": _channel_digest(self.feedback_channels),
         }
 
 

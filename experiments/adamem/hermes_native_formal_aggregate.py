@@ -103,6 +103,11 @@ def _run_record(
         raise ValueError("formal run condition drifted")
     if manifest.get("code_revision") != dict(expected_revision):
         raise ValueError("formal run code revision drifted")
+    observed = manifest.get("observed_code_revision")
+    if not isinstance(observed, Mapping):
+        raise ValueError("formal run lacks observed code revision")
+    if observed != dict(expected_revision):
+        raise ValueError("formal run observed code revision drifted")
     scores = _score_map(run_root / phase / "sequence_results.json")
     usage = _usage(run_root / phase / "sequence_results.json")
     receipt = _read(run_root / "policy_receipt.json")

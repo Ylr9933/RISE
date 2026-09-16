@@ -8,6 +8,8 @@ from typing import Mapping
 
 from .adamem.adamem_experiment import AdaMemCondition
 from .adamem.adamem_launcher import _require_accepted_phase
+from rsimem.memory_systems.adamem.adapter import AdaMemFeedbackView, resolve_feedback_channels
+from experiments.adamem.adamem_runtime import _channel_digest
 
 
 def _load(path: Path) -> dict[str, object]:
@@ -31,10 +33,28 @@ def audit_batch(batch_root: Path) -> dict[str, object]:
     if result.get("accepted") is not True or not isinstance(outcomes, Mapping) or set(outcomes) != set(run_ids):
         raise ValueError("replicate batch result is not accepted or complete")
     identities: list[dict[str, object]] = []
+    expected_channels = batch.get("feedback_channels", [])
+    if not isinstance(expected_channels, list):
+        raise ValueError("replicate batch feedback channels are malformed")
+    try:
+        expected_channels = list(sorted(resolve_feedback_channels(
+            feedback_view=AdaMemFeedbackView.CUSTOM, channels=expected_channels,
+        ))) if "feedback_channels" in batch else []
+    except ValueError as exc:
+        raise ValueError("replicate batch feedback channels are invalid") from exc
+    if "feedback_channel_digest" in batch and batch.get("feedback_channel_digest") != _channel_digest(expected_channels):
+        raise ValueError("replicate batch feedback channel digest is invalid")
+    expected_observed = batch.get("observed_code_revision")
     for run_id in run_ids:
         root, manifest = batch_root / str(run_id), _load(batch_root / str(run_id) / "run_manifest.json")
         if manifest.get("condition") != condition.value or manifest.get("replicate") not in {1, 2, 3}:
             raise ValueError("replicate identity differs from batch")
+        if "feedback_channels" in manifest and manifest.get("feedback_channels") != expected_channels:
+            raise ValueError("replicate feedback channels differ from batch")
+        if "feedback_channel_digest" in manifest and manifest.get("feedback_channel_digest") != _channel_digest(expected_channels):
+            raise ValueError("replicate feedback channel digest differs from batch")
+        if expected_observed is not None and manifest.get("observed_code_revision") != expected_observed:
+            raise ValueError("replicate observed code revision differs from batch")
         if condition is AdaMemCondition.MEM0_STATIC and (root / "static").is_dir():
             _require_accepted_phase(root / "static")
         else:
