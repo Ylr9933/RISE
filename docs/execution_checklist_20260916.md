@@ -30,7 +30,7 @@ Status: **`current plan`** —— 取代 `implementation_handoff_checklist.md` �
 | `l3_thesis_options.md` | **L3（我们的方法）候选空间**与判决实验。L3 内容**尚未定** |
 | `paper_positioning.md` | 论文定位（**候选，未锁定**）、卖点证据、方法精读判决 |
 | `mem0_retirement_plan.md` | mem0 退役计划与分层架构 |
-| `current_experiment_results.md` | **论文主表**（现由 `experiments/analysis/main_table.py` 生成） |
+| `current_experiment_results.md` | **论文主表** —— ⚠️ 2026-09-16 起旧四组表**作废**；`experiments/analysis/main_table.py` 已重写为读基准 `v2_ability_report.json`，输出 method × 四个 ability，旧分类**有意不保留** |
 | `method_extractions/*.md` | 四篇方法的全文精读证据表（`[V]` 级，带定位） |
 | `agent_coordination.md` | 跨 Agent 握手、决策登记、**只追加的 Log** |
 

@@ -1,3 +1,23 @@
+> ## ⛔ 2026-09-16：下方这张按 `Semantic/Episodic/Procedural/Proactive` 分组的表**已作废**
+>
+> 那套四组分类是**我们自己发明的**，不是基准的。基准按每个 family 声明的
+> `primary_ability` 分组，只有四个 ability：`memory_ability` /
+> `procedural_ability` / `proactive_information_gathering` / `update_ability`
+> （`past_bench/metrics/v2_layer1.py:aggregate_by_ability`）。两套并行分类会让
+> 读者分不清一个数字出自哪套。
+>
+> **已作出的决定（用户 2026-09-16）：有意替换这些语义，不保留旧表。** 因此：
+> * `experiments/analysis/main_table.py` 已重写为**读基准的
+>   `v2_ability_report.json`**，输出 method × ability 表；旧的按四组聚合的生成器
+>   **已删除，不并行保留**；
+> * 下方这张表的数值**从此不可再生**——它们是我们自己的度量、跑在已退役的分类上，
+>   而且全部 campaign 正在基准原生协议下重跑；
+> * 未定义的度量渲染为 `—` 而不是 `0`（基准在没有 family / 没有配对变体时发 `null`，
+>   印成 0 等于凭空造一个测量）。
+>
+> 新表生成方式见下方「复现」一节；真正的数值要等主实验产出 `sequence_report`
+> 之后的 `v2-report`（每族需 `sequence_comparison.json`）。
+
 # Current Experiment Results
 
 Status: `current formal main table`
@@ -28,11 +48,10 @@ Sources: `outputs/all_memory_off_formal_20260911/`,
 fixture，任何漂移都会失败）：
 
 ```bash
+# 每个方法给一个 v2_ability_report.json（由 `past-bench v2-report <trace_dir>` 产出）
 .venv/bin/python -m experiments.analysis.main_table \
-    --ledger outputs/all_memory_off_formal_20260911/all_memory_off_result_ledger.json \
-    --hermes-native-root outputs/base_memory_formal_20260909 \
-    --adamem-aggregate outputs/adamem_mem0_full_trajectory_26family_20260912/provider_runs/validation_aggregate.json \
-    --markdown
+    --run "NoMemory=<run_dir>/v2_ability_report.json" \
+    --run "HermesNative=<run_dir>/v2_ability_report.json"
 ```
 
 **复现时踩到的两个坑（都会给出错的表，已由工具 fail-closed 挡住）**：

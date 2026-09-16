@@ -1,295 +1,147 @@
-"""Reproducible generator for the paper-facing main table.
+"""Generate the paper-facing main table from the benchmark's own ability report.
 
-``docs/current_experiment_results.md`` is the paper's headline table, but it was
-hand-maintained and its values could not be regenerated from the frozen
-artifacts by inspection: each aggregate file exposes a convenient ``near.sd``
-field that uses a *different* spread convention from the one the table
-documents, so reading those fields off directly gives the wrong SD.
+The table is a *method x ability* matrix read straight from a PAST-Bench
+``v2_ability_report.json``, which groups family metrics by the benchmark's
+declared ``primary_ability`` (``past_bench/metrics/v2_layer1.py``,
+``aggregate_by_ability``).  The four abilities are the benchmark's, not ours.
 
-This module pins the documented rule and reproduces all rows exactly:
+The previous version of this module bucketed results by an invented
+Semantic / Episodic / Procedural / Proactive taxonomy and reproduced a
+hand-maintained table from it.  That is deliberately gone, not kept alongside:
+a second, home-made partition made our numbers incomparable with anything the
+benchmark reports, and keeping both would leave the reader to guess which one a
+number came from.  Two consequences worth stating:
 
-    For each replicate, average the accepted scores over the column's fixed task
-    set; then report the mean and the *sample* SD across the three replicate
-    means.  Near and far are computed separately.
-
-Two facts make this work, both verified against the frozen 26-family outputs:
-
-* the task-id naming is irregular across families (``EP01_I04_eval_near``,
-  ``V2_F01_I04``, ``FC02_I03b``, ``PG01_EVAL_NEAR_1`` ...), so the transfer
-  distance **cannot** be parsed from the id and must be looked up;
-* the AllMemoryOff result ledger is the canonical ``(family, task) -> distance``
-  authority for the suite.  Its 60 evaluation tasks cover 451 task references in
-  the other two suites with zero misses, so it is used as the join key.
+* the old table's values cannot be regenerated any more -- they were our own
+  metric on a retired partition, and every campaign is being re-run on the
+  benchmark's protocol;
+* this module reports ``null`` as an em dash rather than as zero.  The benchmark
+  emits ``null`` where a quantity is undefined (no family in the ability, no
+  paired variant to lift against), and printing 0 there would invent a
+  measurement.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import statistics
 import sys
-from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
-GROUPS: tuple[str, ...] = ("Semantic", "Episodic", "Procedural", "Proactive")
-DISTANCES: tuple[str, ...] = ("near", "far")
+#: The benchmark's four abilities, in the order ``aggregate_by_ability`` emits
+#: them (``sorted(V2_ABILITIES)``).  Declared locally so this tool does not import
+#: the benchmark at run time; ``test_main_table`` asserts the two agree.
+ABILITIES: tuple[str, ...] = (
+    "memory_ability",
+    "proactive_information_gathering",
+    "procedural_ability",
+    "update_ability",
+)
 
-#: The ledger spells one group with a trailing qualifier; the table does not.
-_GROUP_ALIASES = {"Proactive retrieval": "Proactive"}
+#: Exactly the keys one report entry carries.  An unexpected key is a schema
+#: change, and a schema change must be read rather than skipped.
+_FIELDS: tuple[str, ...] = (
+    "ability",
+    "family_count",
+    "families_with_positive_lift",
+    "avg_outcome_delta",
+    "avg_ablation_lift",
+    "avg_mechanism_confidence",
+    "avg_family_evolve_score",
+)
+
+_NULL = "—"
 
 
 @dataclass(frozen=True, slots=True)
-class TaskRef:
-    """One graded task for one replicate."""
-
-    family_id: str
-    task_id: str
-    replicate: int
-    score: float
-
-
-@dataclass(frozen=True, slots=True)
-class Cell:
-    mean: float
-    sd: float
+class AbilityRow:
+    ability: str
     family_count: int
-    task_count: int
+    families_with_positive_lift: int
+    avg_outcome_delta: float | None
+    avg_ablation_lift: float | None
+    avg_mechanism_confidence: float | None
+    avg_family_evolve_score: float | None
 
-    def render(self) -> str:
-        return f"{self.mean:.4f} ± {self.sd:.4f}"
-
-
-@dataclass(frozen=True, slots=True)
-class MainTableRow:
-    layer: str
-    method: str
-    cells: Mapping[str, Mapping[str, Cell]]  # group -> distance -> Cell
-
-    def render(self) -> str:
-        parts = [f"| {self.layer} | {self.method} |"]
-        for group in (*GROUPS, "Overall"):
-            for distance in DISTANCES:
-                cell = self.cells.get(group, {}).get(distance)
-                parts.append(f" {cell.render() if cell else ''} |")
-        return "".join(parts)
+    @property
+    def headline(self) -> float | None:
+        """The benchmark's headline ingredient for this ability."""
+        return self.avg_ablation_lift
 
 
-def canonical_group(name: str) -> str:
-    return _GROUP_ALIASES.get(name, name)
+def load_ability_report(path: Path) -> tuple[AbilityRow, ...]:
+    """Read one ``v2_ability_report.json``, fail-closed on any surprise."""
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(payload, list):
+        raise ValueError("ability report must be a list")
+    rows: list[AbilityRow] = []
+    for entry in payload:
+        if not isinstance(entry, Mapping):
+            raise ValueError("ability report entry must be an object")
+        unknown = set(entry) - set(_FIELDS)
+        if unknown:
+            raise ValueError(f"ability report has unknown field(s): {sorted(unknown)}")
+        missing = set(_FIELDS) - set(entry)
+        if missing:
+            raise ValueError(f"ability report is missing field(s): {sorted(missing)}")
+        ability = entry["ability"]
+        if ability not in ABILITIES:
+            raise ValueError(f"ability report names an unknown ability: {ability!r}")
+        rows.append(AbilityRow(
+            ability=ability,
+            family_count=entry["family_count"],
+            families_with_positive_lift=entry["families_with_positive_lift"],
+            avg_outcome_delta=entry["avg_outcome_delta"],
+            avg_ablation_lift=entry["avg_ablation_lift"],
+            avg_mechanism_confidence=entry["avg_mechanism_confidence"],
+            avg_family_evolve_score=entry["avg_family_evolve_score"],
+        ))
+    named = [row.ability for row in rows]
+    if len(set(named)) != len(named):
+        raise ValueError("ability report repeats an ability")
+    absent = [name for name in ABILITIES if name not in set(named)]
+    if absent:
+        raise ValueError(f"ability report omits abilit(ies): {absent}")
+    return tuple(sorted(rows, key=lambda row: ABILITIES.index(row.ability)))
 
 
-def load_authority(ledger_path: Path) -> tuple[dict[tuple[str, str], str], dict[str, str]]:
-    """Return ``(family, task) -> distance`` and ``family -> group``.
-
-    The AllMemoryOff ledger carries both fields explicitly and covers the whole
-    26-family suite, which is why it is the authority rather than the task ids.
-    """
-    ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
-    distances: dict[tuple[str, str], str] = {}
-    groups: dict[str, str] = {}
-    for family in ledger["families"]:
-        family_id = str(family["family_id"])
-        groups[family_id] = canonical_group(str(family["group"]))
-        for replicate in family["replicates"]:
-            for task in replicate["evaluation_tasks"]:
-                key = (family_id, str(task["task_id"]))
-                distance = str(task["transfer_distance"])
-                if distance not in DISTANCES:
-                    continue
-                previous = distances.setdefault(key, distance)
-                if previous != distance:
-                    raise ValueError(f"transfer distance drift for {key}")
-    if not distances:
-        raise ValueError("authority ledger exposes no evaluation tasks")
-    return distances, groups
+def format_metric(value: float | None, *, digits: int = 4) -> str:
+    """Render a benchmark metric; ``None`` stays visibly undefined."""
+    if value is None:
+        return _NULL
+    return f"{value:.{digits}f}"
 
 
-def load_all_memory_off(ledger_path: Path) -> list[TaskRef]:
-    ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
-    refs: list[TaskRef] = []
-    for family in ledger["families"]:
-        for replicate in family["replicates"]:
-            for task in replicate["evaluation_tasks"]:
-                if str(task["transfer_distance"]) not in DISTANCES:
-                    continue
-                refs.append(TaskRef(
-                    family_id=str(family["family_id"]), task_id=str(task["task_id"]),
-                    replicate=int(replicate["replicate"]), score=float(task["task_score"]),
-                ))
-    return refs
-
-
-def _family_slug(family_id: str) -> str:
-    return family_id.lower().replace("_", "-")
-
-
-def load_hermes_native(
-    root: Path, *, condition: str = "HermesNative",
-    expected_families: Iterable[str] | None = None,
-) -> tuple[list[TaskRef], list[str]]:
-    """Per-family aggregates whose ``evaluation_scores`` carry per-replicate values.
-
-    The directory holds **two naming generations** of the same aggregate (41 files
-    for 26 families), so a bare ``*-baseline-aggregate.json`` glob silently mixes
-    generations -- exactly the aggregation the freeze rules forbid.  The file is
-    therefore selected by the family's own slug and anything else is reported
-    rather than averaged in.
-
-    Returns the refs and the list of ignored (non-selected) file names.
-    """
-    if expected_families is None:
-        expected_families = sorted({
-            path.name[: -len("-baseline-aggregate.json")].replace("-", "_")
-            for path in root.glob("*-baseline-aggregate.json")
-        })
-    expected = list(expected_families)
-    wanted = {f"{_family_slug(fid)}-baseline-aggregate.json" for fid in expected}
-    present = {path.name for path in root.glob("*-baseline-aggregate.json")}
-    ignored = sorted(present - wanted)
-    missing = sorted(wanted - present)
-    if missing:
-        raise ValueError(f"missing {condition} aggregates: {missing[:5]}")
-
-    refs: list[TaskRef] = []
-    for family_id in expected:
-        path = root / f"{_family_slug(family_id)}-baseline-aggregate.json"
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        if str(payload.get("family_id")) != family_id:
-            raise ValueError(f"aggregate family identity drift: {path.name}")
-        scores = payload["conditions"][condition]["evaluation_scores"]
-        for task_id, entry in scores.items():
-            for index, value in enumerate(entry["values"], start=1):
-                refs.append(TaskRef(
-                    family_id=family_id, task_id=str(task_id),
-                    replicate=index, score=float(value),
-                ))
-    if not refs:
-        raise ValueError(f"no {condition} per-family aggregates under {root}")
-    return refs, ignored
-
-
-def load_adamem_aggregate(path: Path, *, condition: str) -> list[TaskRef]:
-    """The mem0-route aggregate: one scored record per replicate per family."""
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    refs: list[TaskRef] = []
-    for family_id, family in payload["families"].items():
-        for run in family["conditions"].get(condition, ()):
-            for task_id, value in run["evaluation_scores"].items():
-                refs.append(TaskRef(
-                    family_id=str(family_id), task_id=str(task_id),
-                    replicate=int(run["replicate"]), score=float(value),
-                ))
-    if not refs:
-        raise ValueError(f"no {condition} records in {path}")
-    return refs
-
-
-def aggregate(
-    refs: Sequence[TaskRef],
-    *,
-    task_distance: Mapping[tuple[str, str], str],
-    family_group: Mapping[str, str],
-) -> dict[str, dict[str, Cell]]:
-    """Apply the documented rule: per-replicate mean over the column, then mean/SD."""
-    # (group, distance, replicate) -> scores
-    buckets: dict[tuple[str, str, int], list[float]] = defaultdict(list)
-    families: dict[tuple[str, str], set[str]] = defaultdict(set)
-    tasks: dict[tuple[str, str], set[str]] = defaultdict(set)
-    for ref in refs:
-        distance = task_distance.get((ref.family_id, ref.task_id))
-        if distance is None:
-            raise ValueError(f"no transfer distance for {ref.family_id}/{ref.task_id}")
-        group = canonical_group(family_group.get(ref.family_id, ""))
-        if not group:
-            raise ValueError(f"no group for family {ref.family_id}")
-        for scope in (group, "Overall"):
-            key = (scope, distance)
-            buckets[(scope, distance, ref.replicate)].append(ref.score)
-            families[key].add(ref.family_id)
-            tasks[key].add(ref.task_id)
-
-    cells: dict[str, dict[str, Cell]] = {}
-    for scope in (*GROUPS, "Overall"):
-        for distance in DISTANCES:
-            key = (scope, distance)
-            replicate_means = [
-                statistics.fmean(values)
-                for (bucket_scope, bucket_distance, _), values in sorted(buckets.items())
-                if bucket_scope == scope and bucket_distance == distance and values
-            ]
-            if not replicate_means:
-                continue
-            sd = statistics.stdev(replicate_means) if len(replicate_means) > 1 else 0.0
-            cells.setdefault(scope, {})[distance] = Cell(
-                mean=statistics.fmean(replicate_means), sd=sd,
-                family_count=len(families[key]), task_count=len(tasks[key]),
-            )
-    return cells
-
-
-def expected_replicate_count(refs: Iterable[TaskRef]) -> int:
-    return len({ref.replicate for ref in refs})
-
-
-def render_table(rows: Sequence[MainTableRow]) -> str:
-    header = ["| Layer | Method |"]
-    for group in (*GROUPS, "Overall"):
-        for distance in DISTANCES:
-            header.append(f" {group} {'Near' if distance == 'near' else 'Far'} |")
-    sep = ["| --- | --- |"] + [" ---: |"] * (len(header) - 2)
-    lines = ["".join(header), "".join(sep)]
-    lines.extend(row.render() for row in rows)
-    return "\n".join(lines)
+def render_table(methods: Mapping[str, Sequence[AbilityRow]]) -> str:
+    """A markdown method x ability table, headline metric per cell."""
+    header = "| Method | " + " | ".join(ABILITIES) + " |"
+    divider = "| --- |" + " --- |" * len(ABILITIES)
+    lines = [header, divider]
+    for method, rows in methods.items():
+        by_ability = {row.ability: row for row in rows}
+        cells = [format_metric(by_ability[name].headline) for name in ABILITIES]
+        lines.append(f"| {method} | " + " | ".join(cells) + " |")
+    return "\n".join(lines) + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--ledger", type=Path, required=True,
-                        help="AllMemoryOff result ledger; the task->distance authority")
-    parser.add_argument("--hermes-native-root", type=Path, default=None)
-    parser.add_argument("--adamem-aggregate", type=Path, default=None)
-    parser.add_argument("--adamem-condition", default="B0_mem0_static")
-    parser.add_argument("--markdown", action="store_true")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--run", action="append", default=[], metavar="METHOD=PATH",
+        help="one method's v2_ability_report.json; repeat per table row",
+    )
     args = parser.parse_args(argv)
-
-    task_distance, family_group = load_authority(args.ledger)
-    rows: list[MainTableRow] = []
-    ignored: list[str] = []
-    hermes_refs: list[TaskRef] = []
-    if args.hermes_native_root:
-        hermes_refs, ignored = load_hermes_native(
-            args.hermes_native_root, expected_families=sorted(family_group),
-        )
-    for layer, method, refs in (
-        ("L0", "AllMemoryOff", load_all_memory_off(args.ledger)),
-        ("L1", "HermesNative", hermes_refs),
-        ("L1", f"{args.adamem_condition}",
-         load_adamem_aggregate(args.adamem_aggregate, condition=args.adamem_condition)
-         if args.adamem_aggregate else []),
-    ):
-        if not refs:
-            continue
-        rows.append(MainTableRow(
-            layer=layer, method=method,
-            cells=aggregate(refs, task_distance=task_distance, family_group=family_group),
-        ))
-    if args.markdown:
-        print(render_table(rows))
-    else:
-        print(json.dumps({
-            "schema": "rsimem-main-table-v1",
-            "ignored_stale_aggregates": ignored,
-            "rows": [
-                {"layer": row.layer, "method": row.method,
-                 "cells": {g: {d: {"mean": c.mean, "sd": c.sd,
-                                   "family_count": c.family_count, "task_count": c.task_count}
-                               for d, c in per.items()}
-                           for g, per in row.cells.items()}}
-                for row in rows
-            ],
-        }, ensure_ascii=True, sort_keys=True, indent=2))
+    if not args.run:
+        parser.error("at least one --run METHOD=PATH is required")
+    methods: dict[str, tuple[AbilityRow, ...]] = {}
+    for item in args.run:
+        method, _, raw = item.partition("=")
+        if not method or not raw:
+            parser.error(f"--run must be METHOD=PATH, got {item!r}")
+        methods[method] = load_ability_report(Path(raw))
+    sys.stdout.write(render_table(methods))
     return 0
 
 
@@ -297,8 +149,4 @@ if __name__ == "__main__":
     sys.exit(main())
 
 
-__all__ = [
-    "Cell", "DISTANCES", "GROUPS", "MainTableRow", "TaskRef", "aggregate",
-    "canonical_group", "load_adamem_aggregate", "load_all_memory_off",
-    "load_authority", "load_hermes_native", "render_table",
-]
+__all__ = ["ABILITIES", "AbilityRow", "format_metric", "load_ability_report", "main", "render_table"]
