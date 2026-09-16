@@ -125,7 +125,12 @@ _POLICY_UPDATABLE_THIN: frozenset[MemoryComponent] = frozenset({
     MemoryComponent.RETRIEVAL, MemoryComponent.EXPOSURE,
 })
 
-from .selection_policy import ExposurePolicyBody, RetrievalPolicyBody
+from .selection_policy import (
+    IDENTITY_EXPOSURE_POLICY,
+    IDENTITY_RETRIEVAL_POLICY,
+    ExposurePolicyBody,
+    RetrievalPolicyBody,
+)
 
 _THIN_COMPONENT_OPERATIONS: dict[MemoryComponent, tuple[ComponentOperation, ...]] = {
     MemoryComponent.ORGANIZATION: (ComponentOperation.OBSERVE, ComponentOperation.CONSOLIDATE),
@@ -300,10 +305,12 @@ def reference_component_capabilities() -> ComponentCapabilityRegistry:
     thin = []
     for component, operations in _THIN_COMPONENT_OPERATIONS.items():
         for kind in MemoryKind:
+            updatable = component in _POLICY_UPDATABLE_THIN
             thin.append(ComponentCapability(
                 f"rsimem-thin-{component.value}-v1",
                 f"thin-{component.value}", component, kind, operations,
-                False, True, "observation_only_policy_hook_unavailable",
+                updatable, True,
+                "supported" if updatable else "observation_only_policy_hook_unavailable",
             ))
     return ComponentCapabilityRegistry((
         ComponentCapability("static-writeback-hermes-v1", "static-writeback", MemoryComponent.EXTRACTION, MemoryKind.SEMANTIC, (ComponentOperation.FORM_CANDIDATE,), True, True),
@@ -350,7 +357,7 @@ class ComponentEnvelope:
                             else ExposurePolicyBody)
                 if not isinstance(self.policy_body, expected):
                     raise ValueError(
-                        f"{self.component.value} policy body must be a {expected.__name__}"
+                        f"{self.component.value} policy body must be of type {expected.__name__}"
                     )
         elif self.policy_hook or self.policy_body is not None:
             raise ValueError("thin component envelope cannot expose a policy hook")
@@ -420,6 +427,12 @@ def reference_thin_component_envelopes() -> tuple[ComponentEnvelope, ...]:
             evidence_schema="rsimem-component-observation-v1",
             capability_backend_id=f"rsimem-thin-{component.value}-v1",
             capability_method_id=f"thin-{component.value}",
+            policy_hook=component in _POLICY_UPDATABLE_THIN,
+            policy_body=(
+                IDENTITY_RETRIEVAL_POLICY if component is MemoryComponent.RETRIEVAL
+                else IDENTITY_EXPOSURE_POLICY if component is MemoryComponent.EXPOSURE
+                else None
+            ),
         )
         for component in _THIN_COMPONENT_OPERATIONS
         for kind in MemoryKind
@@ -433,8 +446,10 @@ class ComponentObservationRuntime:
         self.envelope = envelope
         self.registry = registry or reference_component_capabilities()
         capability = self.registry.get(backend_id=envelope.capability_backend_id, method_id=envelope.capability_method_id, component=envelope.component, memory_kind=envelope.owner_memory_kind)
-        if capability is None or not capability.evidence_hook or capability.policy_hook:
+        if capability is None or not capability.evidence_hook:
             raise ValueError("thin component envelope capability is invalid")
+        if capability.policy_hook != envelope.policy_hook:
+            raise ValueError("thin component envelope and capability disagree about the policy hook")
 
     def observe(self, *, run_id: str, episode_id: str, task_id: str, operation: ComponentOperation | str, status: ComponentStatus | str, input_value: Mapping[str, object], output_value: Mapping[str, object] | None = None, reason_code: str = "observation_recorded") -> ComponentObservationEvidence:
         _content_safe(input_value)
@@ -465,6 +480,17 @@ class ComponentObservationRuntime:
         )
 
     def require_policy_update(self, *_: object, **__: object) -> None:
+        """The gate in front of a thin-layer policy update.
+
+        It fails closed for the components whose decision belongs to the method
+        (organization, use) and opens for the two whose decision is ours
+        (retrieval, exposure), where the envelope carries the body naming the
+        policy in force so the decision stays attributable.
+        """
+        if self.envelope.component in _POLICY_UPDATABLE_THIN:
+            if self.envelope.policy_body is None:
+                raise ValueError("a policy-updatable thin component requires a policy body")
+            return
         raise ValueError("thin component is observation-only; policy update is fail-closed")
 
 

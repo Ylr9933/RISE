@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Iterable
 
 from .component_policy import (
+    _POLICY_UPDATABLE_THIN,
     ComponentEnvelope,
     ComponentObservationEvidence,
     ComponentOperation,
@@ -53,7 +54,11 @@ def audit_component_observations(
         if envelope != observation.envelope:
             issues.append("unknown_or_drifted_component_envelope")
             continue
-        if envelope.policy_hook or observation.policy_version is not None:
+        # A policy hook is legitimate exactly where the decision is ours to
+        # parameterise; on the observation-only components it is a hidden path.
+        # An observation carrying a policy_version is leakage either way.
+        hidden_hook = envelope.policy_hook and envelope.component not in _POLICY_UPDATABLE_THIN
+        if hidden_hook or observation.policy_version is not None:
             issues.append("thin_component_policy_leakage")
         if observation.operation not in {
             ComponentOperation.OBSERVE,

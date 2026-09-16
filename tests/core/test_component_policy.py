@@ -169,8 +169,14 @@ def test_thin_component_envelopes_emit_stable_observation_only_evidence(
     assert envelope.lifecycle_stage is stage
     assert evidence.payload()["component"] == component.value
     assert "policy_version" not in evidence.payload()
-    with pytest.raises(ValueError, match="policy update is fail-closed"):
+    if component in (MemoryComponent.RETRIEVAL, MemoryComponent.EXPOSURE):
+        # policy-updatable: the gate opens and the envelope names the policy in
+        # force, so the decision stays attributable
         runtime.require_policy_update()
+        assert envelope.policy_body is not None
+    else:
+        with pytest.raises(ValueError, match="policy update is fail-closed"):
+            runtime.require_policy_update()
 
 
 def test_thin_component_envelopes_fail_closed_for_cross_kind_and_hidden_evidence() -> None:
@@ -212,5 +218,6 @@ def test_thin_surface_fixture_blocks_cross_surface_component_writes(kind: Memory
         input_value={"source_id": "source.surface", "query_id": "query.surface", "ranked_artifact_ids": [], "selected_artifact_ids": []},
     )
     assert evidence.envelope.owner_memory_kind is kind
-    with pytest.raises(ValueError, match="policy update is fail-closed"):
-        runtime.require_policy_update(memory_kind=MemoryKind.SEMANTIC)
+    # RETRIEVAL is policy-updatable so the gate opens; the observation-only
+    # components still fail closed, which the sibling test asserts.
+    runtime.require_policy_update(memory_kind=MemoryKind.SEMANTIC)
