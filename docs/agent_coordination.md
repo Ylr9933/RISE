@@ -795,3 +795,22 @@ retries / **wall − model（非模型耗时）** / HTTP 错误分布；
 - 审计方：第 2/3/4 步（retrieval/exposure hook，含**发布 MemQ 需要的两类 provenance 边**）。
 - 审计方当前停在**第 3 件第 2 步**（翻 capability 已试做→回退→诊断细化，见
   `docs/retrieval_exposure_hook_plan.md`）。**全量 977 passed / 0 failed，main 可安全合并。**
+
+### R8 附则｜⚠️ 修订一致性：**在铺开 234 个 run 之前必须二选一**
+
+manifest 会记录 `code_revision`，聚合对它**fail-closed**。而审计方接下来要改的正是
+`src/rsimem/memory/component_policy.py` 与 `src/rsimem/hosts/hermes/hermes_integration.py`
+（retrieval/exposure hook 第 2、3 步）。所以：
+
+- **方案 A（推荐）**：**从冻结 revision 的 worktree 跑**（这正是 `RSIMem-w2*` 那些 worktree 的用途）。
+  在该 worktree 里 `git checkout <冻结 commit>` 并配好 `PYTHONPATH`（见 P1），
+  这样审计方在主工作区继续改代码**不会影响**这次 campaign。
+- **方案 B**：若**从主工作区跑**，则审计方**必须停止一切代码改动**直到 campaign 结束
+  （按 tu-zi 单族 18.3 分钟、234 个 run 估算，单线程约 3 天；并行后 1–1.5 天）。
+  期间审计方只做**不触碰代码**的工作（文档、分析冻结数据）。
+
+**无论哪个方案，都必须**：campaign 期间不得改 `experiments/adamem/*`、`src/rsimem/**`、
+`benchmarks/past-bench/{src,configs}/**`。任一文件漂移都会让聚合 fail-closed——
+这是**设计如此**，不是 bug。
+
+**请主线在启动前在本文件 Log 里写明选了哪个方案与冻结的 revision。**
