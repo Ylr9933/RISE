@@ -212,3 +212,58 @@ past-bench v2-report <dir>          # 需要 sequence_comparison.json
 4. **连续分数能否进通道**（`_FORBIDDEN_KEYS` 禁 `task_score`，当前只给 `passed`）
 5. **旧主表两行（`Mem0Static` / `Mem0+AdaMem`）撤不撤**
 6. **`native` vs `native+ledger` 的插桩对照**（§8.2）
+
+
+---
+
+## M 轴：元层开放性（与 L 轴正交，2026-09-16 定名）
+
+**问题**：改进者本身在不在被搜索的空间里？改哪里、怎么改、什么算改好了、为什么这算好——
+这四件事是谁定的？
+
+| 元层要素 | 含义 |
+| --- | --- |
+| **位点** | 改哪里（哪个组件 / 参数 / 产物） |
+| **算子** | 怎么改（patch 形状、搜索方式） |
+| **验收** | 什么算改好了（门槛 / 判据） |
+| **目标** | 为什么这算好 |
+
+- `M0` **元层冻结**：四要素全由设计者写死，方法只在给定空间内**选点**。
+- `M1` **位点自选**：系统能定义新位点（槽位集合本身可写）。
+- `M2` **完全自指**：连验收判据与目标也可被改写（Gödel machine 那一类）。
+
+### 两轴合起来的 2×2
+
+| | **M0 元层冻结** | **M1+ 元层开放** |
+| --- | --- | --- |
+| **L0** 看不到自己的更新史 | 重复的 self-improve（PAST-Bench 的 agent 只累积经验、从不改自己） | 无记忆地乱改自己 |
+| **L1** 看得到自己的更新史 | **★ 现有一切可跑的方法**（AdaMem / MemQ / Recuris / EvolveMem） | **真正的 RSI（目前为空）** |
+
+**论文用途**：这张表定位我们的工作——可跑的方法全在左下格，真 RSI 是空格；
+"要递归地自我改进至少需要看到什么信息"这个问题必须先在这一格里问清楚。
+
+### 名册逐条过表（代码依据）
+
+| 方法 | L | M | 依据 |
+| --- | --- | --- | --- |
+| AdaMem | L0 | M0 | 位点钉死为 `semantic × extraction` 单槽位（`component_policy.py` capability）；**无验收门**（提了就改） |
+| MemQ | L0 | M0 | 位点为 provenance DAG 上的 Q 值；固定 γ 的 Bellman 更新；**ΔQ 无条件 flush**（门槛是 config 常量） |
+| Recuris | **L1** | M0 | L1：`driver.state_md()` 注入跨轮记忆（lessons / changelog / 跨轮丢失格 / regression suspects / latest review / ledger tail）。M0：改进位点是**设计者枚举的 `carrier × primitive` 空间**（`gates.Ledger.key = (cluster_id, carrier, primitive)`，二者为 enum），patch schema 固定，验收固定（`held_out_paired_gate` + `reg_cap`） |
+| EvolveMem | L1 | M0 | 固定 δ=0.003 的验收门；42 字段 θ 的取值空间由设计者界定 |
+
+### 一个必须写进论文的边界（不是批评，是范围声明）
+
+**RSIMem 自身结构上够不到 M1。** 六个组件（extraction / persistence / organization /
+retrieval / exposure / use）就是一份"设计者可以钉住的位点清单"，方法通过**声明**自己作用于
+哪个 component 来接入 ⇒ 本框架在定义上只承载 **M0** 这一类方法，**"再多接几个方法"永远
+到不了右上一格**。要够到 M1，槽位集合本身必须可写，而这会把验收权交给方法自己——正好撞上
+硬不变量「RSIMem 只做输入侧收窄，不干预方法的输出决策」。
+
+### "recursive" 一词的两种用法（消歧，不是纠错）
+
+- **(a) 迭代递归 / 循环**：同一个算子反复施加，每轮输出喂给下一轮。
+- **(b) 自指递归**：算子改写算子。
+
+PAST-Bench 与 Recuris 标题里的 "recursive" 都是 **(a)**；而 "recursive self-improvement"
+这个标签的言外之意是 **(b)**。L 轴与 M 轴正是用来把这个歧义拆开的：
+**L 管"算子能不能记住自己"，M 管"算子能不能重写自己"。**
