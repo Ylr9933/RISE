@@ -139,3 +139,32 @@ updatable = component in _POLICY_UPDATABLE_THIN
 
 **为什么当时回退**：主工作区是对外合并源（主线从 main 合并），不能留红；
 而安全更新那三个参数化测试需要完整读遍该文件，当时上下文不足以完成并验证。
+
+---
+
+## 第 2 步的失败现在**分成两类**（第二次核对，2026-09-16）
+
+回退后细读了 `tests/core/test_component_policy.py`，全文件**只有 3 处**
+`require_policy_update` 断言（`:173`、`:216`；测试 2 里**没有**）。据此，先前那 6 个失败是**两种不同机制**：
+
+**A 类（可由契约更新解决）——4 个失败**
+- `:150` 的 `retrieval-query` / `exposure-render` 两个参数：`:173` 的
+  `with pytest.raises(ValueError, match="policy update is fail-closed"): runtime.require_policy_update()`
+  在 `policy_hook=True` 后不再抛错。
+- `:203` 的三个 kind 参数：`:216` 同一断言。
+- **改法**：把期望按组件分流——`ORGANIZATION`/`USE` 仍断言 fail-closed；
+  `RETRIEVAL`/`EXPOSURE` 改为断言策略更新**被接受**。
+
+**B 类（机制未明，必须先读运行时）——2 个失败**（`:176` 那个测试）
+该测试断言的是**三条 `observe` 错误**（`required identity` / `thin component operation is fail-closed`
+/ `forbidden`），**与 `policy_hook` 无关**，却仍然失败 ⇒ **说明
+`ComponentObservationRuntime.observe` 在 `policy_hook=True` 时的行为与 `False` 不同**
+（最可能是它开始要求/校验 policy 相关字段，于是先抛出了另一个错，导致
+`pytest.raises(match=...)` 匹配不上）。
+
+**⇒ 第 2 步的正确顺序**：**先读 `ComponentObservationRuntime`（`observe` / `require_policy_update`
+在 `policy_hook` 两种取值下的分叉）**，把 B 类的真实机制搞清楚，再动测试；
+否则会照着 A 类的形状去改 B 类，改不对。
+
+**不要**把 `:176` 那三条 `observe` 断言删掉——它们是 fail-closed 的核心覆盖
+（跨 kind、隐藏证据、禁用键），与本次翻转无关。
