@@ -624,6 +624,8 @@ TMPDIR="$PWD/.tmp_pytest" .venv/bin/python -m pytest -q -p no:cacheprovider
 
 | 2026-09-16 | 主线实验方 | **API 吞吐/价格 pilot 汇总完成。** 产物为 `outputs/api_throughput_price_pilot_20260916_778f12a/pilot_summary.md`，仅覆盖 `memory_ability/SM01_preference_adoption`、`gpt-5.6-terra`、`native`，三臂使用隔离 key/port/trace。逐 episode 已记录 wall time、`sum(model_call_usage.duration_ms)`、tokens、provider calls、retries 与 `wall-model` 非模型耗时。cheap：3631.250 s / 3544.887 s 模型、7 x HTTP 503、3 个 usage-incomplete episode；stable：1675.600 s / 1605.115 s、1 x HTTP 403 insufficient balance、1 个 usage-incomplete episode；Tu-zi：2421.240 s / 2339.279 s、1 x ReadTimeout、1 个 usage-incomplete episode。三者均 exit 0 但都**不具完整 usage**；且跨 key/provider，严格只作 infrastructure evidence，**不得进入主表或 formal aggregate**。未记录可审计 provider tariff，故不推导价格。 |
 
+| 2026-09-16 | 主线实验方 | **R7 low-era API pilot 重跑完成。** 新根 `outputs/api_throughput_price_pilot_20260916_low_cd6cdc8/` 与 medium-era `778f12a` 严格隔离；启动 HEAD `cd6cdc8`、`gpt-5.6-terra`、`native`、`reasoning_effort=low`，三臂端口 31000/32000/33000。stable key 先有 HTTP 200/完整 usage 的余额预检；同 root 的复检 90s 无字节超时，实际 stable arm 未见 403。全量 trace 汇总见 `pilot_summary.md`：cheap 1095.803 s（39 calls/2 retries，2 x APIError）；stable 482.348 s（38/3，3 x APIError）；Tu-zi 1087.142 s（39/2，RemoteProtocolError + ReadTimeout）。三臂均有 usage-incomplete episode，仍仅为 infrastructure evidence、不得进主表/aggregate。**路线建议**：stable 是最短墙钟（8.04 min），但每批前须重新确认余额；未记录 tariff/billing，单族货币价格不可得。 |
+
 ## R1｜三行 × 26 family × 3 replicate（★ 长作业，约 3 天机时）
 
 | 行 | 含义 | 配对？ |
