@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from experiments.analysis.family_abilities import ability_of
+
 import argparse
 import difflib
 import json
@@ -28,15 +30,13 @@ def _link(path: str, label: str | None = None) -> str:
 
 
 def _group(family_id: str) -> str:
-    if family_id.startswith("SM"):
-        return "Semantic"
-    if family_id.startswith("EP"):
-        return "Episodic"
-    if family_id.startswith("PC"):
-        return "Procedural"
-    if family_id.startswith("PG"):
-        return "Proactive retrieval"
-    raise ValueError(f"unknown family group: {family_id}")
+    """The benchmark's declared ability for a family.
+
+    This used to guess from the id prefix (SM/EP/PC/PG), a partition the
+    benchmark does not use: the episodic families are declared
+    ``memory_ability``, so the guess split one ability in two.
+    """
+    return ability_of(family_id)
 
 
 def _read_jsonl(path: Path) -> Iterable[dict[str, Any]]:

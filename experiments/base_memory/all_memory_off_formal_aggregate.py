@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from experiments.analysis.family_abilities import ABILITIES, ability_of
+
 import argparse
 import hashlib
 import json
@@ -18,14 +20,6 @@ from .all_memory_off_formal_launcher import (
 
 
 SCHEMA = "rsimem-all-memory-off-result-ledger-v1"
-GROUPS = {
-    "SM": "Semantic",
-    "EP": "Episodic",
-    "PC": "Procedural",
-    "PG": "Proactive retrieval",
-}
-
-
 def _digest(value: object) -> str:
     return hashlib.sha256(
         json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -40,14 +34,6 @@ def _mean_sd(values: list[float]) -> dict[str, object]:
         "mean": statistics.fmean(values),
         "sd": statistics.stdev(values) if len(values) > 1 else 0.0,
     }
-
-
-def _group(family_id: str) -> str:
-    prefix = family_id.split("_", 1)[0][:2]
-    try:
-        return GROUPS[prefix]
-    except KeyError as exc:
-        raise ValueError(f"unknown AllMemoryOff family group: {family_id}") from exc
 
 
 def _evaluation(run_root: Path, run_manifest: Mapping[str, object]) -> dict[str, object]:
@@ -132,7 +118,7 @@ def aggregate_formal_suite(*, formal_manifest: Path, output_root: Path) -> dict[
                 raise ValueError("AllMemoryOff replicate lacks audited usage")
             row = {
                 "family_id": family_id,
-                "group": _group(family_id),
+                "ability": ability_of(family_id),
                 "category": batch.get("category"),
                 "replicate": item.get("replicate"),
                 "batch_id": batch.get("batch_id"),
@@ -150,7 +136,7 @@ def aggregate_formal_suite(*, formal_manifest: Path, output_root: Path) -> dict[
             replicates.append(row)
         family_summaries.append({
             "family_id": family_id,
-            "group": _group(family_id),
+            "ability": ability_of(family_id),
             "replicates": family_rows,
             "near": _mean_sd([float(row["near_score"]) for row in family_rows]),
             "far": _mean_sd([float(row["far_score"]) for row in family_rows]),
@@ -159,17 +145,22 @@ def aggregate_formal_suite(*, formal_manifest: Path, output_root: Path) -> dict[
             "output_tokens": _mean_sd([float(row["output_tokens"]) for row in family_rows]),
         })
 
-    group_summaries: dict[str, object] = {}
-    for group in GROUPS.values():
-        families = [item for item in family_summaries if item["group"] == group]
+    ability_summaries: dict[str, object] = {}
+    for ability in ABILITIES:
+        families = [item for item in family_summaries if item["ability"] == ability]
         if not families:
-            raise ValueError(f"AllMemoryOff group is empty: {group}")
+            ability_summaries[ability] = {
+                "family_count": 0,
+                "replicate_family_macros": None,
+                "evaluation_mean": None,
+            }
+            continue
         by_replicate: dict[int, list[float]] = {1: [], 2: [], 3: []}
         for family in families:
             for row in family["replicates"]:
                 by_replicate[int(row["replicate"])].append(float(row["evaluation_mean"]))
         replicate_macros = [statistics.fmean(by_replicate[index]) for index in (1, 2, 3)]
-        group_summaries[group] = {
+        ability_summaries[ability] = {
             "family_count": len(families),
             "replicate_family_macros": replicate_macros,
             "evaluation_mean": _mean_sd(replicate_macros),
@@ -190,7 +181,7 @@ def aggregate_formal_suite(*, formal_manifest: Path, output_root: Path) -> dict[
         ])
         for replicate in (1, 2, 3)
     ]
-    group_summaries["Overall"] = {
+    ability_summaries["Overall"] = {
         "family_count": len(family_summaries),
         "replicate_family_macros": all_macros,
         "evaluation_mean": _mean_sd(all_macros),
@@ -218,7 +209,7 @@ def aggregate_formal_suite(*, formal_manifest: Path, output_root: Path) -> dict[
         "accepted_replicate_count": len(replicates),
         "replicate_count_per_family": 3,
         "families": family_summaries,
-        "groups": group_summaries,
+        "abilities": ability_summaries,
         "replicates": replicates,
     }
     payload["ledger_digest"] = _digest(payload)
@@ -244,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
         "condition": report["condition"],
         "formal_manifest_digest": report["formal_manifest_digest"],
         "ledger_digest": report["ledger_digest"],
-        "groups": report["groups"],
+        "abilities": report["abilities"],
         "family_count": report["family_count"],
         "accepted_replicate_count": report["accepted_replicate_count"],
     }
