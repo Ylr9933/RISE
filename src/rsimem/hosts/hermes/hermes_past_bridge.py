@@ -48,7 +48,11 @@ from rsimem.memory.policy_contracts import (
     TriggerEvent,
 )
 from rsimem.memory.admission_policy import DeterministicAdmissionPolicy
-from rsimem.memory.exposure_policy import DeterministicExposurePolicy
+from rsimem.memory.exposure_policy import (
+    DeterministicExposurePolicy,
+    ExposurePolicyConfig,
+)
+from rsimem.memory.selection_policy import active_selection_policies
 from rsimem.memory.policy_evidence import JsonPolicyDecisionLedger
 from rsimem.memory.process_feedback import (
     JsonProcessFeedbackLedger,
@@ -1381,11 +1385,17 @@ class HermesPastBenchBridge:
             task_id=self._task_id,
             supported=True,
         )
-        exposure = self._exposure_policy.decide(exposure_event, artifact_ids)
+        exposure = DeterministicExposurePolicy(
+            self._exposure_config(namespace)
+        ).decide(
+            exposure_event,
+            artifact_ids,
+            artifact_char_counts=self._exposure_char_counts(
+                artifact_ids, retrieved_hits
+            ),
+        )
         injection_receipt_ids: tuple[str, ...] = ()
         if exposure.action == DecisionAction.RUN:
-            from rsimem.memory.exposure_policy import DeterministicExposurePolicy
-
             receipt = DeterministicExposurePolicy.bind_injection(
                 exposure,
                 context_revision=exposure_event.source_revision,
@@ -1410,6 +1420,62 @@ class HermesPastBenchBridge:
             retrieval_limit=retrieval_limit,
         )
         self._semantic_futures.append((future, step_id))
+
+    def _exposure_config(self, namespace: str) -> ExposurePolicyConfig:
+        """The exposure policy actually in force, expressed as an engine config.
+
+        With no policy installed this returns the engine's own default, so the recorded
+        decision and its ``decision_id`` are exactly what they were before the hook
+        existed.  When a policy is installed, its version and its budget for *this*
+        namespace travel into the decision, which is what makes the recorded
+        ``decision_id`` attributable to a policy instead of to the default.
+
+        The bridge decides per namespace, so ``per_source_quota`` maps directly onto
+        ``max_artifacts``; and the budget is declared in **characters**, the host's own
+        unit, never smuggled through the token field.
+
+        A body that narrows nothing (``is_identity``) is deliberately indistinguishable
+        in the recorded decision, even when it names its own version: the hard
+        condition is that installing no narrowing leaves every ``decision_id`` exactly
+        where it was, and a decision's job is to record the policy that *narrowed* the
+        exposure.
+        """
+
+        body = active_selection_policies().exposure
+        if body.is_identity:
+            return ExposurePolicyConfig()
+        quota = (
+            None
+            if body.per_source_quota is None
+            else body.per_source_quota.get(namespace)
+        )
+        return ExposurePolicyConfig(
+            policy_version=body.policy_version,
+            max_artifacts=quota,
+            max_chars=body.max_context_chars,
+        )
+
+    @staticmethod
+    def _exposure_char_counts(
+        artifact_ids: tuple[str, ...],
+        retrieved_hits: Sequence[Any] | None,
+    ) -> tuple[int, ...] | None:
+        """Per-artifact character costs, or ``None`` when they cannot be known.
+
+        ``None`` is passed through rather than guessed: the engine refuses a character
+        budget without counts, so an unapplied budget surfaces instead of being
+        recorded as if it had been applied.
+        """
+
+        if not retrieved_hits:
+            return None
+        sizes = {
+            hit.artifact.artifact_id: len(hit.artifact.content)
+            for hit in retrieved_hits
+        }
+        if any(artifact_id not in sizes for artifact_id in artifact_ids):
+            return None
+        return tuple(sizes[artifact_id] for artifact_id in artifact_ids)
 
     def _exposure_context_revision(self) -> str:
         agent = self._agent

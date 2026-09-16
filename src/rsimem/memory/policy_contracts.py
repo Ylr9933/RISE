@@ -772,11 +772,12 @@ class ExposureDecision(PolicyDecision):
     ordering: tuple[str, ...] = ()
     injection_position: str | None = None
     budget_tokens: int | None = None
+    budget_chars: int | None = None
     injection_receipt_id: str | None = None
 
     @property
     def extra_identity_payload(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "exposure_mode": self.exposure_mode.value,
             "selected_artifact_ids": list(self.selected_artifact_ids),
             "ordering": list(self.ordering),
@@ -784,6 +785,13 @@ class ExposureDecision(PolicyDecision):
             "budget_tokens": self.budget_tokens,
             "injection_receipt_id": self.injection_receipt_id,
         }
+        # A character budget is a different unit from a token budget, so it carries its
+        # own key rather than being smuggled through ``budget_tokens``.  It joins the
+        # identity only when it is actually used, which keeps every decision without a
+        # char budget at exactly the ``decision_id`` it had before.
+        if self.budget_chars is not None:
+            payload["budget_chars"] = self.budget_chars
+        return payload
 
     def __post_init__(self) -> None:
         super(ExposureDecision, self).__post_init__()
@@ -798,6 +806,8 @@ class ExposureDecision(PolicyDecision):
             raise ValueError("skip/defer exposure cannot select artifacts")
         if self.budget_tokens is not None and (type(self.budget_tokens) is not int or self.budget_tokens < 0):
             raise ValueError("exposure budget must be a non-negative integer")
+        if self.budget_chars is not None and (type(self.budget_chars) is not int or self.budget_chars < 1):
+            raise ValueError("character exposure budget must be a positive integer")
         for value, name in ((self.injection_position, "injection position"), (self.injection_receipt_id, "injection receipt ID")):
             if value is not None:
                 _require_identifier(value, name)

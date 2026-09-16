@@ -73,15 +73,25 @@ class ExposurePolicyConfig:
     mode: ExposureMode = ExposureMode.EAGER_SYSTEM_PROMPT
     max_artifacts: int | None = None
     max_tokens: int | None = None
+    #: A character budget, kept in its own field because the host's own limits are
+    #: characters (``_SEMANTIC_LIMITS``) while ``max_tokens`` counts tokens.  Carrying
+    #: one in the other's field would misstate the unit, so the two never mix.
+    max_chars: int | None = None
     injection_position: str = "system.memory"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "mode", ExposureMode(self.mode))
         if not self.policy_version.strip() or not self.injection_position.strip():
             raise ValueError("exposure policy identity and position must not be empty")
-        for value, name in ((self.max_artifacts, "max artifacts"), (self.max_tokens, "max tokens")):
+        if self.max_artifacts is not None and (
+            type(self.max_artifacts) is not int or self.max_artifacts < 0
+        ):
+            # Zero is meaningful: it is what a ``per_source_quota`` of zero means
+            # ("expose nothing").  Only a negative count is nonsense.
+            raise ValueError("max artifacts must be a non-negative integer")
+        for value, name in ((self.max_tokens, "max tokens"), (self.max_chars, "max chars")):
             if value is not None and (type(value) is not int or value < 1):
-                raise ValueError(f"{name} must be positive")
+                raise ValueError(f"{name} must be a positive integer")
 
 
 class DeterministicExposurePolicy:
@@ -105,10 +115,14 @@ class DeterministicExposurePolicy:
         *,
         artifact_token_counts: Sequence[int] | None = None,
         budget_tokens: int | None = None,
+        artifact_char_counts: Sequence[int] | None = None,
+        budget_chars: int | None = None,
         safety: SafetyBoundary | None = None,
     ) -> ExposureDecision:
         if budget_tokens is not None and (type(budget_tokens) is not int or budget_tokens < 0):
             raise ValueError("exposure budget must be non-negative")
+        if budget_chars is not None and (type(budget_chars) is not int or budget_chars < 1):
+            raise ValueError("character exposure budget must be positive")
         ids = tuple(artifact_ids)
         if len(ids) != len(set(ids)) or any(not item.strip() for item in ids):
             raise ValueError("artifact IDs must be unique non-empty strings")
@@ -119,6 +133,19 @@ class DeterministicExposurePolicy:
         else:
             token_counts = (0,) * len(ids)
         limit = budget_tokens if budget_tokens is not None else self.config.max_tokens
+        char_limit = budget_chars if budget_chars is not None else self.config.max_chars
+        if char_limit is not None:
+            # A budget that cannot be applied must not be reported as if it were: the
+            # same rule as ``truncate_candidates``'s "a score floor needs scores".
+            if artifact_char_counts is None:
+                raise ValueError("a character budget needs per-artifact char counts")
+            char_counts = tuple(artifact_char_counts)
+            if len(char_counts) != len(ids) or any(
+                type(item) is not int or item < 0 for item in char_counts
+            ):
+                raise ValueError("artifact char counts must match artifact IDs")
+        else:
+            char_counts = (0,) * len(ids)
         if safety is not None and not safety.safe:
             return ExposureDecision.create(
                 policy_version=self.config.policy_version,
@@ -142,9 +169,11 @@ class DeterministicExposurePolicy:
                 selected_artifact_ids=(),
                 ordering=(),
                 budget_tokens=limit,
+                budget_chars=char_limit,
             )
         selected: list[str] = []
         used = 0
+        used_chars = 0
         skipped: list[str] = []
         for index, artifact_id in enumerate(ids):
             if self.config.max_artifacts is not None and len(selected) >= self.config.max_artifacts:
@@ -153,8 +182,12 @@ class DeterministicExposurePolicy:
             if limit is not None and used + token_counts[index] > limit:
                 skipped.append(artifact_id)
                 continue
+            if char_limit is not None and used_chars + char_counts[index] > char_limit:
+                skipped.append(artifact_id)
+                continue
             selected.append(artifact_id)
             used += token_counts[index]
+            used_chars += char_counts[index]
         if not selected:
             return ExposureDecision.create(
                 policy_version=self.config.policy_version,
@@ -170,6 +203,7 @@ class DeterministicExposurePolicy:
                 selected_artifact_ids=(),
                 ordering=(),
                 budget_tokens=limit,
+                budget_chars=char_limit,
             )
         return ExposureDecision.create(
             policy_version=self.config.policy_version,
@@ -186,6 +220,7 @@ class DeterministicExposurePolicy:
             ordering=tuple(selected),
             injection_position=self.config.injection_position,
             budget_tokens=limit,
+            budget_chars=char_limit,
         )
 
     def decide_exposure(self, event: TriggerEvent, artifact_ids: Sequence[str], **kwargs: object) -> ExposureDecision:

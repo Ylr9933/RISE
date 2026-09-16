@@ -481,5 +481,31 @@ raise ValueError("thin component is observation-only; policy update is fail-clos
    （"无 policy == 现状"是逐字节条件，而"多一条 decision 事件"就是破条件）
    ⇒ 规则定为「**只有策略真的收窄了，才产出 decision/receipt**」。
 
+### ✅ 第 15 轮：两半统一已做完（单位问题按「显式字符预算」解决）
+
+- **单位决定（此前挂着的第二个待决点）**：给引擎加了**独立的** `max_chars` / `ExposureDecision.budget_chars`，
+  **不把字符塞进 `budget_tokens`**——宿主原生单位是字符（`_SEMANTIC_LIMITS`），token 是另一回事，
+  混用就是谎报单位。`decide(...)` 新增 `artifact_char_counts` / `budget_chars`，两个预算**各自独立**约束选择。
+- **身份即字节不变（硬条件）**：`budget_chars` **只在被使用时才进入 `extra_identity_payload`**
+  ⇒ 所有没有字符预算的既有 decision 的 `decision_id` **一位都不动**（有测试钉死 payload 与 id 都相同）。
+- **第三个待决点**：`per_source_quota[namespace]` → `ExposurePolicyConfig.max_artifacts`（桥本来就按 namespace 分别 `decide()`）；
+  为表达「配额 = 0（什么都不暴露）」，把 `max_artifacts` 的校验从 `< 1` 放宽到 `< 0`（0 现在合法且有意义；负数仍拒）。
+- **桥现在读同一个 body**：新增 `_exposure_config(namespace)`（恒等 ⇒ 返回引擎默认配置，故逐字不变）
+  与 `_exposure_char_counts(artifact_ids, retrieved_hits)`（从 hit 的内容长度取成本；
+  拿不到就返回 `None`，让引擎**报错**而不是把没施加的预算记成已施加——与 `truncate_candidates` 的
+  "a score floor needs scores" 同一条规矩）。
+- **一个刻意的取舍（已写进 `_exposure_config` docstring）**：装了 `is_identity` 的 body **在 decision 里不可见**
+  （连它自报的 `policy_version` 也不记），因为"装了不收窄的策略不得移动任何 `decision_id`"是硬条件；
+  decision 的职责是记录**收窄了**这次曝光的策略。
+- **顺手修掉一个真 bug（被测试抓到）**：`bind_injection` 那处原有的**函数内局部 import**
+  `DeterministicExposurePolicy` 会遮蔽模块级同名导入，导致函数内更早使用它时 `UnboundLocalError`
+  （5 个 host 集成测试立刻变红）⇒ 已删掉那处多余局部 import。
+- **验收**：新增 `tests/hosts/test_exposure_policy_unification.py`（**15 passed**）：恒等路径 payload+`decision_id` 逐字相同、
+  `budget_chars` 未使用时**不进入身份**、策略版本与两类预算进入 config 与 decision、
+  字符预算真的收窄选择、**有预算无成本 ⇒ 报错**、配额 0 ⇒ SKIP 且理由是 `budget_exhausted`、
+  装了策略后 `decision_id` 确实改变、回执绑定的是**收窄后**的集合、成本取自 hits 且不可知时返回 `None`。
+
+**以下是我第 12 轮写的原始待办（现已完成，保留作记录）**：
+
 **为什么这一轮不顺手做掉**：第 2 条的单位选择会改证据语义，第 4 条若做错会直接打破 step 4 的硬条件；
 半做会产出"看起来统一、实际两套单位"的更坏状态。已把它作为下一步并写明三个待决点。
