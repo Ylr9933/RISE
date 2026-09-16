@@ -323,3 +323,37 @@ raise ValueError("thin component is observation-only; policy update is fail-clos
 **⇒ 第 3 步改写为**：找到 probe 的构造处（以及 procedural 的 limit 源），
 用 `active_selection_policies()` 驱动它们；`exposure` 的预算接到内容装配处。
 **每接一处都要能证明恒等时逐字不变**（现有默认值），而不是靠事后截断来"看起来接上了"。
+
+---
+
+## 第 3 步进度与 B 类的最终定位（第 9 轮）
+
+### 已完成：**两处行为接线**（都由 `_capped_retrieval_limit` 这一条规则驱动）
+
+| 站点 | 接线 | 恒等时的行为 |
+| --- | --- | --- |
+| `:302` probe 的 episodic 读取 | SQL `LIMIT` 由策略**收窄**（4 个消费点全部改道） | 用 `probe.episodic_limit`（默认 5），逐字不变 |
+| `:766` `search_messages`（agent 侧） | 转发前**收窄**调用方给的 `limit`；**调用方没给就不注入** | 原样转发，`limit` 缺失则保持缺失 |
+
+**"只收窄、绝不放宽"** 是刻意的：limit 是**请求方**（宿主的 probe 或 agent 自己）给的，
+策略索取更多等于索取别人没提供的东西。这条规则只写在一处（`_capped_retrieval_limit`），
+所以两条路径不会各自漂移。
+
+### B 类的最终定位：**exposure 的落点在 `_native_*` 的装配处**，不在证据点
+
+- `_capture_native` 产出的 `_HermesSurfaceView` **在 `src/rsimem` 内没有消费者**
+  ⇒ **semantic / procedural 的整块注入发生在我们的代码之外**；
+- **但内容是在 `_native_semantic`（`:277`，拼 `memory_block`/`user_block`）与
+  `_native_procedural`（`:362`，读 skill 内容）里装配的** ⇒
+  **`exposure.max_context_chars` / `per_source_quota` 应该在那里生效**（产出时就截断），
+  这既是行为性的、又在我们能改的范围里；
+- `_native_procedural` **没有 limit 旋钮**（全量 glob `SKILL.md`），其证据里的
+  `"limit": 100` 是**硬编码标签、不是真 limit** ⇒ 它不属于 A 类，而是与 semantic 一样
+  受 **exposure 预算**约束。
+
+**⇒ step 3 剩余工作**：把 exposure 预算接进 `_native_semantic` / `_native_procedural` 的装配处
+（用已有的 `apply_char_budget`），恒等（`max_context_chars is None`）时**不截断** ⇒ 逐字不变；
+并补"无 policy == 现状"的对照测试。
+
+**⇒ step 3 的范围澄清（诚实版）**：**retrieval 半边已完成**（我们的代码只拥有那两处检索）；
+**exposure 半边需要接在内容装配处**，而不是计划最初写的证据点。
