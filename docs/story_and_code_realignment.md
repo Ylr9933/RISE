@@ -232,6 +232,25 @@ past-bench v2-report <dir>          # 需要 sequence_comparison.json
 - `M1` **位点自选**：系统能定义新位点（槽位集合本身可写）。
 - `M2` **完全自指**：连验收判据与目标也可被改写（Gödel machine 那一类）。
 
+### 先定作用域：self 指的是**记忆系统**（2026-09-16 用户定调）
+
+**RSI 永远是相对某个边界说的**——「自我改进」必须先回答「**自我**指什么」。我们的作用域是：
+
+> **self = memory system。** 我们做的是 **memory-system RSI**：
+> 用记忆系统自己的历史，去改进记忆系统本身。
+
+在这个作用域里，**「封闭空间」是合法的声明，不是缺陷**：
+
+- 外层的 agent、基座模型、任务，以及我们这些作者，都在**声明边界之外**——任何 RSI 定义都不
+  要求把这些也放进搜索空间（否则没有任何实例能成立）；
+- 所以只要一个方法**能改自己的记忆规格、并且用自己的历史来改**，它在这个作用域里
+  **就是 RSI**。Recuris 尤其如此：它声明的 self 就是记忆系统本身
+  （Skill Memory `M = (E, W, ρ, C)`；`README:38` "evolving its memory instead of its weights
+  or its prompt"）——**与我们的作用域完全一致**。
+
+**⇒ 论文口径**：我们说「我们研究 **memory-system RSI** 需要什么信息」，既准确，也不需要对
+别人是否算 RSI 下判断。M 轴随之**以该作用域为基准重新校准**（不是以整个 agent 为基准）。
+
 ### 判据（最终版）：元层四要素是不是**可写状态**
 
 先纠正一个容易说错的说法：**判据不是"它还在用 enum"**。enum 只是症状。真正的判据是
@@ -276,9 +295,15 @@ past-bench v2-report <dir>          # 需要 sequence_comparison.json
 | Recuris | **L1** | M0 | L1：`driver.state_md()` 注入跨轮记忆（lessons / changelog / 跨轮丢失格 / regression suspects / latest review / ledger tail）。M0：改进位点是**设计者枚举的 `carrier × primitive` 空间**（`gates.Ledger.key = (cluster_id, carrier, primitive)`，二者为 enum），patch schema 固定，验收固定（`held_out_paired_gate` + `reg_cap`） |
 | EvolveMem | L1 | M0 | 固定 δ=0.003 的验收门；42 字段 θ 的取值空间由设计者界定 |
 
-### 范围声明：RSIMem 自身够不到 M1（不是对别人的判定）
+### 作用域内的边界：连「改进机制」本身也由设计者写死
 
-**RSIMem 自身结构上够不到 M1。** 六个组件（extraction / persistence / organization /
+把 M 轴按上面的作用域重新校准后，这条不再是缺陷，而是**这个类别目前的边界**：
+**在 memory-system 作用域内，连「改记忆系统」的那套机制本身也由设计者写死**——
+位点集、patch schema、验收门槛都不是记忆系统可以改写的状态。Recuris 亦然
+（`carrier × primitive` 是 enum、schema 固定、`reg_cap` 是 config）。
+
+RSIMem 的六个组件因此不是「够不到 M1 的失败」，而是**与声明作用域一致的设计选择**：
+六个组件就是「设计者可以钉住的记忆位点清单」。六个组件（extraction / persistence / organization /
 retrieval / exposure / use）就是一份"设计者可以钉住的位点清单"，方法通过**声明**自己作用于
 哪个 component 来接入 ⇒ 本框架在定义上只承载 **M0** 这一类方法，**"再多接几个方法"永远
 到不了右上一格**。要够到 M1，槽位集合本身必须可写，而这会把验收权交给方法自己——正好撞上
