@@ -128,6 +128,10 @@ from rsimem.memory.provenance_edges import (
     JsonProvenanceJoinLog,
     build_provenance_joins,
 )
+from rsimem.memory.resource_telemetry import (
+    JsonResourceTelemetrySnapshot,
+    build_resource_telemetry,
+)
 from rsimem.memory.artifact_set import (
     ArtifactSetSemanticBinding,
     JsonArtifactSetBindingLog,
@@ -193,6 +197,7 @@ class HermesPastBenchBridge:
             [SemanticFutureEvidence, Mapping[str, Any]], Iterable[str]
         ] | None = None,
         provenance_join_path: Path | None = None,
+        resource_telemetry_path: Path | None = None,
         artifact_set_binding_path: Path | None = None,
         artifact_set_binding_provider: Callable[
             [object], Iterable[ArtifactSetSemanticBinding]
@@ -251,6 +256,13 @@ class HermesPastBenchBridge:
         self._provenance_join_log = JsonProvenanceJoinLog(
             provenance_join_path
             or self.evidence_path.with_name("rsimem_provenance_joins.jsonl")
+        )
+        # Cost, kept in the same content-free form as everything else.  A snapshot
+        # rather than an append log: a run's totals must never be partial, so the
+        # file is only meaningful as a whole and is replaced, not appended to.
+        self._resource_telemetry = JsonResourceTelemetrySnapshot(
+            resource_telemetry_path
+            or self.evidence_path.with_name("rsimem_resource_telemetry.jsonl")
         )
         self._artifact_set_binding_provider = artifact_set_binding_provider
         # An application/owner-controlled matcher may provide explicit
@@ -2051,6 +2063,7 @@ class HermesPastBenchBridge:
             memory_use=(evidence,),
         )
         self._provenance_join_log.append(joins)
+        self._resource_telemetry.write(build_resource_telemetry(graph))
 
     @staticmethod
     def _outcome_kind(

@@ -115,3 +115,30 @@ def test_declaring_provenance_still_fails_closed(tmp_path: Path) -> None:
             trace_paths=paths,
             channels={"provenance_joins"},
         )
+
+
+def test_the_resource_snapshot_does_not_perturb_the_outcome_channel(
+    tmp_path: Path,
+) -> None:
+    """The telemetry file lands in the same globbed directory; it must stay inert."""
+
+    telemetry = tmp_path / "b" / "rsimem_resource_telemetry.jsonl"
+    telemetry.parent.mkdir(parents=True, exist_ok=True)
+    telemetry.write_text(
+        '{"coverage":{"latency_ms":1},"record":"resource_telemetry",'
+        '"sample_count":1,"samples":[],"schema_version":1,"totals":{"latency_ms":3}}\n',
+        encoding="utf-8",
+    )
+    without = build_pure_process_feedback(
+        feedback_view=AdaMemFeedbackView.OUTCOME_ONLY,
+        trace_paths=_evidence_dir(tmp_path / "a", with_provenance=False),
+    )
+    with_telemetry = build_pure_process_feedback(
+        feedback_view=AdaMemFeedbackView.OUTCOME_ONLY,
+        trace_paths=(
+            *_evidence_dir(tmp_path / "b", with_provenance=False),
+            telemetry,
+        ),
+    )
+    assert without == with_telemetry
+    assert "type" not in json.loads(telemetry.read_text(encoding="utf-8"))
