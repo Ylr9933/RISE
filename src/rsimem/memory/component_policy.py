@@ -320,6 +320,11 @@ def reference_component_capabilities() -> ComponentCapabilityRegistry:
         # the sole writer; persistence is intentionally not policy-controlled.
         ComponentCapability("hermes-native-semantic-v1", "hermes-native", MemoryComponent.EXTRACTION, MemoryKind.SEMANTIC, (ComponentOperation.FORM_CANDIDATE,), True, True),
         ComponentCapability("hermes-native-semantic-v1", "hermes-native", MemoryComponent.PERSISTENCE, MemoryKind.SEMANTIC, semantic_ops, False, True, "native_persistence_policy_hook_unavailable"),
+        # Recuris distils experiential cards from prior failures, which is
+        # organization.  Its meta-agent authors the plan, so the hook observes and
+        # does not drive: RSIMem narrows what a method *sees*, never what it is
+        # allowed to *do*.
+        ComponentCapability("recuris-skill-memory-v1", "recuris", MemoryComponent.ORGANIZATION, MemoryKind.SEMANTIC, (ComponentOperation.OBSERVE, ComponentOperation.CONSOLIDATE), False, True, "recuris_organization_policy_hook_unavailable"),
         *thin,
     ))
 

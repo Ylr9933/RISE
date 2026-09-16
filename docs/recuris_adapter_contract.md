@@ -83,7 +83,41 @@ summary whose `fixes` are not strings (Recuris writes action names there; coerci
 plan-shaped dict would mint a plausible-looking ban key), and a verdict carrying the
 private dev matrices Recuris deliberately strips before writing.
 
-## 5. The two fail-closed rules Recuris' own code teaches us
+## 5. Status: the organization component is implemented
+
+`src/rsimem/memory_systems/recuris/organization.py` (17 tests in
+`tests/core/test_recuris_organization.py`) turns a round's `plan.json` into ORGANIZATION
+evidence, so a Recuris campaign's card writing is audited by the same thin-layer contract
+as our own organization path.
+
+Its `M = (E, W, rho, C)` separates cleanly onto our components: **`E` is ORGANIZATION**
+(cards distilled from prior failures), `rho` is retrieval/exposure, `C` is use.  A
+capability is declared beside the other concrete backends —
+`ComponentCapability("recuris-skill-memory-v1", "recuris", ORGANIZATION, SEMANTIC,
+(OBSERVE, CONSOLIDATE), policy_hook=False, evidence_hook=True,
+"recuris_organization_policy_hook_unavailable")` — because Recuris' meta-agent authors the
+plan: RSIMem narrows what a method *sees*, never what it is allowed to *do*.
+
+| plan.json | evidence |
+|---|---|
+| `clusters[].evidence_tasks` | `source_ids` |
+| `clusters[].fixes[].card_id` | `candidate_artifact_ids` |
+| `cluster_id` / actions / counts | `output_value` (ours, so the contract digest stays meaningful) |
+
+**Content is the part a blacklist cannot do.** A fix carries `sketch` ("what the card will
+teach, 2-4 sentences") and a cluster carries `symptom` — both prose, both innocuously
+named, so no key-based guard would flag them. This module therefore **whitelists** the
+five fields it reads (`action`, `card_id`, `em_type`, `trigger_event`, `trigger_tool`) and
+drops everything else by construction; a test proves the sketch and symptom cannot appear
+in the events or in the observation digests.
+
+One observation per **cited evidence task**, not per cluster: the thin contract wants a
+`task_id`, and the honest value is a task Recuris actually cited rather than a cluster
+dressed up as one. The actions accepted are Recuris' own `ACTIONS_BY_COMPONENT["E"]`, and
+its `plan_schema.ledger_key(component, action, target)` is literally the triple RSIMem
+bans repeats by — the two vocabularies already agree.
+
+## 6. The two fail-closed rules Recuris' own code teaches us
 
 1. **Refuse an incomplete matrix; never average what happens to be there.**
    `tools/avgk.py:43` defines `ResultValidationError`, "Raised when a result file is
@@ -101,7 +135,7 @@ private dev matrices Recuris deliberately strips before writing.
    `tools/scorecard.py` "refuses to print a score without first printing what
    actually happened").
 
-## 6. Mapping onto RSIMem's components and channels
+## 7. Mapping onto RSIMem's components and channels
 
 | Recuris | RSIMem side |
 |---|---|
@@ -115,7 +149,7 @@ private dev matrices Recuris deliberately strips before writing.
 | `results.json` simulations | `terminal_outcome` + `trajectory` per episode |
 | `state.md` and its five companions | **the L-axis input surface** — what the L0/L1 contrast must withhold |
 
-## 7. Do not conflate two different ablations (carried from round 11)
+## 8. Do not conflate two different ablations (carried from round 11)
 
 `--rounds 0` (evaluate M0, no evolution) and `recuris tau2-emonly` (cards without the
 machinery) are **supported switches**, but neither is the L-axis ablation: the first
@@ -126,7 +160,7 @@ any of the six items), so it needs a disclosed narrow-only patch whose identity 
 is byte-identical. That patch is third-party code and follows `RSIMEM_MODIFICATIONS.md`
 practice.
 
-## 8. Blockers, stated plainly
+## 9. Blockers, stated plainly
 
 - Nothing here was executed; these are read shapes, and Recuris has **no test suite**.
 - The shipped `skill_memories/tau2_retail` champion is hand-evolved, so re-running the
