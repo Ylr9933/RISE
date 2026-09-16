@@ -115,6 +115,18 @@ COMPONENT_LIFECYCLE_STAGES: dict[MemoryComponent, LifecycleStage] = {
     MemoryComponent.USE: LifecycleStage.USE,
 }
 
+#: The thin components whose decision is *ours* to parameterise, so a method may
+#: declare a policy body for them.  Their operation vocabularies already carry the
+#: operations such a body needs -- RETRIEVAL has QUERY and ROUTE (top-k, fusion) and
+#: EXPOSURE has SELECT and RENDER (what, and how much) -- which is why exactly these
+#: two can be lifted out of observation-only.  ORGANIZATION and USE stay as they
+#: are: their decision is the method's, not ours.
+_POLICY_UPDATABLE_THIN: frozenset[MemoryComponent] = frozenset({
+    MemoryComponent.RETRIEVAL, MemoryComponent.EXPOSURE,
+})
+
+from .selection_policy import ExposurePolicyBody, RetrievalPolicyBody
+
 _THIN_COMPONENT_OPERATIONS: dict[MemoryComponent, tuple[ComponentOperation, ...]] = {
     MemoryComponent.ORGANIZATION: (ComponentOperation.OBSERVE, ComponentOperation.CONSOLIDATE),
     MemoryComponent.RETRIEVAL: (ComponentOperation.OBSERVE, ComponentOperation.QUERY, ComponentOperation.ROUTE),
@@ -317,6 +329,7 @@ class ComponentEnvelope:
     capability_backend_id: str
     capability_method_id: str
     policy_hook: bool = False
+    policy_body: RetrievalPolicyBody | ExposurePolicyBody | None = None
     lifecycle_stage: LifecycleStage | None = None
     schema: str = COMPONENT_POLICY_SCHEMA
 
@@ -327,7 +340,19 @@ class ComponentEnvelope:
         object.__setattr__(self, "lifecycle_stage", LifecycleStage(self.lifecycle_stage or COMPONENT_LIFECYCLE_STAGES[self.component]))
         for value, name in ((self.hook, "component hook"), (self.evidence_schema, "evidence schema"), (self.capability_backend_id, "capability backend ID"), (self.capability_method_id, "capability method ID")):
             _require_id(value, name)
-        if self.policy_hook:
+        if self.component in _POLICY_UPDATABLE_THIN:
+            # A policy-updatable component must say *what* policy it runs, or the
+            # decision would be unattributable after the fact.
+            if self.policy_hook and self.policy_body is None:
+                raise ValueError("a policy-updatable thin component requires a policy body")
+            if self.policy_hook:
+                expected = (RetrievalPolicyBody if self.component is MemoryComponent.RETRIEVAL
+                            else ExposurePolicyBody)
+                if not isinstance(self.policy_body, expected):
+                    raise ValueError(
+                        f"{self.component.value} policy body must be a {expected.__name__}"
+                    )
+        elif self.policy_hook or self.policy_body is not None:
             raise ValueError("thin component envelope cannot expose a policy hook")
 
     def payload(self) -> dict[str, object]:
@@ -337,7 +362,9 @@ class ComponentEnvelope:
             "hook": self.hook, "evidence_schema": self.evidence_schema,
             "capability_backend_id": self.capability_backend_id,
             "capability_method_id": self.capability_method_id,
-            "policy_hook": self.policy_hook, "lifecycle_stage": self.lifecycle_stage.value,
+            "policy_hook": self.policy_hook,
+            "policy_body": self.policy_body.payload() if self.policy_body else None,
+            "lifecycle_stage": self.lifecycle_stage.value,
         }
 
 
