@@ -74,10 +74,12 @@ Measured so far (our agent and model, no memory):
   Recuris' list, which is the useful intersection.  Against those 7, the frozen `L1` artifact
   repairs **none** -- four are walls, two are unchanged, and one got worse (0/4 against a
   baseline of 3/4, p≈0.14).  So airline cannot carry the L-axis here for a second reason.
-* **retail**, Recuris' borrowed selection (16 train / 12 dev): **2 failures in 21 measured
-  tasks**, one per phase (task 31 in train, task 63 in dev), i.e. headroom of the same order as
-  airline's -- a two-case difference over 28 tasks, below anything the noise floor can resolve.
-  Judge repeats: five trajectories scored twice gave five identical rewards.
+* **retail**, Recuris' borrowed selection (16 train / 12 dev): **24 episodes measured, 22
+  passed, 2 failed** -- task 31 in train and task 63 in dev, one run each.  Four episodes were
+  lost to the user-simulator truncation (fixed since; nothing to recover, no trajectory was
+  written).  Judge repeats: five trajectories scored twice gave five identical rewards.  A
+  two-case difference over 28 tasks is below what the noise floor can resolve, so retail cannot
+  carry the L-axis either.
 * **telecom** (τ²'s hardest domain: multi-fault diagnostic tasks against a technical-support
   manual): measurement running over the first 20 train tasks.  The single smoke episode failed
   at the step budget, which is why the default budget is now tau2's own (100 steps) rather than
@@ -92,6 +94,7 @@ Measured so far (our agent and model, no memory):
 | `outcome-lessons` method: injection, updates, credit, retirement, ledger | done |
 | frozen held-out phase, provenance, resume, derived ablations, replicates | done |
 | analysis: paired comparison, noise floor, artifact description, artifact diff | done |
+| analysis: paired **process** comparison over the event stream | `compare_events.py` |
 | first end-to-end L reading, official airline split (30 train / 20 held out) | **flat**, and explained: the baseline is at 0.84 |
 | candidate measurement on our own 7 hard tasks | done: **fixes none of them** -- airline cannot carry the L-axis |
 | retail headroom measurement | done: 2 failures in 21 measured tasks; too few to distinguish arms |
