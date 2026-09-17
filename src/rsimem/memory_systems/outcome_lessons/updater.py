@@ -36,7 +36,10 @@ from .store import Lesson
 _PRODUCED: Mapping[str, bool] = {
     "terminal_outcome": True,      # pass/fail, reward, database match
     "trajectory": True,            # the tool sequence and the agent's final message
-    "canonical_events": True,      # the host's event identities for the episode
+    # No producer yet: nothing in a tau2 arm emits host-side canonical events, so a run
+    # declaring this would receive an empty list and measure the absence of a producer
+    # while claiming to measure the absence of information.  Refused until one exists.
+    "canonical_events": False,
     "provenance_joins": True,      # which lessons were injected, and whether they were used
     "counterfactual_replay": False,  # nothing produces this yet
     "update_process_memory": True,  # the updater's own prior decisions and their outcomes

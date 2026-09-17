@@ -1494,3 +1494,74 @@ agent 不需要做任何选择就会看到。**接下来该跑的 L0/L1 消融�
 
 与 mock 那两个不同：这两题**没有**被证明"结构上不可能"（mock 的两个有确定性证明）。
 它们是"当前配置下两臂都过不去"，因此聚合时应作为常数剔除，但要标注**论断强度不同**。
+
+---
+
+## R19｜审计方：**项目还缺什么**（按"卡住什么"排序，附实测依据）
+
+用户问："整个项目我们还缺少什么内容"。以下每条都对着当前代码/实测核过，不是泛泛而谈。
+
+### 已经齐的（作为对照）
+
+| 件 | 状态 |
+| --- | --- |
+| 三槽 + run 层（benchmark × host × method） | ✅ 正交，host→method 接线 0 条，method 由 run 层选 |
+| τ² 作为 benchmark 槽 | ✅ 契约（enumerate/reset/step/evaluate_final）+ 协议（回合/终止）+ 打分 |
+| hermes 作为 host 槽 | ✅ agent-turn 绑定 + 工具口（带执行日志）+ host 工厂（应用 contribution） |
+| 一个真方法（`outcome_lessons`） | ✅ 注入 + 更新 + 记录自己的更新（L 轴开关） |
+| 噪声底 | ✅ 实测：批内 0，批间 ≈1/80 集 |
+| 成本 | ✅ airline ~60–100s/集；retail ~400s/集 |
+| 诊断工具 | ✅ `noise_report.py` / `compare_arms.py`（配对 + exact McNemar） |
+
+### 缺的（六类）
+
+**① 训练→冻结→留出 的评估结构【卡住论文结论】**
+现在两个 L 臂都是**边跑边学**：30 集里前几集没有教训、后面有，均值把两者混在一起。
+真正要的是 `train(30) 学 → 冻结 → test(20) 量`。缺 `--no-update`（冻结）开关与两阶段运行。
+airline 的 test split（20 题）**至今一次没用过**。成本：小（半天内）。
+
+**② `trajectory` 通道名不副实【卡住问题本身】**
+实测：它现在传的是 `{"tools": [...], "steps": n, "errors": n}`，**没有对话内容**。
+也就是说更新器看不到"agent 到底说错了什么"，只能看到"它调了哪些工具"。
+而 L 轴最有价值的输入恰恰是前者。要按需、可审计地把消息内容喂进去，
+同时不破坏"证据面无内容"的原则。成本：中。
+
+**③ τ² 的跑不写 ledger / 证据面【卡住数据可用性】**
+PAST 路径写 `MemoryLedgerObserver`（canonical events、provenance joins、resource telemetry）；
+τ² **一样都不写**，只有一行行 JSONL。后果：跨 benchmark 无法统一聚合，
+方法也拿不到宿主侧的 `canonical_events` / `provenance_joins` 真相。
+另外记录里**没有 token/成本**（只有 wall/steps/tools/messages）——retail 400s/集，没有成本计量没法排期。
+
+**④ 规模与可恢复性【卡住规模】**
+- 30 题 1 replicate 只能分辨 ≥3 题差异；论文级要 3 replicate 或更多题。
+- **没有断点续跑**：30 集跑到一半失败要整轮重来。
+- **没有 campaign manifest**：PAST 侧有 `experiment_manifest.py`/`baseline.py`（revision、pip freeze、
+  tree digest 都进产物）；τ² 的产物只记模型名，**跑在哪个 revision 上不可验证**。
+- `experiments/tau2/` 没有单一 campaign 入口（PAST 有 `replicate_batch.py`），现在靠手工拼命令。
+
+**⑤ 方法槽的空缺【卡住"能问哪些问题"】**
+- `memq` / `recuris` / `adamem` **一个都没接进 τ²**（实测 grep：`memory_systems.*` 在 τ² 路径上零引用）；
+  adamem 只活在 PAST 路径。所以"多方法对照"目前只有 `none` / `hermes-memory` / `outcome_lessons` 三个。
+- **没有验证与回滚**：教训一旦写入不会被检验或撤回（PAST 有 `JsonRevocationRegistry`）。
+- **检索只有词面重叠**，没有 embedding；τ² 题面差异大时召回可能很差。
+- 更新器**一次调用**产出教训，没有"多条→择优"的选择压力。
+
+**⑥ 两个通道没有生产者【已经用代码拒绝，但要知道】**
+`canonical_events`（我此前**错标为有生产者**，本轮已改成拒绝）与
+`counterfactual_replay`（一直没有）。声明它们现在会直接报 `StarvedChannel`——
+这是对的，但意味着"7 通道消融"目前**只有 5 个通道真正可做**。
+
+**⑦ 工程/复现**
+- τ² 的 pytest 在主 venv 里 **skip**（tau2 只装在 `.scratch/w10/.venv`）→ 打分路径没有常规覆盖。
+- `.scratch/w10/.venv` 是手工环境（有 `install_env.sh`，但**没有 lock**）→ 半年后不可复现。
+- τ² 文档散在本文（中文、很长），缺一份"怎么跑一个 τ² 实验"的入口文档。
+- hermes 的工具注册表是**进程全局**的 → 一进程同时只能跑一集（现在靠多进程并行，但没写成约束/守护）。
+
+### 建议顺序（先做能解锁结论的，再做锦上添花）
+
+1. **① 冻结 + 留出**（小成本，直接决定 L0/L1 的结论能不能成立）
+2. **② trajectory 喂真**（决定 L 轴能不能问出东西）
+3. **③ τ² 写 ledger + 成本计量**（决定数据能不能进正式分析）
+4. ④ 规模三件（resume / manifest / 单一入口）
+5. ⑤ 方法槽（接 memq/recuris/adamem，加验证与回滚）
+6. ⑦ 工程收尾（CI 跑 tau2 测试、venv lock、入口文档）

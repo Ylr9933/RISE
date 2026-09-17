@@ -376,3 +376,23 @@ def test_lessons_carry_the_tools_the_episode_used() -> None:
     contribution.observe(record)
     stored = LessonStore(Path("/tmp/does-not-matter-4") / "lessons.jsonl").load()
     assert stored and stored[0].tools == ("get_booking", "cancel_booking")
+
+
+def test_a_channel_this_method_cannot_fill_is_refused_not_silently_empty() -> None:
+    """`canonical_events` was declared produced before anything produced it.
+
+    A run declaring it would have received an empty list and reported the absence of a
+    producer as if it were the absence of information -- the exact failure the starved-channel
+    check exists to prevent, and it was in the check's own table.
+    """
+
+    with pytest.raises(StarvedChannel, match="canonical_events"):
+        validate_channels(["terminal_outcome", "canonical_events"])
+
+
+def test_the_channels_that_are_produced_are_the_ones_an_arm_can_fill() -> None:
+    """One test per claim, so the table cannot drift from the code again."""
+
+    for channel in ("terminal_outcome", "trajectory", "provenance_joins",
+                    "update_process_memory", "resource_telemetry"):
+        assert validate_channels([channel]) == frozenset({channel})
