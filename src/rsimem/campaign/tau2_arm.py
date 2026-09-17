@@ -87,6 +87,9 @@ class HostTurn:
     #: The log the benchmark reads to rebuild the trajectory.  A host that runs its own
     #: tools must supply one; a host that lets the benchmark run them may pass ``None``.
     executed: list[Any] | None = None
+    #: Model usage per turn, as the host reports it.  A list the host appends to while the
+    #: episode runs, summed into the record when it ends.
+    usage: list[Mapping[str, Any]] | None = None
 
 
 class HostFactory(Protocol):  # pragma: no cover - structural typing only
@@ -157,6 +160,11 @@ class EpisodeRecord:
     method_error: str | None
     step_count: int
     num_errors: int
+    #: What the episode cost.  Summed from the host's own per-turn report; ``None`` when the
+    #: host does not account for usage, which is different from costing nothing.
+    agent_tokens: int | None
+    agent_cost_usd: float | None
+    api_calls: int
     tool_calls: int
     #: The tool names, in order.  Kept because a method's retrieval keys on them and a
     #: count cannot tell "cancelled the booking" from "looked up the weather".
@@ -193,6 +201,9 @@ class ArmSummary:
     reward_min: float | None
     reward_max: float | None
     wall_minutes: float
+    #: Total model cost and tokens for the arm, ``None`` when the host did not report them.
+    cost_usd: float | None
+    tokens: int | None
     #: Cases every measured episode failed.  A case no arm passes is a constant rather than
     #: a reading: left in, it lowers every condition's mean equally and hides the
     #: differences a campaign is looking for.
@@ -332,7 +343,8 @@ def run_case(
             **base, termination="harness_crash", reward=None, db_match=None,
             harness_error=f"{type(error).__name__}: {error}", score_error=None,
             method_error=None,
-            step_count=0, num_errors=0, tool_calls=0, tools=(), messages=0,
+            step_count=0, num_errors=0, agent_tokens=None, agent_cost_usd=None,
+            api_calls=0, tool_calls=0, tools=(), messages=0,
             wall_seconds=time.perf_counter() - started,
         )
 
@@ -351,6 +363,9 @@ def run_case(
         method_error=None,
         step_count=result.step_count,
         num_errors=result.num_errors,
+        agent_tokens=_sum_usage(host_turn.usage, "total_tokens"),
+        agent_cost_usd=_sum_usage(host_turn.usage, "estimated_cost_usd"),
+        api_calls=int(_sum_usage(host_turn.usage, "api_calls") or 0),
         tool_calls=len(host_turn.executed or ()),
         tools=tuple(
             str(getattr(execution, "name", "")) for execution in (host_turn.executed or ())
@@ -380,6 +395,20 @@ def run_case(
 #: about -- and a test that sleeps twelve seconds to prove a retry happened is a test that
 #: stops being run.
 SCORE_RETRY_DELAY_SECONDS = 2.0
+
+
+def _sum_usage(usage: Sequence[Mapping[str, Any]] | None, field: str) -> float | None:
+    """One field of the host's usage report, summed.  ``None`` when nothing was reported."""
+
+    if not usage:
+        return None
+    values = [
+        entry.get(field)
+        for entry in usage
+        if isinstance(entry.get(field), (int, float))
+        and not isinstance(entry.get(field), bool)
+    ]
+    return sum(values) if values else None
 
 
 def _score_with_retries(benchmark: BenchmarkSlot, result: Any, case: Any, *, attempts: int = 3):
@@ -419,6 +448,16 @@ def summarize(arm: str, records: Sequence[EpisodeRecord]) -> ArmSummary:
         reward_min=min(rewards) if rewards else None,
         reward_max=max(rewards) if rewards else None,
         wall_minutes=sum(r.wall_seconds for r in records) / 60.0,
+        cost_usd=(
+            sum(r.agent_cost_usd for r in records if r.agent_cost_usd is not None)
+            if any(r.agent_cost_usd is not None for r in records)
+            else None
+        ),
+        tokens=(
+            sum(r.agent_tokens for r in records if r.agent_tokens is not None)
+            if any(r.agent_tokens is not None for r in records)
+            else None
+        ),
         always_failed=tuple(sorted({r.case_id for r in measured if r.reward == 0.0})),
     )
 

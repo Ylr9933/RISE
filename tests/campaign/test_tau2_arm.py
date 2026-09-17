@@ -349,3 +349,51 @@ def test_a_healthy_arm_reports_no_method_failures() -> None:
     _, records = _run([FakeCase("case.1")], method=recorder.contribution())
     assert records[0].method_error is None
     assert summarize("test", records).method_failures == 0
+
+
+# -- what an episode cost ---------------------------------------------------------------
+
+
+def _host_with_usage(entries):
+    def factory(environment, *, method, state_dir, case_id):
+        return HostTurn(
+            turn=lambda message, history: [{"role": "assistant", "content": "ok"}],
+            executed=[object()],
+            usage=list(entries),
+        )
+
+    return factory
+
+
+def test_a_host_that_reports_usage_has_it_summed_into_the_row() -> None:
+    """A campaign that cannot cost an episode cannot plan one."""
+
+    benchmark = FakeBenchmark([FakeCase("case.1")])
+    records = run_arm(
+        arm="t", benchmark=benchmark, cases=benchmark.cases,
+        host=_host_with_usage([
+            {"total_tokens": 1200, "estimated_cost_usd": 0.002, "api_calls": 2},
+            {"total_tokens": 800, "estimated_cost_usd": 0.001, "api_calls": 1},
+        ]),
+        method=no_memory_arm(), state_dir=Path(".scratch/x"), split="train",
+        strategy={}, max_steps=5, options={"user_llm": "x"},
+    )
+    row = records[0]
+    assert row.agent_tokens == 2000
+    assert row.agent_cost_usd == pytest.approx(0.003)
+    assert row.api_calls == 3
+    assert summarize("t", records).tokens == 2000
+
+
+def test_a_host_that_reports_nothing_says_none_rather_than_zero() -> None:
+    """"Cost nothing" and "was not accounted for" are different claims."""
+
+    benchmark = FakeBenchmark([FakeCase("case.1")])
+    records = run_arm(
+        arm="t", benchmark=benchmark, cases=benchmark.cases,
+        host=_host_with_usage([]), method=no_memory_arm(),
+        state_dir=Path(".scratch/x"), split="train", strategy={}, max_steps=5,
+        options={"user_llm": "x"},
+    )
+    assert records[0].agent_tokens is None
+    assert summarize("t", records).tokens is None

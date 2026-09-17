@@ -377,8 +377,9 @@ def test_lessons_carry_the_tools_the_episode_used() -> None:
         arm="a", method="m", learning=True, domain="airline", case_id="c", agent_model="x",
         agent_endpoint="e", user_model="u", user_endpoint="e", judge_model="j",
         reasoning_effort="low", updater_model="", termination="user_stop", reward=1.0, db_match=True,
-        harness_error=None, score_error=None, method_error=None, step_count=3,
-        num_errors=0, tool_calls=2,
+        harness_error=None, score_error=None, method_error=None,
+        agent_tokens=None, agent_cost_usd=None, api_calls=0,
+        step_count=3, num_errors=0, tool_calls=2,
         tools=("get_booking", "cancel_booking"), messages=6, wall_seconds=1.0,
     )
     contribution = outcome_lesson_contribution(
@@ -524,8 +525,97 @@ def test_the_conversation_never_reaches_the_results_row() -> None:
         judge_model="j", reasoning_effort="low", updater_model="", termination="user_stop",
         reward=1.0,
         db_match=True, harness_error=None, score_error=None, method_error=None,
+        agent_tokens=None, agent_cost_usd=None, api_calls=0,
         step_count=3, num_errors=0,
         tool_calls=1, tools=("cancel_reservation",), messages=4, wall_seconds=1.0,
     )
     assert "transcript" not in json.dumps(record.to_json())
     assert "messages" not in {key for key in record.to_json() if key != "messages"}
+
+
+# -- the lifecycle, in the neutral vocabulary ------------------------------------------
+
+
+class RecordingObserver:
+    def __init__(self) -> None:
+        self.events = []
+
+    def record(self, event) -> None:
+        self.events.append(event)
+
+    def kinds(self) -> list[str]:
+        return [event.kind.value for event in self.events]
+
+
+def test_retrieval_and_injection_are_observable() -> None:
+    observer = RecordingObserver()
+    memory = _memory(Path("/tmp/does-not-matter-10"), observer=observer)
+    memory.store.append([Lesson(text="Check the booking.", source_case="a", outcome="failed")])
+    memory.current_case = "case.1"
+    memory.wrap_turn(lambda message, history: [{"role": "assistant", "content": "ok"}])(
+        "cancel my flight", []
+    )
+    assert observer.kinds() == ["query", "retrieved", "injected"]
+    injected = observer.events[-1]
+    assert injected.content_chars > 0 and injected.artifact_ids
+
+
+def test_an_update_is_observable_and_a_failed_one_is_too(tmp_path: Path) -> None:
+    observer = RecordingObserver()
+    memory = _memory(tmp_path, FakeWriter(("A lesson.",)), observer=observer)
+    memory.observe(case_id="case.1", outcome=FAILURE)
+    assert observer.kinds() == ["mutation_committed"]
+
+    class Broken:
+        def __call__(self, view, existing):
+            raise RuntimeError("upstream refused")
+
+    failing = _memory(tmp_path / "failing", Broken(), observer=observer)
+    with pytest.raises(RuntimeError):
+        failing.observe(case_id="case.2", outcome=FAILURE)
+    assert observer.kinds()[-1] == "mutation_rejected"
+    assert observer.events[-1].reason_code == "RuntimeError"
+
+
+def test_the_events_are_content_free() -> None:
+    """An id, a length and a decision -- never the lesson text, which is method memory."""
+
+    import json as _json
+
+    observer = RecordingObserver()
+    memory = _memory(Path("/tmp/does-not-matter-11"), observer=observer)
+    memory.store.append(
+        [Lesson(text="Always verify the passenger name.", source_case="a", outcome="failed")]
+    )
+    memory.current_case = "case.1"
+    memory.wrap_turn(lambda message, history: [])("cancel my flight", [])
+    rendered = _json.dumps([event.attributes for event in observer.events], default=str)
+    assert "verify the passenger" not in rendered
+    assert "cancel my flight" not in rendered
+
+
+def test_a_method_without_an_observer_still_works() -> None:
+    """The ledger is optional evidence, not a dependency of the method."""
+
+    memory = _memory(Path("/tmp/does-not-matter-12"))
+    memory.store.append([Lesson(text="A lesson.", source_case="a", outcome="failed")])
+    memory.current_case = "case.1"
+    memory.wrap_turn(lambda message, history: [])("x", [])
+    assert memory.observe(case_id="case.1", outcome=FAILURE) is not None
+
+
+def test_the_contribution_builds_one_observer_per_episode() -> None:
+    """The ledger's identity is per episode, so the factory is called per case."""
+
+    seen: list[str] = []
+
+    def factory(case_id):
+        seen.append(case_id)
+        return RecordingObserver()
+
+    contribution = outcome_lesson_contribution(
+        state_dir=Path("/tmp/does-not-matter-13"), writer=FakeWriter(), observer_factory=factory
+    )
+    contribution.wrap_turn(lambda message, history: [], "case.1")
+    contribution.wrap_turn(lambda message, history: [], "case.2")
+    assert seen == ["case.1", "case.2"]

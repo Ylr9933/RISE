@@ -92,7 +92,23 @@ def build_hermes_tau2_agent(
     )
 
 
-def hermes_agent_turn(agent: Any) -> AgentTurn:
+#: What hermes reports about one turn's model usage.  Captured rather than discarded
+#: because a campaign that cannot cost an episode cannot plan one: retail runs are ~400 s
+#: per episode and the difference between a cheap and an expensive arm is invisible in a
+#: score.
+USAGE_FIELDS = (
+    "api_calls",
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "reasoning_tokens",
+    "total_tokens",
+    "estimated_cost_usd",
+)
+
+
+def hermes_agent_turn(agent: Any, usage: list[dict[str, Any]] | None = None) -> AgentTurn:
     """Wrap an ``AIAgent`` as the loop's ``agent_turn``...
 
     ``run_conversation`` copies the history it is given and appends the new user message,
@@ -113,6 +129,8 @@ def hermes_agent_turn(agent: Any) -> AgentTurn:
         if not result.get("completed"):
             reason = result.get("error") or f"completed=False after {result.get('api_calls')} API call(s)"
             raise Tau2LoopError(f"hermes turn did not complete: {reason}")
+        if usage is not None:
+            usage.append({field: result.get(field) for field in USAGE_FIELDS})
         messages = result.get("messages") or []
         produced = [
             entry

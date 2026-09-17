@@ -51,6 +51,7 @@ def build_hermes_host(
         environment: Any, *, method: MethodContribution, state_dir: Path, case_id: str
     ) -> HostTurn:
         executed: list[Any] = []
+        usage: list[Mapping[str, Any]] = []
         # Every arm gets its own Hermes home, including the baseline.  Two reasons, and the
         # second is the one that would have corrupted a comparison: without it the baseline
         # writes sessions into the developer's real ``~/.hermes``, and -- worse -- it reads
@@ -85,10 +86,10 @@ def build_hermes_host(
                 else:
                     os.environ[key] = value
 
-        turn = hermes_agent_turn(agent)
+        turn = hermes_agent_turn(agent, usage)
         if method.wrap_turn is not None:
             turn = method.wrap_turn(turn, case_id)
-        return HostTurn(turn=turn, executed=executed)
+        return HostTurn(turn=turn, executed=executed, usage=usage)
 
     factory.user_llm = user_llm  # type: ignore[attr-defined]
     factory.user_llm_args = dict(user_llm_args or {})  # type: ignore[attr-defined]

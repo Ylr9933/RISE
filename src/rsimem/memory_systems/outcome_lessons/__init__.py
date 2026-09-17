@@ -25,6 +25,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from rsimem.memory.contracts import MemoryEvent, MemoryEventKind, MemoryKind, MemoryObserver
+
 from .store import Lesson, LessonStore
 from .updater import (
     LessonWriter,
@@ -66,8 +68,13 @@ class OutcomeLessonMemory:
         channels: Sequence[str] = DEFAULT_CHANNELS,
         inject_limit: int = 5,
         lesson_limit: int = 3,
+        observer: MemoryObserver | None = None,
     ) -> None:
         self.channels = validate_channels(channels)
+        #: Where the lifecycle goes.  Lessons are episodic experience turned into reusable
+        #: statements, so they are recorded as semantic memory -- and content-free: an id, a
+        #: length and a decision, never the lesson text.
+        self.observer = observer
         self.state_dir = Path(state_dir)
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.store = LessonStore(self.state_dir / "lessons.jsonl")
@@ -91,8 +98,40 @@ class OutcomeLessonMemory:
 
     # -- reading side ------------------------------------------------------------------
 
+    def _emit(self, kind: MemoryEventKind, **kwargs: Any) -> None:
+        if self.observer is None:
+            return
+        self.observer.record(
+            MemoryEvent(
+                kind=kind,
+                memory_kind=MemoryKind.SEMANTIC,
+                backend="outcome-lessons",
+                **kwargs,
+            )
+        )
+
     def injectable(self, *, query: str, tools: Sequence[str] = ()) -> tuple[Lesson, ...]:
-        return self.store.retrieve(query=query, tools=tools, limit=self.inject_limit)
+        """Retrieve for one turn, emitting what was asked and what came back."""
+
+        candidates = self.store.load()
+        self._emit(
+            MemoryEventKind.QUERY,
+            query_chars=len(query),
+            attributes={"limit": self.inject_limit, "namespace": "lessons", "tools": list(tools)},
+        )
+        hits = self.store.retrieve(query=query, tools=tools, limit=self.inject_limit)
+        self._emit(
+            MemoryEventKind.RETRIEVED,
+            artifact_ids=tuple(lesson.lesson_id for lesson in hits),
+            content_chars=sum(len(lesson.text) for lesson in hits),
+            attributes={
+                "count": len(hits),
+                "candidate_count": len(candidates),
+                "candidate_artifact_ids": [lesson.lesson_id for lesson in candidates],
+                "selected_artifact_ids": [lesson.lesson_id for lesson in hits],
+            },
+        )
+        return hits
 
     def render(self, lessons: Sequence[Lesson]) -> str:
         """The block that reaches the model.  Empty when there is nothing to say."""
@@ -124,6 +163,16 @@ class OutcomeLessonMemory:
                     )
                 )
                 history = [*history, {"role": "system", "content": block}]
+                self._emit(
+                    MemoryEventKind.INJECTED,
+                    artifact_ids=tuple(lesson.lesson_id for lesson in lessons),
+                    content_chars=len(block),
+                    attributes={
+                        "count": len(lessons),
+                        "surface": "system_prompt",
+                        "injection_position": "before_user_turn",
+                    },
+                )
             produced = turn(user_message, history)
             self._record_turn(user_message, produced)
             return produced
@@ -296,7 +345,16 @@ class OutcomeLessonMemory:
             canonical_events=canonical_events,
             resource_telemetry=resource_telemetry,
         )
-        texts = tuple(self.writer(view, existing))
+        tokens_before = _writer_tokens(self.writer)
+        try:
+            texts = tuple(self.writer(view, existing))
+        except Exception as error:
+            self._emit(
+                MemoryEventKind.MUTATION_REJECTED,
+                reason_code=type(error).__name__,
+                attributes={"source_case": case_id, "detail_chars": len(str(error))},
+            )
+            raise
         lessons = tuple(
             Lesson(
                 text=text,
@@ -307,7 +365,21 @@ class OutcomeLessonMemory:
             )
             for text in texts
         )
+        spent = _writer_tokens(self.writer)
+        update_tokens = None if spent is None or tokens_before is None else spent - tokens_before
         added = self.store.append(lessons)
+        self._emit(
+            MemoryEventKind.MUTATION_COMMITTED,
+            artifact_ids=tuple(lesson.lesson_id for lesson in added),
+            content_chars=sum(len(lesson.text) for lesson in added),
+            attributes={
+                "update_index": len(self.update_history()),
+                "source_case": case_id,
+                "outcome": str(outcome.get("result", "unknown")),
+                "proposed": len(texts),
+                "written": len(added),
+            },
+        )
         with self.history_path.open("a", encoding="utf-8") as handle:
             handle.write(
                 json.dumps(
@@ -316,12 +388,27 @@ class OutcomeLessonMemory:
                         case_id=case_id,
                         outcome=str(outcome.get("result", "unknown")),
                         written=tuple(lesson.lesson_id for lesson in added),
+                        tokens=update_tokens,
                     ).to_json(),
                     ensure_ascii=True,
                 )
                 + "\n"
             )
         return added
+
+
+def _writer_tokens(writer: Any) -> int | None:
+    """Tokens the writer has spent so far, when it reports them at all."""
+
+    usage = getattr(writer, "usage", None)
+    if not usage:
+        return None
+    totals = [
+        entry.get("total_tokens")
+        for entry in usage
+        if isinstance(entry.get("total_tokens"), int)
+    ]
+    return sum(totals) if totals else None
 
 
 def _clip(text: str) -> str:
@@ -345,13 +432,16 @@ def outcome_lesson_contribution(
     channels: Sequence[str] = DEFAULT_CHANNELS,
     inject_limit: int = 5,
     lesson_limit: int = 3,
+    observer_factory: Any = None,
 ):
     """The method as an arm contribution: a wrapper in, feedback out.
 
-    Returned as a contribution rather than as a method object because that is the seam the
-    run layer composes -- the arm says "this method, these channels", and nothing in either
-    slot has to know this method exists.
+    ``observer_factory(case_id)`` returns an observer for one episode, or ``None``.  A
+    factory rather than one observer because the ledger's identity is per episode, and a
+    factory rather than the method building one because the run layer is what knows the
+    run, trace and variant names.
     """
+
 
     from rsimem.campaign.tau2_arm import MethodContribution
 
@@ -365,6 +455,8 @@ def outcome_lesson_contribution(
 
     def wrap(turn, case_id):
         memory.current_case = case_id
+        if observer_factory is not None:
+            memory.observer = observer_factory(case_id)
         return memory.wrap_turn(turn)
 
     def observe(record) -> None:

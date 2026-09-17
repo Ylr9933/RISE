@@ -72,6 +72,9 @@ class UpdateRecord:
     #: Filled in once the episode that follows this update has been scored -- the feedback
     #: that turns "what I decided" into "what my decision was worth".
     followed_by_reward: float | None = None
+    #: Tokens the update itself cost.  Kept per update because "what did this method spend
+    #: to learn" is half of whether the learning was worth it.
+    tokens: int | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -80,6 +83,7 @@ class UpdateRecord:
             "outcome": self.outcome,
             "written": list(self.written),
             "followed_by_reward": self.followed_by_reward,
+            "tokens": self.tokens,
         }
 
 
@@ -198,6 +202,10 @@ class HttpLessonWriter:
     reasoning_effort: str | None = "none"
     max_tokens: int = 1500
     last_prompt_digest: str | None = field(default=None, compare=False)
+    #: Tokens this writer has spent, accumulated across calls.  The method's own cost is not
+    #: part of the episode's, and a campaign that cannot see it will mis-price an arm whose
+    #: updater runs once per episode.
+    usage: list[dict[str, Any]] = field(default_factory=list, compare=False)
 
     def __call__(self, view: UpdaterView, existing: Sequence[Lesson]) -> Sequence[str]:
         prompt = build_prompt(view, limit=self.limit, existing=existing)
@@ -224,6 +232,7 @@ class HttpLessonWriter:
         )
         with urllib.request.urlopen(request, timeout=self.timeout) as response:
             reply = json.loads(response.read().decode("utf-8"))
+        self.usage.append(dict(reply.get("usage") or {}))
         choice = reply["choices"][0]
         message = choice["message"]
         content = (message.get("content") or "").strip()

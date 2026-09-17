@@ -120,7 +120,7 @@ def parse_tasks(spec: str, total: int) -> list[int]:
     return indices
 
 
-def build_method(name: str, state_dir: Path, channels: str):
+def build_method(name: str, state_dir: Path, channels: str, arm_name: str = "arm"):
     """The one place an arm's method is chosen -- by the run layer, not by a slot.
 
     ``outcome-lessons`` is the method the L axis is about: it keeps a list of lessons and
@@ -137,10 +137,31 @@ def build_method(name: str, state_dir: Path, channels: str):
 
         return memory_contribution()
     if name == "outcome-lessons":
+        from rsimem.evaluation.ledger import MemoryLedgerObserver
         from rsimem.memory_systems.outcome_lessons import outcome_lesson_contribution
         from rsimem.memory_systems.outcome_lessons.updater import HttpLessonWriter
 
         declared = tuple(part.strip() for part in channels.split(",") if part.strip())
+
+        def observer_factory(case_id: str):
+            """One ledger file per episode, as the PAST path does per attempt.
+
+            The observer truncates its file on construction, which is deliberate there and
+            is why this cannot share one file across cases.
+            """
+
+            return MemoryLedgerObserver(
+                run_id=f"{arm_name}",
+                variant=arm_name,
+                trace_id=case_id,
+                episode_id=case_id,
+                session_id=case_id,
+                task_id=case_id,
+                stage="tau2",
+                execution_mode="arm",
+                output_path=state_dir / "ledger" / f"{case_id}.jsonl",
+            )
+
         return outcome_lesson_contribution(
             state_dir=state_dir / "lessons",
             writer=HttpLessonWriter(
@@ -150,6 +171,7 @@ def build_method(name: str, state_dir: Path, channels: str):
                 reasoning_effort=None if UPDATER_REASONING == "off" else UPDATER_REASONING,
             ),
             channels=declared,
+            observer_factory=observer_factory,
         )
     raise SystemExit(f"unknown method {name!r}; add it to build_method in the run layer")
 
@@ -193,7 +215,7 @@ def main() -> int:
 
     state_dir = Path(args.state_dir or f".scratch/arms/{args.arm}")
     state_dir.mkdir(parents=True, exist_ok=True)
-    method = build_method(args.method, state_dir, args.channels)
+    method = build_method(args.method, state_dir, args.channels, args.arm)
 
     strategy = {
         "method": method.method_id,
