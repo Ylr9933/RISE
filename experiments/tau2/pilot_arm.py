@@ -1,4 +1,11 @@
-"""Run one arm over several tau2 tasks and record one content-free line per episode.
+"""SUPERSEDED by ``arm_run.py`` -- kept because the mock pilots ran through it.
+
+This was the first driver: one arm, one split, one JSONL, with the run loop inline.  The run
+loop now lives in ``src/rsimem/campaign/tau2_arm.py`` and is driven by ``arm_run.py``, which
+adds the frozen held-out phase, provenance, resume, the ledger and usage accounting.  Use
+that; this file is a record of how the mock arms in ``.scratch/pilots/mock_*`` were produced.
+
+Run one arm over several tau2 tasks and record one content-free line per episode.
 
 A spike proves the loop works once; this is what a campaign needs.  It exists to answer
 the questions that decide whether a comparison is worth running at all: what an episode
