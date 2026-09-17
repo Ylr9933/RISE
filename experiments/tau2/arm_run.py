@@ -189,6 +189,13 @@ def build_method(name: str, state_dir: Path, channels: str, arm_name: str = "arm
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--domain", default="airline")
+    parser.add_argument(
+        "--selection",
+        default=None,
+        help="a frozen task selection written by another campaign (JSON with 'train' and "
+             "'dev' keys); 'train' becomes the learning phase and 'dev' the frozen one.  "
+             "Not tau2's own split -- see experiments/tau2/splits/README.md",
+    )
     parser.add_argument("--split", default="train", choices=[s.value for s in BenchmarkSplit] + ["base"])
     parser.add_argument("--arm", default="off")
     parser.add_argument("--method", default="none")
@@ -221,7 +228,22 @@ def main() -> int:
 
     judge = apply_judge_override()
     root = Path(os.environ.get("TAU2_ROOT", "benchmarks/tau2-bench"))
-    adapter = Tau2BenchmarkAdapter(root, args.domain, max_turns=args.max_steps)
+    selection = None
+    selection_digest = None
+    if args.selection:
+        from rsimem.benchmarks.tau2.adapter import load_selection
+
+        selection_path = Path(args.selection)
+        selection = load_selection(
+            selection_path,
+            roles={"train": BenchmarkSplit.TRAIN, "dev": BenchmarkSplit.FINAL},
+        )
+        import hashlib
+
+        selection_digest = hashlib.sha256(selection_path.read_bytes()).hexdigest()
+    adapter = Tau2BenchmarkAdapter(
+        root, args.domain, selection=selection, max_turns=args.max_steps
+    )
 
     # ``base`` is not a contract role; a run that wants it must say so through train.
     split = BenchmarkSplit(args.split) if args.split != "base" else BenchmarkSplit.TRAIN
@@ -256,6 +278,8 @@ def main() -> int:
         user_api_key=USER_API_KEY,
     )
 
+    if selection_digest:
+        print(f"  selection={args.selection} sha256={selection_digest[:12]} (not tau2's split)")
     print(
         f"arm={args.arm} method={method.method_id} domain={args.domain} split={split.value}\n"
         f"  agent={AGENT_MODEL} @ {AGENT_BASE_URL}\n"
@@ -302,6 +326,11 @@ def main() -> int:
             "user": {"model": USER_MODEL, "endpoint": USER_BASE_URL},
             "updater": {"model": UPDATER_MODEL, "reasoning": UPDATER_REASONING},
             "judge": {"model": judge, "overridden": bool(JUDGE_OVERRIDE)},
+            "selection": {
+                "file": args.selection,
+                "sha256": selection_digest,
+                "note": "borrowed task selection, not tau2's own split",
+            } if selection_digest else None,
             "max_steps": args.max_steps,
             "state_dir": str(state_dir),
         },

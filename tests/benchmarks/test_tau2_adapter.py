@@ -149,3 +149,73 @@ def test_the_final_record_carries_a_digest_not_the_reward() -> None:
 def test_a_different_reward_gives_a_different_digest() -> None:
     assert score_digest(0.0) != score_digest(1.0)
     assert score_digest(1.0, passed=True) != score_digest(1.0, passed=False)
+
+
+# -- a selection borrowed from another campaign ----------------------------------------
+
+
+def _recuris_airline():
+    path = DATA_ROOT.parent.parent / "experiments" / "tau2" / "splits" / "airline_from0_v3.json"
+    if not path.is_file():  # pragma: no cover - the vendored copy is present here
+        return None
+    return path
+
+
+def test_a_borrowed_selection_replaces_tau2s_own_split() -> None:
+    """The tasks another campaign measured as improvable are not tau2's partition, and
+    running them while claiming tau2's held-out set would be two designs in one number."""
+
+    from rsimem.benchmarks.tau2.adapter import load_selection
+
+    path = _recuris_airline()
+    if path is None:
+        pytest.skip("the borrowed selection is not vendored")
+    selection = load_selection(
+        path, roles={"train": BenchmarkSplit.TRAIN, "dev": BenchmarkSplit.FINAL}
+    )
+    adapter = Tau2BenchmarkAdapter(DATA_ROOT, "airline", selection=selection)
+    assert len(adapter.enumerate_cases(BenchmarkSplit.TRAIN)) == 11
+    assert len(adapter.enumerate_cases(BenchmarkSplit.FINAL)) == 10
+    # and tau2's own split says something different, which is why the choice is recorded
+    official = Tau2BenchmarkAdapter(DATA_ROOT, "airline")
+    assert len(official.enumerate_cases(BenchmarkSplit.TRAIN)) == 30
+    assert set(adapter.task_ids_for(BenchmarkSplit.FINAL)) - set(
+        official.task_ids_for(BenchmarkSplit.TRAIN)
+    )
+
+
+def test_every_case_of_a_borrowed_selection_resolves_back_to_its_task() -> None:
+    """The case-to-task lookup re-enumerates the role, so it has to follow the selection."""
+
+    from rsimem.benchmarks.tau2.adapter import load_selection
+
+    path = _recuris_airline()
+    if path is None:
+        pytest.skip("the borrowed selection is not vendored")
+    selection = load_selection(
+        path, roles={"train": BenchmarkSplit.TRAIN, "dev": BenchmarkSplit.FINAL}
+    )
+    adapter = Tau2BenchmarkAdapter(DATA_ROOT, "airline", selection=selection)
+    for role in (BenchmarkSplit.TRAIN, BenchmarkSplit.FINAL):
+        for task_id, case in zip(
+            adapter.task_ids_for(role), adapter.enumerate_cases(role)
+        ):
+            assert adapter._task_id_for(case) == task_id
+
+
+def test_a_selection_naming_a_task_that_does_not_exist_is_refused() -> None:
+    with pytest.raises(Tau2AdapterError, match="do not exist"):
+        Tau2BenchmarkAdapter(
+            DATA_ROOT, "airline", selection={BenchmarkSplit.TRAIN: ["0", "nope"]}
+        )
+    with pytest.raises(Tau2AdapterError, match="must be nonempty"):
+        Tau2BenchmarkAdapter(DATA_ROOT, "airline", selection={BenchmarkSplit.TRAIN: []})
+
+
+def test_a_selection_file_missing_a_role_is_refused(tmp_path) -> None:
+    from rsimem.benchmarks.tau2.adapter import load_selection
+
+    path = tmp_path / "s.json"
+    path.write_text('{"train": ["0"]}', encoding="utf-8")
+    with pytest.raises(Tau2AdapterError, match="no 'dev' key"):
+        load_selection(path, roles={"train": BenchmarkSplit.TRAIN, "dev": BenchmarkSplit.FINAL})

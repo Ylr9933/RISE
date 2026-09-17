@@ -83,6 +83,7 @@ class Tau2BenchmarkAdapter:
         domain: str,
         *,
         split_case_ids: Mapping[BenchmarkSplit | str, Sequence[str]] | None = None,
+        selection: Mapping[BenchmarkSplit | str, Sequence[str]] | None = None,
         max_turns: int = 100,
         tool_budget: int = 64,
         final_score_digest_provider: Callable[[BenchmarkTaskRequest], str] | None = None,
@@ -117,6 +118,24 @@ class Tau2BenchmarkAdapter:
                 )
             overrides[BenchmarkSplit(role)] = resolved
         self._split_case_ids = overrides
+        #: An explicit task selection per role, overriding tau2's own split.  A selection
+        #: borrowed from another campaign encodes *that* campaign's measurement of which
+        #: tasks are improvable, so running it is a deliberate act -- and the ids are
+        #: validated against this domain so a typo cannot silently shrink a run.
+        self._selection: dict[BenchmarkSplit, tuple[str, ...]] = {}
+        for role, task_ids in (selection or {}).items():
+            resolved = tuple(str(task_id) for task_id in task_ids)
+            if not resolved:
+                raise Tau2AdapterError(
+                    f"{BenchmarkSplit(role).value} selection must be nonempty"
+                )
+            unknown = sorted(set(resolved) - set(self._task_ids))
+            if unknown:
+                raise Tau2AdapterError(
+                    f"{BenchmarkSplit(role).value} selection names tasks that do not exist: "
+                    f"{unknown[:3]}"
+                )
+            self._selection[BenchmarkSplit(role)] = resolved
         self._final_score_digest_provider = final_score_digest_provider
 
     # -- the data, read as files so identity works without tau2 installed ---------------
@@ -168,6 +187,8 @@ class Tau2BenchmarkAdapter:
         """The tau2 task IDs behind one contract split, resolved explicitly."""
 
         role = BenchmarkSplit(split)
+        if role in self._selection:
+            return self._selection[role]
         if role in self._split_case_ids:
             return self._split_case_ids[role]
         for name in _TAU2_SPLIT_FOR_ROLE[role]:
@@ -353,6 +374,34 @@ class Tau2BenchmarkAdapter:
         )
 
 
+def load_selection(
+    path: Path, *, roles: Mapping[str, BenchmarkSplit | str]
+) -> dict[BenchmarkSplit, tuple[str, ...]]:
+    """Read a selection file written by another campaign, mapping its keys onto our roles.
+
+    The file's own keys are kept -- ``train`` and ``dev`` in the one we borrow -- so the
+    bytes on disk stay identical to the source and can be checked against the checksum the
+    source's manifest publishes.  What those keys *mean* for our two phases is the caller's
+    mapping, which is the part that must not be guessed.
+    """
+
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise Tau2AdapterError(f"selection file {Path(path).name} cannot be read") from exc
+    if not isinstance(payload, Mapping):
+        raise Tau2AdapterError("a selection file must be a JSON object")
+    resolved: dict[BenchmarkSplit, tuple[str, ...]] = {}
+    for key, role in roles.items():
+        members = payload.get(key)
+        if members is None:
+            raise Tau2AdapterError(f"selection file has no {key!r} key")
+        if not isinstance(members, list) or not all(isinstance(m, str) for m in members):
+            raise Tau2AdapterError(f"selection {key!r} must be a list of task IDs")
+        resolved[BenchmarkSplit(role)] = tuple(members)
+    return resolved
+
+
 def _default_user_llm() -> str:
     """tau2's own default customer model, read from tau2 rather than guessed."""
 
@@ -387,4 +436,10 @@ def score_digest(reward: float, *, passed: bool | None = None) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-__all__ = ["Tau2AdapterError", "Tau2BenchmarkAdapter", "Tau2Case", "score_digest"]
+__all__ = [
+    "Tau2AdapterError",
+    "Tau2BenchmarkAdapter",
+    "Tau2Case",
+    "load_selection",
+    "score_digest",
+]
