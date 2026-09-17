@@ -7,6 +7,7 @@ from pathlib import Path
 
 from rsimem.memory.contracts import MemoryKind
 from rsimem.memory.runtime import MemoryBackendRegistry
+from rsimem.memory.system_binding import MemorySystemBinding
 from .hermes_native import HermesEpisodicBackend
 from .hermes_native import HermesProceduralBackend
 from .hermes_native import HermesSemanticBackend
@@ -52,7 +53,14 @@ def build_hermes_native_registry(hermes_home: Path) -> MemoryBackendRegistry:
     return registry
 
 
+#: What the run layer injects so a host can build the Hermes-native row without naming it.
+#: The method slot describes itself here; choosing it is the run layer's decision.
+HERMES_NATIVE_BINDING = MemorySystemBinding(
+    HERMES_NATIVE_CAPABILITY.system_id, build_hermes_native_registry
+)
+
+
 __all__ = [
-    "HERMES_NATIVE_CAPABILITY", "STATIC_WRITEBACK_CAPABILITY", "MemorySystemCapability",
-    "build_hermes_native_registry", "capability_for",
+    "HERMES_NATIVE_BINDING", "HERMES_NATIVE_CAPABILITY", "STATIC_WRITEBACK_CAPABILITY",
+    "MemorySystemCapability", "build_hermes_native_registry", "capability_for",
 ]

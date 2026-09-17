@@ -211,8 +211,6 @@ def test_benchmarks_never_import_hosts_or_methods() -> None:
 #: refactor is pending.  The size assertion below makes this list a ratchet: it may
 #: shrink, never grow.
 HOST_METHOD_WIRING = {
-    "src/rsimem/hosts/hermes/hermes_integration.py":
-        "the native route builds the hermes_native backend registry; to be injected",
     "src/rsimem/hosts/hermes/hermes_past_bridge.py":
         "the static-writeback/AdaMem run wiring; to move behind an injected factory",
 }
@@ -232,7 +230,7 @@ def test_hosts_do_not_import_methods_beyond_registered_wiring() -> None:
     assert offenders == []
     for relative in HOST_METHOD_WIRING:
         assert (ROOT / relative).is_file(), f"stale host-method wiring entry: {relative}"
-    assert len(HOST_METHOD_WIRING) <= 2, (
+    assert len(HOST_METHOD_WIRING) <= 1, (
         "the host -> method wiring ratchet only turns one way: remove an entry by "
         "injecting the dependency from the run layer, never by adding one"
     )

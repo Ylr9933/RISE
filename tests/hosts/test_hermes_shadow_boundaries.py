@@ -7,6 +7,7 @@ import pytest
 
 from rsimem.hosts.hermes.hermes_past_bridge import HermesPastBenchBridge
 from rsimem.hosts.hermes.hermes_integration import HermesExecutionMode, HermesExperimentConfig
+from rsimem.memory_systems.registry import HERMES_NATIVE_BINDING
 from rsimem.lifecycle import HermesLifecycleConfig, TaskLifecycleState
 from rsimem.memory.tool_exact_join import ToolJoinResolutionStatus, resolve_tool_call_result
 from rsimem.run_contract import HostEventKind
@@ -35,7 +36,10 @@ def _bridge(tmp_path, rows):
     home = _home(tmp_path / "home")
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER,
+            binding=HERMES_NATIVE_BINDING,
+        ),
         evidence_path=tmp_path / "artifacts" / "memory.jsonl",
         run_id="run-shadow-boundaries",
         trace_id="trace-shadow-boundaries",
@@ -212,7 +216,10 @@ def test_skill_tool_wrapper_recovers_invocation_ordinal_after_restart(tmp_path) 
     def bridge() -> HermesPastBenchBridge:
         return HermesPastBenchBridge(
             home,
-            HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+            HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER,
+            binding=HERMES_NATIVE_BINDING,
+        ),
             evidence_path=evidence_path,
             run_id="run-skill-restart",
             trace_id="trace-skill-restart",

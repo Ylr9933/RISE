@@ -24,6 +24,7 @@ from rsimem.hosts.hermes.hermes_integration import (
     _bound_hermes_skills_dir,
 )
 from rsimem.hosts.hermes.hermes_past_bridge import HermesPastBenchBridge
+from rsimem.memory_systems.registry import HERMES_NATIVE_BINDING
 from rsimem.evaluation.ledger import LifecycleLedgerObserver
 from rsimem.lifecycle import (
     HermesLifecycleConfig,
@@ -193,24 +194,36 @@ def _hermes_home(path: Path) -> Path:
     return path
 
 
-def test_config_defaults_to_direct_native_and_requires_three_routes(tmp_path: Path) -> None:
-    config = HermesExperimentConfig()
+def test_config_defaults_to_direct_native_and_needs_a_binding_only_for_the_adapter(
+    tmp_path: Path,
+) -> None:
+    """The host must not know which memory system it runs, so the injection is explicit.
+
+    The baseline row runs the host's own native memory and needs no method at all; the
+    adapter row *is* a method's typed surface, so building it without a binding has to
+    fail where the mistake was made rather than as a ``None`` much later.
+    """
+
+    with pytest.raises(TypeError, match="requires an injected MemorySystemBinding"):
+        HermesExperimentConfig()
+
+    config = HermesExperimentConfig(binding=HERMES_NATIVE_BINDING)
     assert config.mode == HermesExecutionMode.NATIVE
     assert config.uses_adapter is False
     assert config.ledger_enabled is False
+    assert config.binding is HERMES_NATIVE_BINDING
     assert config.adapter_failure_policy == HermesAdapterFailurePolicy.FAIL_CLOSED
-    assert set(config.routes) == set(MemoryKind)
 
-    with pytest.raises(ValueError, match="one route per memory kind"):
-        HermesExperimentConfig(routes={MemoryKind.SEMANTIC: "semantic"})
+    bound = HermesExperimentConfig(
+        HermesExecutionMode.ADAPTER_LEDGER, binding=HERMES_NATIVE_BINDING
+    )
+    assert bound.binding is HERMES_NATIVE_BINDING
+    assert bound.uses_adapter is True
 
-    unsupported = HermesExperimentConfig(routes={
-        MemoryKind.SEMANTIC: "external-semantic",
-        MemoryKind.EPISODIC: "hermes-native-episodic",
-        MemoryKind.PROCEDURAL: "hermes-native-procedural",
-    })
-    with pytest.raises(ValueError, match="unregistered Hermes backend routes"):
-        build_configured_hermes_runtime(tmp_path, unsupported)
+    with pytest.raises(TypeError, match="requires an injected MemorySystemBinding"):
+        HermesExperimentConfig(
+            HermesExecutionMode.ADAPTER_LEDGER, binding="hermes_native"  # type: ignore[arg-type]
+        )
 
 
 def test_native_ledger_and_adapter_views_are_equivalent(tmp_path: Path) -> None:
@@ -218,6 +231,7 @@ def test_native_ledger_and_adapter_views_are_equivalent(tmp_path: Path) -> None:
     report = run_hermes_equivalence_variants(
         home,
         HermesEquivalenceProbe(episodic_query="task table"),
+        binding=HERMES_NATIVE_BINDING,
     )
 
     assert report.equivalent is True
@@ -265,6 +279,7 @@ def test_real_hermes_execution_surfaces_are_equivalent_across_variants(
             procedural_skill_name="task-table",
             procedural_resource_path="references/columns.md",
         ),
+        binding=HERMES_NATIVE_BINDING,
     )
 
     assert report.equivalent is True
@@ -303,13 +318,19 @@ def test_execution_surfaces_and_artifact_ids_survive_runtime_restart(
         procedural_resource_path="references/columns.md",
     )
 
-    first_report = run_hermes_execution_equivalence_variants(home, probe)
-    second_report = run_hermes_execution_equivalence_variants(home, probe)
+    first_report = run_hermes_execution_equivalence_variants(
+        home, probe, binding=HERMES_NATIVE_BINDING
+    )
+    second_report = run_hermes_execution_equivalence_variants(
+        home, probe, binding=HERMES_NATIVE_BINDING
+    )
 
     def artifact_ids() -> dict[str, tuple[str, ...]]:
         runtime = build_configured_hermes_runtime(
             home,
-            HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+            HermesExperimentConfig(
+                HermesExecutionMode.ADAPTER_LEDGER, binding=HERMES_NATIVE_BINDING
+            ),
         )
         try:
             return {
@@ -360,11 +381,14 @@ def test_adapter_failure_policy_is_explicit_and_content_free(
         HermesAdapterExecutionError,
         match=r"session_search \(RuntimeError\)",
     ):
-        run_hermes_execution_equivalence_variants(home, probe)
+        run_hermes_execution_equivalence_variants(
+            home, probe, binding=HERMES_NATIVE_BINDING
+        )
 
     report = run_hermes_execution_equivalence_variants(
         home,
         probe,
+        binding=HERMES_NATIVE_BINDING,
         adapter_failure_policy=HermesAdapterFailurePolicy.BYPASS_NATIVE,
     )
     adapter = next(
@@ -402,6 +426,7 @@ def test_past_bench_bridge_routes_real_hermes_read_surfaces(tmp_path: Path) -> N
         home,
         HermesExperimentConfig(
             HermesExecutionMode.ADAPTER_LEDGER,
+            binding=HERMES_NATIVE_BINDING,
             verify_native_projection=True,
         ),
         evidence_path=evidence_path,
@@ -495,7 +520,9 @@ def test_past_bench_bridge_records_runtime_opportunity_without_family_leakage(
 
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.ADAPTER_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "artifacts" / "events.jsonl",
         run_id="run-bridge-opportunity",
         trace_id="trace-bridge-opportunity",
@@ -521,7 +548,9 @@ def test_past_bench_bridge_records_runtime_opportunity_without_family_leakage(
 
     restarted = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.ADAPTER_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "artifacts" / "events.jsonl",
         run_id="run-bridge-opportunity",
         trace_id="trace-bridge-opportunity",
@@ -554,7 +583,9 @@ def test_past_bench_runtime_observation_does_not_run_family_semantic_parser(
 
     bridge = HermesPastBenchBridge(
         _hermes_home(tmp_path),
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "artifacts" / "events.jsonl",
         run_id="run-runtime-observation",
         trace_id="trace-runtime-observation",
@@ -608,7 +639,9 @@ def test_runtime_opportunity_provider_receives_scope_free_input(tmp_path: Path) 
 
     bridge = HermesPastBenchBridge(
         _hermes_home(tmp_path),
-        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.ADAPTER_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "artifacts" / "events.jsonl",
         run_id="run-scope-free-provider",
         trace_id="trace-scope-free-provider",
@@ -652,7 +685,9 @@ def test_runtime_opportunities_can_be_materialized_from_explicit_result_field(
 ) -> None:
     bridge = HermesPastBenchBridge(
         _hermes_home(tmp_path),
-        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.ADAPTER_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "artifacts" / "events.jsonl",
         run_id="run-explicit-opportunity",
         trace_id="trace-explicit-opportunity",
@@ -683,7 +718,9 @@ def test_runtime_opportunities_can_be_materialized_from_explicit_result_field(
 def test_past_bench_bridge_records_generic_memory_use_join(tmp_path: Path) -> None:
     bridge = HermesPastBenchBridge(
         _hermes_home(tmp_path),
-        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.ADAPTER_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "artifacts" / "events.jsonl",
         run_id="run-memory-use",
         trace_id="trace-memory-use",
@@ -728,7 +765,9 @@ def test_malformed_tool_outcome_does_not_create_failure_attribution(
 ) -> None:
     bridge = HermesPastBenchBridge(
         _hermes_home(tmp_path),
-        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.ADAPTER_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "artifacts" / "events.jsonl",
         run_id="run-memory-use-malformed",
         trace_id="trace-memory-use-malformed",
@@ -809,7 +848,9 @@ def test_past_bench_bridge_validates_artifact_set_ownership(tmp_path: Path) -> N
     )
     bridge = HermesPastBenchBridge(
         _hermes_home(tmp_path),
-        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.ADAPTER_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "artifacts" / "events.jsonl",
         run_id="run-set",
         trace_id="trace-set",
@@ -858,6 +899,7 @@ def test_past_bench_bridge_failure_policy_controls_native_bypass(
             home,
             HermesExperimentConfig(
                 HermesExecutionMode.ADAPTER_LEDGER,
+                binding=HERMES_NATIVE_BINDING,
                 adapter_failure_policy=policy,
             ),
             evidence_path=tmp_path / policy.value / "events.jsonl",
@@ -909,6 +951,7 @@ def test_past_bench_bridge_failure_policy_controls_native_bypass(
         home,
         HermesExperimentConfig(
             HermesExecutionMode.ADAPTER_LEDGER,
+            binding=HERMES_NATIVE_BINDING,
             adapter_failure_policy=HermesAdapterFailurePolicy.BYPASS_NATIVE,
         ),
         evidence_path=tmp_path / "bypass_native_failure" / "events.jsonl",
@@ -949,6 +992,7 @@ def test_past_bench_bridge_fails_closed_on_projection_mismatch(tmp_path: Path) -
         _hermes_home(tmp_path),
         HermesExperimentConfig(
             HermesExecutionMode.ADAPTER_LEDGER,
+            binding=HERMES_NATIVE_BINDING,
             verify_native_projection=True,
         ),
         evidence_path=tmp_path / "artifacts" / "events.jsonl",
@@ -993,7 +1037,9 @@ def test_past_bench_bridge_skill_reads_come_from_adapter_projection(
     home = _hermes_home(tmp_path)
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.ADAPTER_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "artifacts" / "events.jsonl",
         run_id="run-procedural",
         trace_id="trace-procedural",
@@ -1071,7 +1117,9 @@ def test_past_bench_bridge_historical_sessions_come_from_adapter_projection(
     home = _hermes_home(tmp_path)
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.ADAPTER_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "artifacts" / "events.jsonl",
         run_id="run-episodic",
         trace_id="trace-episodic",
@@ -1348,7 +1396,9 @@ def test_live_bridge_persists_pre_snapshot_failure_without_failing_task(tmp_path
     lifecycle_path = tmp_path / "artifacts" / "lifecycle.jsonl"
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.ADAPTER_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "artifacts" / "memory.jsonl",
         run_id="run-host-failure",
         trace_id="trace-host-failure",
@@ -1390,7 +1440,9 @@ def test_pure_process_archive_is_incremental_and_restart_recoverable(
     evidence_path = tmp_path / "artifacts" / "process-events.jsonl"
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=evidence_path,
         run_id="run-archive-incremental",
         trace_id="trace-archive-incremental",
@@ -1425,7 +1477,9 @@ def test_pure_process_archive_is_incremental_and_restart_recoverable(
     # archive idempotently; the event remains available for delayed joins.
     restarted = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=evidence_path,
         run_id="run-archive-incremental",
         trace_id="trace-archive-incremental",
@@ -1453,7 +1507,9 @@ def test_live_bridge_trigger_and_source_decisions_replay_from_persisted_evidence
     artifacts = tmp_path / "artifacts"
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=artifacts / "memory.jsonl",
         run_id="run-policy-replay",
         trace_id="trace-policy-replay",
@@ -1479,7 +1535,9 @@ def test_live_bridge_trigger_and_source_decisions_replay_from_persisted_evidence
 
     restarted = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=artifacts / "memory.jsonl",
         run_id="run-policy-replay",
         trace_id="trace-policy-replay",
@@ -1525,7 +1583,9 @@ def test_live_bridge_static_writeback_runs_only_at_task_completion(tmp_path: Pat
     })
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=artifacts / "memory.jsonl",
         run_id="run-static-live",
         trace_id="trace-static-live",
@@ -1604,7 +1664,9 @@ def test_live_bridge_static_writeback_runs_only_at_task_completion(tmp_path: Pat
 
     restarted = build_configured_hermes_runtime(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
     )
     hits = restarted.query(MemoryQuery(
         MemoryKind.SEMANTIC,
@@ -1639,7 +1701,9 @@ def test_live_bridge_does_not_compile_reflection_episode(tmp_path: Path) -> None
     artifacts = tmp_path / "reflection-artifacts"
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=artifacts / "memory.jsonl",
         run_id="run-reflection",
         trace_id="trace-reflection",
@@ -1696,7 +1760,9 @@ def test_live_bridge_compiles_completed_task_without_lifecycle_evaluator(
     })
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "artifacts" / "memory.jsonl",
         run_id="run-direct-compilation",
         trace_id="trace-direct-compilation",
@@ -1759,7 +1825,9 @@ def test_pure_feedback_ambiguous_evidence_stays_unresolved(
     })
     source_bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "source" / "memory.jsonl",
         run_id="run.ambiguous-source",
         trace_id="trace.ambiguous-source",
@@ -1791,7 +1859,9 @@ def test_pure_feedback_ambiguous_evidence_stays_unresolved(
     future_db.create_session(future_session, "past_bench", model="fixture-model")
     future_bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "future" / "memory.jsonl",
         run_id="run.ambiguous-source",
         trace_id="trace.ambiguous-future",
@@ -1873,7 +1943,9 @@ def test_memory_use_recorder_rejects_ambiguous_artifact_sets(
     home = _hermes_home(tmp_path / "home")
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "future" / "memory.jsonl",
         run_id="run.ambiguous-set",
         trace_id="trace.ambiguous-set",
@@ -2059,7 +2131,9 @@ def test_pure_process_runtime_fixture_closes_extraction_to_use_and_tool_outcome(
     )
     learn_bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "learn" / "memory.jsonl",
         run_id="run.fixture",
         trace_id="trace.fixture.learn",
@@ -2104,7 +2178,9 @@ def test_pure_process_runtime_fixture_closes_extraction_to_use_and_tool_outcome(
     future_client = client_for((), [])
     future_bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "future" / "memory.jsonl",
         run_id="run.fixture",
         trace_id="trace.fixture.future",
@@ -2223,7 +2299,9 @@ def test_hermes_tool_identity_gaps_are_type_mismatch_not_exact_closure(
     home = _hermes_home(tmp_path / "home")
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "artifacts" / "memory.jsonl",
         run_id="run.tool-identity-gap",
         trace_id="trace.tool-identity-gap",
@@ -2289,7 +2367,9 @@ def test_live_bridge_records_content_free_sm01_future_feedback(tmp_path: Path) -
     )
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=artifacts / "memory.jsonl",
         run_id="run-future-live",
         trace_id="trace-future-live",
@@ -2423,7 +2503,9 @@ def test_live_bridge_joins_restarted_source_to_future_feedback(tmp_path: Path) -
     })
     learn_bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "learn" / "memory.jsonl",
         run_id="run-feedback-sequence",
         trace_id="trace-feedback-learn",
@@ -2516,7 +2598,9 @@ def test_live_bridge_joins_restarted_source_to_future_feedback(tmp_path: Path) -
     eval_operations = tmp_path / "eval" / "operations.jsonl"
     eval_bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "eval" / "memory.jsonl",
         run_id="run-feedback-sequence",
         trace_id="trace-feedback-eval",
@@ -2720,7 +2804,9 @@ def test_live_bridge_derives_missed_from_empty_past_extraction(tmp_path: Path) -
     operations_path = tmp_path / "eval" / "operations.jsonl"
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "eval" / "memory.jsonl",
         run_id="run-live-missed",
         trace_id="trace-live-missed-eval",
@@ -2781,7 +2867,9 @@ def test_feedback_bridge_rejects_duplicate_without_source_record(tmp_path: Path)
     home = _hermes_home(tmp_path / "home")
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         evidence_path=tmp_path / "artifacts" / "memory.jsonl",
         run_id="run-missing-source",
         trace_id="trace-missing-source",
@@ -2826,13 +2914,17 @@ def test_static_writeback_bridge_requires_native_ledger_not_lifecycle(tmp_path: 
     with pytest.raises(ValueError, match=r"native\+ledger"):
         HermesPastBenchBridge(
             home,
-            HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+            HermesExperimentConfig(
+            HermesExecutionMode.ADAPTER_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
             lifecycle_config=HermesLifecycleConfig(evaluator_mode="deterministic"),
             **kwargs,
         )
     bridge = HermesPastBenchBridge(
         home,
-        HermesExperimentConfig(HermesExecutionMode.NATIVE_LEDGER),
+        HermesExperimentConfig(
+            HermesExecutionMode.NATIVE_LEDGER, binding=HERMES_NATIVE_BINDING
+        ),
         **kwargs,
     )
     assert bridge.lifecycle is None

@@ -1106,6 +1106,7 @@ class HermesAdapter(RuntimeAdapter):
             HermesExperimentConfig,
         )
         from rsimem.hosts.hermes.hermes_past_bridge import HermesPastBenchBridge
+        from rsimem.memory_systems.registry import HERMES_NATIVE_BINDING
         from rsimem.lifecycle import (
             HermesLifecycleConfig,
             HermesLifecycleEvaluatorMode,
@@ -1198,6 +1199,9 @@ class HermesAdapter(RuntimeAdapter):
             hermes_home,
             HermesExperimentConfig(
                 HermesExecutionMode(mode),
+                # Which memory system this run composes is the run layer's decision; the
+                # host is told, never asked to guess.
+                binding=HERMES_NATIVE_BINDING,
                 adapter_failure_policy=HermesAdapterFailurePolicy(
                     str(rsimem_cfg.get("adapter_failure_policy") or "fail_closed")
                 ),

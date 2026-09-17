@@ -29,17 +29,15 @@ from rsimem.memory import (
     MemoryQuery,
     MemoryRuntime,
 )
-from rsimem.memory_systems.registry import build_hermes_native_registry
-from rsimem.memory_systems.hermes_native import semantic_artifact_id
+from rsimem.memory.artifact_identity import (
+    HERMES_SEMANTIC_PREFIX,
+    content_artifact_id,
+)
+from rsimem.memory.system_binding import MemorySystemBinding
 
 
 _ENTRY_DELIMITER = "\n\u00a7\n"
 _SEMANTIC_LIMITS = {"memory": 2200, "user": 1375}
-_NATIVE_ROUTES = {
-    MemoryKind.SEMANTIC: "hermes-native-semantic",
-    MemoryKind.EPISODIC: "hermes-native-episodic",
-    MemoryKind.PROCEDURAL: "hermes-native-procedural",
-}
 
 
 class HermesExecutionMode(StrEnum):
@@ -68,7 +66,13 @@ class HermesExperimentConfig:
     """Explicit experiment path. Direct native behavior is the default."""
 
     mode: HermesExecutionMode = HermesExecutionMode.NATIVE
-    routes: Mapping[MemoryKind, str] = field(default_factory=lambda: dict(_NATIVE_ROUTES))
+    #: The memory system this run composes, injected by the run layer.  The ``None``
+    #: default cannot be used: it exists only so the field can follow ``mode`` in the
+    #: signature, and :meth:`__post_init__` rejects it.  Every row -- including the host's
+    #: own native memory, which is a method-slot row like any other -- is a choice the run
+    #: layer makes, and a silent default would let a run measure a different memory system
+    #: than the one it named.
+    binding: MemorySystemBinding | None = None
     adapter_failure_policy: HermesAdapterFailurePolicy = (
         HermesAdapterFailurePolicy.FAIL_CLOSED
     )
@@ -81,12 +85,11 @@ class HermesExperimentConfig:
             "adapter_failure_policy",
             HermesAdapterFailurePolicy(self.adapter_failure_policy),
         )
-        routes = {MemoryKind(kind): backend for kind, backend in self.routes.items()}
-        if set(routes) != set(MemoryKind):
-            raise ValueError("Hermes experiment config requires one route per memory kind")
-        if any(not backend.strip() for backend in routes.values()):
-            raise ValueError("Hermes backend route names must not be empty")
-        object.__setattr__(self, "routes", MappingProxyType(routes))
+        if not isinstance(self.binding, MemorySystemBinding):
+            raise TypeError(
+                "Hermes experiment config requires an injected MemorySystemBinding; the "
+                "run layer decides which memory system a run composes, not the host"
+            )
         if not isinstance(self.verify_native_projection, bool):
             raise TypeError("verify_native_projection must be a bool")
 
@@ -107,19 +110,7 @@ def build_configured_hermes_runtime(
 ) -> MemoryRuntime:
     """Build the selected typed runtime without changing the direct native path."""
 
-    unsupported = {
-        kind: backend
-        for kind, backend in config.routes.items()
-        if backend != _NATIVE_ROUTES[kind]
-    }
-    if unsupported:
-        rendered = ", ".join(
-            f"{kind.value}={backend}" for kind, backend in sorted(
-                unsupported.items(), key=lambda item: item[0].value
-            )
-        )
-        raise ValueError(f"unregistered Hermes backend routes: {rendered}")
-    return MemoryRuntime(build_hermes_native_registry(hermes_home), observers=observers)
+    return MemoryRuntime(config.binding.registry_factory(hermes_home), observers=observers)
 
 
 @dataclass(frozen=True, slots=True)
@@ -649,6 +640,7 @@ def _build_real_hermes_system_prompt(
 def _record_native_prompt_memory(
     store: object,
     observer: MemoryObserver,
+    binding: MemorySystemBinding | None = None,
 ) -> None:
     snapshots = (
         ("memory", tuple(store.memory_entries)),
@@ -656,7 +648,8 @@ def _record_native_prompt_memory(
     )
     for namespace, entries in snapshots:
         artifact_ids = tuple(
-            semantic_artifact_id(namespace, entry) for entry in entries
+            content_artifact_id(HERMES_SEMANTIC_PREFIX, namespace, entry)
+            for entry in entries
         )
         content_chars = sum(len(entry) for entry in entries)
         observer.record(MemoryEvent(
@@ -685,7 +678,8 @@ def _record_native_prompt_memory(
     for namespace, entries in snapshots:
         if entries:
             artifact_ids = tuple(
-                semantic_artifact_id(namespace, entry) for entry in entries
+                content_artifact_id(HERMES_SEMANTIC_PREFIX, namespace, entry)
+            for entry in entries
             )
             observer.record(MemoryEvent(
                 MemoryEventKind.INJECTED,
@@ -775,10 +769,11 @@ class _AdapterPromptMemoryStore:
 def _capture_adapter_system_prompt(
     home: Path,
     collector: _MemoryEventCollector,
+    binding: MemorySystemBinding,
 ) -> str:
     runtime = build_configured_hermes_runtime(
         home,
-        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER, binding=binding),
         observers=(collector,),
     )
     try:
@@ -999,10 +994,11 @@ def _capture_adapter_session_search(
     home: Path,
     probe: HermesEquivalenceProbe,
     collector: _MemoryEventCollector,
+    binding: MemorySystemBinding,
 ) -> str:
     runtime = build_configured_hermes_runtime(
         home,
-        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER, binding=binding),
         observers=(collector,),
     )
     try:
@@ -1188,12 +1184,13 @@ def _capture_adapter_skills(
     home: Path,
     probe: HermesEquivalenceProbe,
     collector: _MemoryEventCollector,
+    binding: MemorySystemBinding,
 ) -> dict[HermesExecutionSurface, str]:
     if probe.procedural_skill_name is None:
         raise ValueError("execution equivalence requires procedural_skill_name")
     runtime = build_configured_hermes_runtime(
         home,
-        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER),
+        HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER, binding=binding),
         observers=(collector,),
     )
     try:
@@ -1259,8 +1256,9 @@ def _capture_adapter(
     home: Path,
     probe: HermesEquivalenceProbe,
     collector: _MemoryEventCollector,
+    binding: MemorySystemBinding,
 ) -> _HermesSurfaceView:
-    config = HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER)
+    config = HermesExperimentConfig(HermesExecutionMode.ADAPTER_LEDGER, binding=binding)
     runtime = build_configured_hermes_runtime(home, config, observers=(collector,))
     try:
         semantic_hits: dict[str, tuple[Any, ...]] = {}
@@ -1381,14 +1379,21 @@ def _surface_checks(
 def run_hermes_equivalence_variants(
     hermes_home: Path,
     probe: HermesEquivalenceProbe,
+    *,
+    binding: MemorySystemBinding,
 ) -> HermesEquivalenceReport:
-    """Compare native, instrumented native, and adapter reads on one home."""
+    """Compare native, instrumented native, and adapter reads on one home.
+
+    ``binding`` is required because the adapter row *is* a memory system's typed surface:
+    the host cannot build one without being told which, and being told is the whole point
+    of the injection.  The run layer knows; the host must not.
+    """
 
     home = hermes_home.expanduser().resolve()
     baseline = _capture_native(home, probe)
     variants = []
     for mode in HermesExecutionMode:
-        config = HermesExperimentConfig(mode)
+        config = HermesExperimentConfig(mode, binding=binding)
         ledger = (
             MemoryLedgerObserver(
                 run_id="storage-boundary-fixture",
@@ -1405,7 +1410,7 @@ def run_hermes_equivalence_variants(
         )
         collector = _MemoryEventCollector(ledger)
         if mode == HermesExecutionMode.ADAPTER_LEDGER:
-            candidate = _capture_adapter(home, probe, collector)
+            candidate = _capture_adapter(home, probe, collector, binding)
         elif mode == HermesExecutionMode.NATIVE_LEDGER:
             candidate = _capture_native(home, probe, observer=collector)
         else:
@@ -1432,6 +1437,7 @@ def run_hermes_execution_equivalence_variants(
     hermes_home: Path,
     probe: HermesEquivalenceProbe,
     *,
+    binding: MemorySystemBinding,
     adapter_failure_policy: HermesAdapterFailurePolicy = (
         HermesAdapterFailurePolicy.FAIL_CLOSED
     ),
@@ -1448,6 +1454,7 @@ def run_hermes_execution_equivalence_variants(
     for mode in HermesExecutionMode:
         config = HermesExperimentConfig(
             mode,
+            binding=binding,
             adapter_failure_policy=adapter_failure_policy,
         )
         ledger = (
@@ -1476,7 +1483,7 @@ def run_hermes_execution_equivalence_variants(
             prompt, route, failure = _execute_adapter_call(
                 config,
                 HermesExecutionSurface.SYSTEM_PROMPT.value,
-                lambda: _capture_adapter_system_prompt(home, collector),
+                lambda: _capture_adapter_system_prompt(home, collector, binding),
                 lambda: _capture_native_system_prompt(home, observer=collector),
             )
             candidate[HermesExecutionSurface.SYSTEM_PROMPT] = prompt
@@ -1486,7 +1493,7 @@ def run_hermes_execution_equivalence_variants(
             session_search, route, failure = _execute_adapter_call(
                 config,
                 HermesExecutionSurface.SESSION_SEARCH.value,
-                lambda: _capture_adapter_session_search(home, probe, collector),
+                lambda: _capture_adapter_session_search(home, probe, collector, binding),
                 lambda: _capture_native_session_search(
                     home, probe, observer=collector
                 ),
@@ -1498,7 +1505,7 @@ def run_hermes_execution_equivalence_variants(
             skills, route, failure = _execute_adapter_call(
                 config,
                 "skills_list+skill_view",
-                lambda: _capture_adapter_skills(home, probe, collector),
+                lambda: _capture_adapter_skills(home, probe, collector, binding),
                 lambda: _capture_native_skills(home, probe, observer=collector),
             )
             candidate.update(skills)

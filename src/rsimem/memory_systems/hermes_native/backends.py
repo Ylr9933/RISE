@@ -21,6 +21,11 @@ from typing import Any
 
 import fcntl
 
+from ...memory.artifact_identity import (
+    HERMES_SEMANTIC_PREFIX,
+    content_artifact_id,
+    opaque_artifact_id,
+)
 from ...memory.contracts import (
     MemoryAccessMode,
     MemoryArtifact,
@@ -44,14 +49,18 @@ _ALLOWED_RESOURCE_ROOTS = {"references", "templates", "scripts", "assets"}
 
 
 def _opaque_id(prefix: str, value: str) -> str:
-    digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:24]
-    return f"{prefix}:{digest}"
+    return opaque_artifact_id(prefix, value)
 
 
 def semantic_artifact_id(namespace: str, content: str) -> str:
-    """Return the stable identity used by the Hermes semantic projection."""
+    """Return the stable identity used by the Hermes semantic projection.
 
-    return _opaque_id("hermes-semantic", f"{namespace}\0{content}")
+    Delegates to the neutral core: the host records the identities of the entries it
+    injects, so both sides must derive them from one implementation or the ledger's joins
+    fail.
+    """
+
+    return content_artifact_id(HERMES_SEMANTIC_PREFIX, namespace, content)
 
 
 def _atomic_write(path: Path, content: str) -> None:
