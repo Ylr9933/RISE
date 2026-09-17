@@ -1827,3 +1827,71 @@ task 18 上基线 3/4、记忆臂 0/4。k=4 时 Fisher 精确检验 p≈0.14，*
 但方向是"注入的教训让 agent 变差"——而这与 R22 的产物分析一致：两臂产物逐字重合 0%、
 语义高度重叠、检索注入的是 5 条近义重复（我已改成**按来源题取多样性**）。
 **"注入冗余的近义教训"是否会让 agent 变差**，值得在 retail 上留一个观察位。
+
+---
+
+## R24｜审计方：把 `canonical_events` 的**生产者**补上（第 6 条通道），以及两次"装置故障伪装成读数"
+
+### ① 通道表里有一个名字，没有生产者（这是工具本身的缺口）
+
+七通道词汇里 `canonical_events` 一直没有生产者，于是 `validate_channels` 直接**拒收**它，
+`F3`–`F5` 三档在 τ² 上根本不可达——**七通道在实践里其实是五通道**。已补：
+`src/rsimem/benchmarks/tau2/events.py`。
+
+它是什么：**已结束的一集，投影成一行一条的类型化事件**。确定性、无模型、纯函数——
+
+* **读的是 `EpisodeResult.to_json()` 那份载荷**，所以不 import tau2、不需要重跑、同一集永远
+  产出同样的行；transcript 通道是"谁跑的谁拼"，这一条**事后能从文件里重算**，这才让两者可比。
+* **有损是故意的**：丢掉 timestamp / usage / audio / system prompt / reasoning，只留**形状**——
+  agent 说了什么、调了哪个工具带什么参数、返回什么、**这次调用是否失败**、用户说了什么、怎么结束的，
+  以及**同一调用重复出现时的 `seen=N`**（tau2 最常见的失败模式是打转，而在原始 transcript 里
+  这件事**看不见**）。
+* **它不像 transcript 那样砍掉开头**：transcript 通道按消息数截断，先丢的正是"用户到底要什么"；
+  事件足够紧凑，真到上限时**从中间省略并自己声明**（`events.elided count=N`）。
+* **刻意不带 reward / db_match**——那是 `terminal_outcome`。带了的话，"去掉 terminal_outcome"
+  这一档就什么都没测到，正是通道设计要防的那种失败。termination reason **带**：那是形状，不是分数。
+
+工程上的三条硬约束，都写进代码和测试了：
+
+1. **produces 在 run 层，不在方法里**。事件挂到 `EpisodeRecord.canonical_events` 上，
+   两个声明同一通道的臂拿到的**是同一份流**；方法能改写自己的证据，测的就是它的排版而不是信息。
+2. **必须全域（total）**：`canonical_events` 对任何输入都不抛异常。会失败的生产者 = 换了个马甲的
+   starvation，那就把"拒收"这个保护又绕过去了。有专门的粗暴输入测试钉住。
+3. **`ScoredEpisode` 协议**：episode 必须能 `to_json()` 自我渲染。这是通道成立的前提，写成协议
+   而不是 `getattr` 兜底——兜底会让"渲染不出来"静默变成"这一集没有事件"。
+
+⚠️ **给 PAST 侧的提醒（已写进 handoff 文档）**：`updater._PRODUCED` 是**按方法**而不是**按运行栈**
+声明的。这个 yes 只对 τ² 臂成立（它无条件生产）。**PAST 臂若产不出 canonical 流，必须对自己的运行时
+继续拒收该通道**，不能继承这个 yes。
+
+### ② retail 上用户模拟器截断，把一集烧成 harness failure
+
+retail 第 1 集：跑到 264 秒，用户模型回了一个 `finish_reason=length` 的空回复（日志里
+`Output might be incomplete due to token limit!` 紧跟 `Response: None`）。tau2 把它包成
+content 和 tool_calls 都为空的 `UserMessage`，tau2 自己的 `validate()` 拒收 → 整集记为
+harness failure，**和 host 崩了完全无法区分**。
+
+关键点：**截断不是 API 错误**，所以 tau2 自带的 `num_retries` 根本看不到它。修法两步：
+
+* **循环层重问**（`_ask_user`，最多 3 次，同样的 state、同样的 history）：只是把**没生出来的那一轮**
+  再要一次，**不给模拟器任何新信息**。重问次数记在 `EpisodeResult.user_retries` 与记录行上，
+  **不吞掉**——"这个 benchmark 的用户模型经常截断"是关于测量本身的事实。始终答不出来 → `user_error`，
+  是**未测量**，不是 0 分。
+* **driver 层给足预算**：`TAU2_USER_MAX_TOKENS`（默认 4096）并写进 provenance。这是治因，
+  重问只是治症。
+
+### ③ 顺手修的两个"数字会说谎"的地方
+
+* **`pass^k` 一直没有实现**（`task_selection.pass_hat_k` / `mean_pass_hat_k`）。用的是
+  `C(passes,k)/C(runs,k)`（无放回、tau2 的口径），**不是 `rate**k`**；`runs < k` 返回 **`None`**，
+  因为那是"未定义"不是"零"——返回 0 就把没测够的题当成失败平均进去了。
+* **`compare_arms.py` 每个 case 只留了最后一行**。`--replicates` 一开，它比较的就是"最后那一次"，
+  数字看着精确、含义已经变了。现在按 **case 的通过率**配对，并打印每臂的 `pass^1/2/3` 与覆盖率，
+  另外单独点名**回归哨兵**（基线全过、候选不再全过的题）——一个均值会把候选弄坏的题藏起来。
+
+### 现状（不要过度解读）
+
+retail 基线（存轨迹版）跑到 10/28 集，**已测的 9 集全过**（reward 1.0）。若这个势头保持，
+retail 借来的选题对我们同样**没有 headroom**，和 airline 的结论一致——那时该做的是
+**用我们自己的 agent 在 retail train 全量（74 题）上量 headroom 再选**，
+而不是继续套用别人的选题（R22/R23 已经证明选题不可继承）。

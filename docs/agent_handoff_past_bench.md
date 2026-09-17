@@ -64,6 +64,13 @@ Each of these was a real defect found by measurement, not a style preference.
 * **Measure the baseline before choosing tasks.**  Hard is a property of the task *and* the
   agent *and* the model: a selection validated for one agent is worthless for another (their
   twenty-one "hardest" tasks all pass for the other side's agent).
+* **A channel name is not a channel.**  `canonical_events` sat in the vocabulary with no
+  producer, so `validate_channels` refused it and the `F3`-`F5` rungs were unreachable on τ².
+  The τ² side now produces it (`rsimem/benchmarks/tau2/events.py`); note that the
+  `_PRODUCED` table in `outcome_lessons/updater.py` is **per method, not per run stack**.  If
+  the PAST arm cannot emit a canonical event stream, it must keep refusing that channel for
+  its own runs -- inheriting the yes would give it an empty list and report the absence of a
+  producer as the absence of information, which is exactly what the refusal exists to stop.
 
 ## What is known to be pending on this side
 
