@@ -151,7 +151,7 @@ from rsimem.memory.pure_extraction import (
 from rsimem.memory.pure_process import JsonPureProcessEventArchive, PureProcessCorpus
 from rsimem.memory.revocation import JsonRevocationRegistry
 from rsimem.memory_systems.static_writeback import CompletionClient, FrozenUtilityGate
-from rsimem.benchmarks.past.adapter_contracts import (
+from rsimem.run_contract import (
     AdapterStatus,
     CanonicalHostEvent,
     HostEventKind,

@@ -1,9 +1,15 @@
-"""Expose tau2-Bench's domain tools to a hermes agent as an ordinary toolset.
+"""hermes x tau2 pair glue: expose tau2's domain tools as a hermes toolset.
 
-This is the mechanical half of adapting tau2 into our framework: hermes keeps driving
-its own loop, and every tool call it makes is forwarded into tau2's `Environment`, so
-the benchmark's database is the thing that actually changes and tau2 remains the judge
-of the outcome.
+This file is one of the few places allowed to know two concrete slots at once.  The
+layering is ``benchmark x host x method``, each internally swappable and otherwise
+independent, so ``hosts/<host>/`` may import the neutral core and its own host, and a
+*registered* pair bridge is where a host and one benchmark meet.  Naming it after the
+pair (``hermes_past_bridge.py``, ``hermes_tau2_toolset.py``) is what keeps the
+exception visible; the architecture test enforces that the list cannot grow silently.
+
+The work itself is mechanical: hermes keeps driving its own loop, and every tool call
+it makes is forwarded into tau2's `Environment`, so the benchmark's database is the
+thing that actually changes and tau2 remains the judge of the outcome.
 
 The two sides line up almost exactly, which is why this is a port and not a rewrite:
 

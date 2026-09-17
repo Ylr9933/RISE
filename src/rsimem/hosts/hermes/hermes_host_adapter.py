@@ -13,7 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Callable, TYPE_CHECKING
 
-from rsimem.benchmarks.past.adapter_contracts import (
+from rsimem.run_contract import (
     AdapterResult,
     AdapterStatus,
     CanonicalHostEvent,

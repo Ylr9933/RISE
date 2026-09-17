@@ -24,7 +24,7 @@ sys.path.insert(0, "src")
 def main(domain: str = "mock") -> int:
     from tau2.registry import registry as tau2_registry
 
-    from rsimem.hosts.tau2 import DEFAULT_TOOLSET, register_tau2_toolset
+    from rsimem.hosts.hermes.hermes_tau2_toolset import DEFAULT_TOOLSET, register_tau2_toolset
 
     environment = tau2_registry.get_env_constructor(domain)()
     print(f"domain={domain} environment={type(environment).__name__}")

@@ -11,7 +11,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 import yaml
 
-from .adapter_contracts import (
+from rsimem.run_contract import (
     AdapterResult,
     AdapterStatus,
     BenchmarkAdapter,

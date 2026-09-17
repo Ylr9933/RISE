@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from rsimem.benchmarks.past.adapter_contracts import (
+from rsimem.run_contract import (
     AdapterResult,
     AdapterStatus,
     BenchmarkPublicEvent,

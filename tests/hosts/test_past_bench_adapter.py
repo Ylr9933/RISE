@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from rsimem.benchmarks.past.adapter_contracts import BenchmarkSplit
+from rsimem.run_contract import BenchmarkSplit
 from rsimem.memory.family_matrix import PastFamilyMatrix
 from rsimem.benchmarks.past.past_bench_adapter import PastBenchAdapter, PastExecutionTrace
 

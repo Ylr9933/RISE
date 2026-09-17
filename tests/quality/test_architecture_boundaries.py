@@ -155,3 +155,103 @@ def test_contract_layers_do_not_import_launch_or_analysis_layers() -> None:
         if forbidden:
             offenders.append(f"{path.relative_to(ROOT)}: {forbidden}")
     assert offenders == []
+
+
+#: Files allowed to import across the host/benchmark boundary, with the reason.
+#: A pair bridge is the one place that legitimately knows a concrete host *and* a
+#: concrete benchmark; anywhere else the same import inverts the layering.  Adding an
+#: entry is exactly the conscious decision this list exists to force.
+PAIR_GLUE = {
+    "src/rsimem/hosts/hermes/hermes_past_bridge.py": "hermes x PAST run loop",
+    "src/rsimem/hosts/hermes/hermes_tau2_toolset.py": "hermes x tau2 tool port",
+}
+
+
+def test_hosts_and_benchmarks_meet_only_in_registered_pair_glue() -> None:
+    offenders = []
+    for path in (PACKAGE / "hosts").rglob("*.py"):
+        if "__pycache__" in path.parts:
+            continue
+        relative = str(path.relative_to(ROOT))
+        if any(name.startswith("rsimem.benchmarks") for name in _imports(path)):
+            if relative not in PAIR_GLUE:
+                offenders.append(
+                    f"{relative}: a host may reach a benchmark only through a "
+                    "registered pair bridge"
+                )
+    assert offenders == []
+    for relative in PAIR_GLUE:
+        assert (ROOT / relative).is_file(), f"stale pair-glue entry: {relative}"
+
+
+def test_benchmarks_never_import_hosts_or_methods() -> None:
+    """A benchmark adapter knows tasks and scores; the agent loop and the methods are
+    somebody else's business, so swapping either needs no benchmark edit."""
+
+    offenders = []
+    for path in (PACKAGE / "benchmarks").rglob("*.py"):
+        if "__pycache__" in path.parts:
+            continue
+        bad = sorted(
+            name for name in _imports(path)
+            if name.startswith(("rsimem.hosts", "rsimem.memory_systems"))
+        )
+        if bad:
+            offenders.append(f"{path.relative_to(ROOT)}: {bad}")
+    assert offenders == []
+
+
+#: Known host -> method wiring, with the reason.  This is debt, not a design: the host
+#: must not know which methods exist, or every new method needs a host edit -- the
+#: coupling the benchmark x host x method split exists to remove.  The two entries are
+#: both *composition* decisions that belong to the run layer (which memory system does
+#: this arm use?) and are recorded here so the rule bites for anything new while the
+#: refactor is pending.  The size assertion below makes this list a ratchet: it may
+#: shrink, never grow.
+HOST_METHOD_WIRING = {
+    "src/rsimem/hosts/hermes/hermes_integration.py":
+        "the native route builds the hermes_native backend registry; to be injected",
+    "src/rsimem/hosts/hermes/hermes_past_bridge.py":
+        "the static-writeback/AdaMem run wiring; to move behind an injected factory",
+}
+
+
+def test_hosts_do_not_import_methods_beyond_registered_wiring() -> None:
+    offenders = []
+    for path in (PACKAGE / "hosts").rglob("*.py"):
+        if "__pycache__" in path.parts:
+            continue
+        relative = str(path.relative_to(ROOT))
+        bad = sorted(
+            name for name in _imports(path) if name.startswith("rsimem.memory_systems")
+        )
+        if bad and relative not in HOST_METHOD_WIRING:
+            offenders.append(f"{relative}: {bad}")
+    assert offenders == []
+    for relative in HOST_METHOD_WIRING:
+        assert (ROOT / relative).is_file(), f"stale host-method wiring entry: {relative}"
+    assert len(HOST_METHOD_WIRING) <= 2, (
+        "the host -> method wiring ratchet only turns one way: remove an entry by "
+        "injecting the dependency from the run layer, never by adding one"
+    )
+
+
+def test_the_three_slot_contract_lives_outside_every_slot() -> None:
+    """One contract, implemented by benchmark, host and method -- so no slot owns it.
+
+    It used to live in ``benchmarks/past/``, which made one benchmark the owner of the
+    vocabulary every other slot had to import.
+    """
+
+    contract = PACKAGE / "run_contract.py"
+    assert contract.is_file(), "the shared run contract must sit at the package root"
+    for slot in ("benchmarks", "hosts", "memory_systems"):
+        assert not (PACKAGE / slot / "adapter_contracts.py").exists(), (
+            f"{slot}/ must not own the shared contract again"
+        )
+    imported = _imports(contract)
+    inside_a_slot = sorted(
+        name for name in imported
+        if name.startswith(("rsimem.benchmarks", "rsimem.hosts", "rsimem.memory_systems"))
+    )
+    assert inside_a_slot == [], inside_a_slot

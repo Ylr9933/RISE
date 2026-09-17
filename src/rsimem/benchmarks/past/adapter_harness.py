@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping
 
-from .adapter_contracts import (
+from rsimem.run_contract import (
     AdapterResult,
     AdapterStatus,
     BenchmarkAdapter,

@@ -188,7 +188,7 @@ def test_legacy_view_has_no_channel_decomposition() -> None:
 
 
 def test_supplyable_channels_are_a_subset_of_the_design_vocabulary() -> None:
-    from rsimem.benchmarks.past.adapter_contracts import FEEDBACK_CHANNELS
+    from rsimem.run_contract import FEEDBACK_CHANNELS
 
     assert ADAMEM_FEEDBACK_CHANNELS <= FEEDBACK_CHANNELS
 

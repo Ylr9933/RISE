@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from rsimem.benchmarks.past.adapter_contracts import AdapterStatus, CanonicalHostEvent, HostEventKind, MethodRunIdentity
+from rsimem.run_contract import AdapterStatus, CanonicalHostEvent, HostEventKind, MethodRunIdentity
 from rsimem.hosts.hermes.hermes_host_adapter import HermesHostAdapter
 
 
