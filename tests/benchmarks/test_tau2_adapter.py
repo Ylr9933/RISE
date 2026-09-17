@@ -1,0 +1,151 @@
+"""tau2 as a benchmark slot: identity, splits, and what it refuses to claim.
+
+The adapter is the boundary where a benchmark's own material must stop.  Three failures
+would be invisible in a score and are therefore pinned here: a case ID that carries task
+prose, a held-out role silently backed by the full set, and a reward reachable from
+somewhere other than the final evaluation.  Each of them produces a plausible number.
+
+Runs against the real tau2 data when it is present (``benchmarks/tau2-bench/setup.sh``
+fetches it) and skips otherwise, because the identities are a fact about that data -- the
+task files themselves, not tau2's Python package, which is why nothing here imports tau2.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from rsimem.benchmarks.tau2.adapter import (
+    Tau2AdapterError,
+    Tau2BenchmarkAdapter,
+    score_digest,
+)
+from rsimem.run_contract import AdapterStatus, BenchmarkSplit
+
+DATA_ROOT = Path(__file__).resolve().parents[2] / "benchmarks" / "tau2-bench"
+pytestmark = pytest.mark.skipif(
+    not (DATA_ROOT / "data" / "tau2" / "domains" / "mock" / "tasks.json").is_file(),
+    reason="tau2 task data is not fetched (run benchmarks/tau2-bench/setup.sh)",
+)
+
+
+def _adapter(domain: str = "retail", **kwargs) -> Tau2BenchmarkAdapter:
+    return Tau2BenchmarkAdapter(DATA_ROOT, domain, **kwargs)
+
+
+# -- identity --------------------------------------------------------------------------
+
+
+def test_case_ids_are_stable_and_carry_no_task_content() -> None:
+    first = _adapter().enumerate_cases(BenchmarkSplit.TRAIN)
+    again = _adapter().enumerate_cases(BenchmarkSplit.TRAIN)
+    assert [c.case_id for c in first] == [c.case_id for c in again]
+    for case in first:
+        assert case.case_id.startswith("tau2-case.")
+        assert case.case_id.isascii() and " " not in case.case_id
+
+
+def test_case_ids_differ_between_splits_and_domains() -> None:
+    """Identity that ignored the split would let one task's score stand in for another's."""
+
+    retail = _adapter("retail")
+    train = {c.case_id for c in retail.enumerate_cases(BenchmarkSplit.TRAIN)}
+    final = {c.case_id for c in retail.enumerate_cases(BenchmarkSplit.FINAL)}
+    mock = {c.case_id for c in _adapter("mock").enumerate_cases(BenchmarkSplit.TRAIN)}
+    assert not (train & final)
+    assert not (train & mock)
+
+
+def test_every_case_carries_the_limits_the_run_layer_needs() -> None:
+    case = _adapter("retail", max_turns=42, tool_budget=7).enumerate_cases(BenchmarkSplit.TRAIN)[0]
+    assert (case.max_turns, case.tool_budget) == (42, 7)
+    assert case.split is BenchmarkSplit.TRAIN
+
+
+# -- splits ----------------------------------------------------------------------------
+
+
+def test_the_official_splits_are_the_ones_tau2_ships() -> None:
+    adapter = _adapter("retail")
+    assert adapter.split_names == ("base", "test", "train")
+    assert len(adapter.enumerate_cases(BenchmarkSplit.TRAIN)) == 74
+    assert len(adapter.enumerate_cases(BenchmarkSplit.FINAL)) == 40
+    assert len(_adapter("airline").enumerate_cases(BenchmarkSplit.FINAL)) == 20
+
+
+def test_a_held_out_role_is_refused_rather_than_backed_by_the_whole_domain() -> None:
+    """``mock`` ships only ``base``; calling that final would report an in-sample number
+    as a held-out one, which is the single mistake a benchmark adapter must not make
+    quietly."""
+
+    with pytest.raises(Tau2AdapterError, match="none backs final"):
+        _adapter("mock").enumerate_cases(BenchmarkSplit.FINAL)
+
+
+def test_validation_is_refused_because_tau2_ships_none() -> None:
+    with pytest.raises(Tau2AdapterError, match="none backs validation"):
+        _adapter("retail").enumerate_cases(BenchmarkSplit.VALIDATION)
+
+
+def test_an_explicit_claim_is_honoured_and_validated() -> None:
+    adapter = _adapter("mock", split_case_ids={"final": ["create_task_1", "update_task_1"]})
+    assert len(adapter.enumerate_cases(BenchmarkSplit.FINAL)) == 2
+
+    with pytest.raises(Tau2AdapterError, match="do not exist"):
+        _adapter("mock", split_case_ids={"final": ["no_such_task"]})
+    with pytest.raises(Tau2AdapterError, match="unique"):
+        _adapter("mock", split_case_ids={"validation": ["create_task_1", "create_task_1"]})
+    with pytest.raises(Tau2AdapterError, match="nonempty"):
+        _adapter("mock", split_case_ids={"validation": []})
+
+
+def test_an_unknown_domain_is_refused_with_the_command_that_fixes_it() -> None:
+    with pytest.raises(Tau2AdapterError, match="setup.sh"):
+        _adapter("not_a_domain")
+
+
+# -- the contract ----------------------------------------------------------------------
+
+
+def test_reset_and_step_accept_only_enumerated_cases() -> None:
+    adapter = _adapter("mock")
+    case = adapter.enumerate_cases(BenchmarkSplit.TRAIN)[0]
+    assert adapter.reset(case).status is AdapterStatus.SUPPORTED
+    result, event = adapter.step(case)
+    assert result.output_digest == event.public_state_digest
+    assert event.case_id == case.case_id
+
+    other = _adapter("retail").enumerate_cases(BenchmarkSplit.TRAIN)[0]
+    with pytest.raises(Tau2AdapterError, match="not registered"):
+        adapter.reset(other)
+
+
+def test_no_score_is_reachable_before_the_final_evaluation() -> None:
+    """A grader that leaks into reset/step is a grader a method can read."""
+
+    adapter = _adapter("mock")
+    case = adapter.enumerate_cases(BenchmarkSplit.TRAIN)[0]
+    assert adapter.reset(case).output_digest is None
+    event = adapter.step(case)[1]
+    assert set(event.attributes) == set()
+    with pytest.raises(Tau2AdapterError, match="final score provider is required"):
+        adapter.evaluate_final(case)
+
+
+def test_the_final_record_carries_a_digest_not_the_reward() -> None:
+    adapter = _adapter(
+        "mock",
+        final_score_digest_provider=lambda request: score_digest(1.0, passed=True),
+    )
+    case = adapter.enumerate_cases(BenchmarkSplit.TRAIN)[0]
+    record = adapter.evaluate_final(case)
+    assert record.case_id == case.case_id
+    assert record.metric_id == "tau2.official_task_metric.v1"
+    assert record.score_digest == score_digest(1.0, passed=True)
+    assert "1.0" not in record.score_digest
+
+
+def test_a_different_reward_gives_a_different_digest() -> None:
+    assert score_digest(0.0) != score_digest(1.0)
+    assert score_digest(1.0, passed=True) != score_digest(1.0, passed=False)

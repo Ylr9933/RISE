@@ -29,7 +29,7 @@ import pytest
 # directory -- and then the skip would not fire and the file would fail instead.
 pytest.importorskip("tau2.evaluator.evaluator", reason="tau2-Bench is installed in its own venv")
 
-from rsimem.hosts.hermes.hermes_tau2_loop import run_episode  # noqa: E402
+from rsimem.benchmarks.tau2.episode import run_episode  # noqa: E402
 from rsimem.hosts.hermes.hermes_tau2_toolset import forward_tool_call  # noqa: E402
 
 #: What mock task 0 asks for; the same action the native reference run performs.

@@ -1,6 +1,7 @@
 """hermes x tau2 pair glue: turn a hermes ``AIAgent`` into one turn of the loop.
 
-``hermes_tau2_loop`` takes an ``agent_turn`` callable and knows nothing about hermes;
+``benchmarks.tau2.episode`` takes an ``agent_turn`` callable and knows nothing about
+hermes;
 this binds the real thing.  It is deliberately thin, because almost all of the work is
 already done on the other side of the seam: the tools hermes calls *are* tau2's
 environment (``hermes_tau2_toolset``), so a turn here is one ``run_conversation`` call and
@@ -24,7 +25,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping, Sequence
 
-from rsimem.hosts.hermes.hermes_tau2_loop import AgentTurn, Tau2LoopError
+from rsimem.benchmarks.tau2.episode import AgentTurn, Tau2LoopError
 from rsimem.hosts.hermes.hermes_tau2_toolset import DEFAULT_TOOLSET, ExecutedCall, register_tau2_toolset
 
 

@@ -166,7 +166,6 @@ def test_contract_layers_do_not_import_launch_or_analysis_layers() -> None:
 PAIR_GLUE = {
     "src/rsimem/hosts/hermes/hermes_past_bridge.py": "hermes x PAST run loop",
     "src/rsimem/hosts/hermes/hermes_tau2_toolset.py": "hermes x tau2 tool port",
-    "src/rsimem/hosts/hermes/hermes_tau2_loop.py": "hermes x tau2 episode loop",
     "src/rsimem/hosts/hermes/hermes_tau2_agent.py": "hermes x tau2 agent binding",
 }
 

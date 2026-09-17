@@ -74,19 +74,19 @@ class ExecutedCall:
     tool_call: ToolCallShape
     response: Any
 
-    def matches(self, call: Any) -> bool:
-        """Whether ``call`` is this execution, matched positionally within one turn.
+    #: The flat shape ``benchmarks.tau2.episode.ToolExecution`` asks for.  The benchmark
+    #: states what it needs from an execution log; this is the host saying it has it.
+    @property
+    def name(self) -> str:
+        return self.tool_call.name
 
-        hermes' registry handler never sees the model's call id, so the recorded side has
-        none; the name is the invariant that catches a dropped or duplicated execution
-        shifting every later pairing by one.
-        """
+    @property
+    def arguments(self) -> Mapping[str, Any]:
+        return self.tool_call.arguments
 
-        if self.tool_call.name != getattr(call, "name", None):
-            return False
-        mine = getattr(self.tool_call, "id", "")
-        theirs = getattr(call, "id", "")
-        return not (mine and theirs) or mine == theirs
+    @property
+    def id(self) -> str:
+        return self.tool_call.id
 
 
 class _Tool(Protocol):  # pragma: no cover - structural typing only

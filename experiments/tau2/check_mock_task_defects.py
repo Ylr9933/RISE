@@ -1,11 +1,21 @@
-"""Is mock's customer-side mutation reproducible by tau2's gold replay at all?
+"""Two mock tasks that no agent can pass, shown without a model in the loop.
 
-One mock task (`update_task_with_user_tools`) is failed by every model we have run, and by
-tau2's own orchestrator with its own LLMAgent.  This shows why, with no model in the loop:
-the task's reward basis includes DB, the gold environment replays only the *agent's*
-actions, and the customer simulator is instructed to dismiss its notification -- a
-*mutating user-side tool*.  So the customer's own action changes a database the gold replay
-never touches, and the predicted and gold user databases can never agree.
+Both were found the same way: every model we ran failed them, tau2's own orchestrator and
+LLMAgent failed them too, and the same reward came back regardless of what the agent did.
+A task every arm fails at a constant value is not a measurement, so each is proven here
+rather than assumed to be hard.
+
+**`update_task_with_user_tools`** -- the customer simulator is instructed to check and
+dismiss its notification, and `dismiss_notification` is a mutating *user-side* tool.  The
+gold environment replays only the agent's actions, so the customer's own action changes a
+database the gold replay never touches and the user-DB hashes can never agree.
+
+**`update_task_with_initialization_data`** -- tau2's COMMUNICATE check is a literal
+substring test against the agent's messages, and this task's ``communicate_info`` holds two
+full sentences describing desired behaviour rather than phrases to say ("The agent
+acknowledged the previous context").  No agent can emit them by accident, and the task's
+reward basis includes COMMUNICATE, so it is unwinnable for the same reason a riddle with
+the answer written into the question is.
 
     TAU2_ROOT=benchmarks/tau2-bench \
     .scratch/w10/.venv/bin/python experiments/tau2/check_user_tool_db_replay.py
@@ -29,7 +39,7 @@ os.environ.setdefault("TAU2_ROOT", os.path.abspath("benchmarks/tau2-bench"))
 from tau2.registry import registry as tau2_registry
 from tau2.data_model.message import AssistantMessage, ToolCall, ToolMessage, UserMessage
 from tau2.evaluator.evaluator import EvaluationType, evaluate_simulation
-from rsimem.hosts.hermes.hermes_tau2_loop import run_episode
+from rsimem.benchmarks.tau2.episode import run_episode
 
 task = tau2_registry.get_tasks_loader("mock")(None)[8]
 
@@ -100,3 +110,21 @@ for with_dismiss in (False, True):
     db = info.db_check
     print(f"dismiss_notification in trajectory = {with_dismiss!s:5}  "
           f"reward={info.reward}  db_match={db.db_match if db else None}")
+
+
+# -- the second defect: a literal-substring check against prose ------------------------
+from tau2.data_model.message import AssistantMessage as _Assistant
+from tau2.evaluator.evaluator_communicate import CommunicateEvaluator
+
+task = tau2_registry.get_tasks_loader("mock")(None)[5]
+required = list(task.evaluation_criteria.communicate_info or [])
+print(f"\ncommunicate_info the check demands   = {required}")
+
+def met_for(text: str) -> bool:
+    checks = CommunicateEvaluator.evaluate_communicate_info(
+        [_Assistant(role="assistant", content=text)], required
+    )
+    return all(check.met for check in checks)
+
+print(f"an assistant message saying it       -> met={met_for(' '.join(required))}")
+print(f"the same words reworded              -> met={met_for('Understood, and the task is now marked completed.')}")

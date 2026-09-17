@@ -1,39 +1,32 @@
-"""hermes x tau2 pair glue: run one tau2 episode with hermes as the agent.
+"""tau2's episode protocol, driven by whatever agent the host supplies.
 
-``hermes_tau2_toolset`` gives hermes tau2's domain tools.  This module owns the other
-half of the same pair: the turn-taking between hermes and tau2's user simulator, and the
-recording of the trajectory tau2's evaluator scores.
+tau2 owns the episode: the task, its initial state, the customer simulator, the stop
+tokens, the error budget and the final scoring.  This module owns the *turn-taking* that
+protocol implies -- who speaks when, what a turn becomes in the trajectory, and when the
+episode is over -- because that is tau2's definition, not any host's.
 
-Division of responsibility, which is also why this is pair glue and not core:
-
-* **tau2 owns the episode.**  The task, its initial state, the user simulator, the stop
-  tokens, the error budget and the final scoring are all tau2's.  ``evaluate_simulation``
-  rebuilds the environment from this module's recorded trajectory, so that trajectory --
-  not the live database -- is what gets scored.
-* **hermes owns each agent turn.**  ``AIAgent.run_conversation`` runs its own inner loop
-  until the model stops calling tools, and the tools it calls *are* tau2's environment
-  (through ``hermes_tau2_toolset``).  One hermes turn therefore becomes several tau2
-  messages: each assistant tool call plus the tool result it produced.
-* **This module owns only the seam.**  It converts messages both ways, hands the user
-  simulator the last message and stores what it replies, and decides when the episode is
-  over.
+It used to live in ``hosts/hermes/``, which made one host the owner of a benchmark's
+conversation rules: a second host would have had to reimplement them, and could have got
+the termination semantics subtly wrong without anything noticing.  What moved out with it
+is the only thing that was ever host-specific -- how an agent turn is produced -- which
+arrives as the ``agent_turn`` callable, and how a tool execution is recorded, which
+arrives as objects satisfying :class:`ToolExecution`.
 
 Two consequences are worth stating plainly, because both are places where a plausible
 shortcut would silently change the numbers.
 
-The first is that the recorded tool results are the ones hermes actually executed, taken
-from the port's execution log rather than re-derived from the transcript text.  A tau2
-``ToolMessage`` carries an ``error`` flag that the transcript cannot show -- hermes'
-registry turns a raised exception into an ``{"error": ...}`` string inside an otherwise
-ordinary tool result -- and that flag is what feeds tau2's ``max_errors`` budget.  Reading
-it off the execution log keeps both the contents and the error count exact.
+The recorded tool results are the ones the agent's tool call actually produced, taken from
+the host's execution log rather than re-derived from the transcript text.  A tau2
+``ToolMessage`` carries an ``error`` flag that a transcript cannot show -- hermes' registry
+turns a raised exception into an ``{"error": ...}`` string inside an otherwise ordinary
+result -- and that flag is what feeds tau2's ``max_errors`` budget.
 
-The second is that this module never re-executes a call to "check" it.  Under tau2's own
-orchestrator the agent returns one message per turn and the *orchestrator* executes it;
-here hermes has already executed it by the time the turn returns, so a second execution
-would mutate the database twice and, worse, record a tool result that the evaluator's
-replay cannot reproduce.  Where the two diverge the episode is abandoned loudly instead:
-a trajectory that cannot be replayed would otherwise score as an agent's failure.
+And nothing is ever re-executed to "check" it.  Under tau2's own orchestrator the agent
+returns one message per turn and the *orchestrator* runs it; here the host has already run
+it by the time the turn returns, so a second run would mutate the database twice and record
+a tool result that the evaluator's replay cannot reproduce.  Where the two diverge the
+episode is abandoned loudly instead: a trajectory that cannot be replayed would otherwise
+score as the agent's failure.
 """
 
 from __future__ import annotations
@@ -44,7 +37,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
-from rsimem.hosts.hermes.hermes_tau2_toolset import ExecutedCall
 
 #: The token that ends an episode, one per side.  tau2 keeps these as separate constants
 #: (``LLMAgent.STOP_TOKEN`` and ``user_simulator_base.STOP``/``TRANSFER``/``OUT_OF_SCOPE``);
@@ -63,6 +55,24 @@ FIRST_AGENT_MESSAGE = "Hi! How can I help you today?"
 
 class Tau2LoopError(RuntimeError):
     """The episode cannot be recorded faithfully, so it must not be scored."""
+
+
+class ToolExecution(Protocol):  # pragma: no cover - structural typing only
+    """One tool call that reached the benchmark, with the result tau2 returned.
+
+    Stated by the benchmark rather than imported from a host, so any host can satisfy it:
+    only what the trajectory needs is required, and the flat shape keeps tau2's own
+    ``ToolCall``/``ToolMessage`` types out of the host's way.
+    """
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def arguments(self) -> Mapping[str, Any]: ...
+
+    @property
+    def response(self) -> Any: ...
 
 
 # --------------------------------------------------------------------------------------
@@ -146,7 +156,7 @@ def hermes_turn_to_tau2(
     turn: Sequence[Mapping[str, Any]],
     *,
     factory: "MessageFactory",
-    executed: Sequence[ExecutedCall],
+    executed: Sequence[ToolExecution],
 ) -> list[Any]:
     """Convert one hermes turn into tau2 messages, resolving tool results by execution.
 
@@ -193,7 +203,7 @@ def hermes_turn_to_tau2(
                 )
             produced.append(factory.assistant(content=content, tool_calls=calls))
             for call in calls:
-                if consumed < len(log) and log[consumed].matches(call):
+                if consumed < len(log) and _is_same_call(log[consumed], call):
                     response = log[consumed].response
                     consumed += 1
                     produced.append(
@@ -225,7 +235,7 @@ def hermes_turn_to_tau2(
     if consumed != len(log):
         raise Tau2LoopError(
             f"{len(log) - consumed} tool call(s) were executed against the benchmark but "
-            "never appeared in the hermes transcript; the trajectory would be incomplete"
+            "never appeared in the agent's transcript; the trajectory would be incomplete"
         )
     return produced
 
@@ -371,7 +381,7 @@ def run_episode(
     environment: Any,
     user_simulator: UserSimulatorLike,
     agent_turn: AgentTurn,
-    executed: Sequence[ExecutedCall] | None = None,
+    executed: Sequence[ToolExecution] | None = None,
     factory: MessageFactory | None = None,
     max_steps: int = 100,
     max_errors: int = 10,
@@ -493,7 +503,7 @@ def run_episode(
             step_count += len(recovered)
             break
         if not produced:
-            harness_error = "hermes produced no message for this turn"
+            harness_error = "the agent produced no message for this turn"
             termination_reason = TerminationReason.AGENT_ERROR
             break
         if getattr(produced[-1], "role", None) != "assistant":
@@ -502,7 +512,7 @@ def run_episode(
             # tau2's own agent cannot end a turn that way either.  A tool-call assistant
             # message can never be last: every call it makes is followed by its result.
             harness_error = (
-                "hermes ended its turn on a "
+                "the agent ended its turn on a "
                 f"{getattr(produced[-1], 'role', None)!r} message instead of a reply"
             )
             termination_reason = TerminationReason.AGENT_ERROR
@@ -535,6 +545,21 @@ def run_episode(
     )
 
 
+def _is_same_call(execution: ToolExecution, call: Any) -> bool:
+    """Whether a logged execution is the call the transcript is describing.
+
+    Matched on the name, which is the invariant that catches a dropped or duplicated
+    execution shifting every later pairing by one; the id is compared only when both sides
+    have one, because a host's registry need not expose the model's call id.
+    """
+
+    if execution.name != getattr(call, "name", None):
+        return False
+    mine = str(getattr(execution, "id", "") or "")
+    theirs = str(getattr(call, "id", "") or "")
+    return not (mine and theirs) or mine == theirs
+
+
 def _history_hands_the_turn_to_the_user(history: Sequence[Any]) -> bool:
     """Whether a task's own history ends where the user speaks next.
 
@@ -547,7 +572,7 @@ def _history_hands_the_turn_to_the_user(history: Sequence[Any]) -> bool:
 
 
 def _recover_executions(
-    executed: Sequence[ExecutedCall] | None,
+    executed: Sequence[ToolExecution] | None,
     before: int,
     factory: "MessageFactory",
     messages: Sequence[Any],
@@ -561,7 +586,7 @@ def _recover_executions(
     ``Environment.set_state`` then refuses the run outright.  The calls did happen and this
     is the only record of them.
 
-    The ids are synthetic because hermes' registry never sees the model's call id; the
+    The ids are synthetic because a host's tool registry need not expose the model's call id; the
     evaluator only needs each call paired with its own result, which they are.
     """
 
@@ -645,7 +670,7 @@ __all__ = [
     "AGENT_STOP_TOKEN",
     "AgentTurn",
     "EpisodeResult",
-    "ExecutedCall",
+    "ToolExecution",
     "FIRST_AGENT_MESSAGE",
     "MessageFactory",
     "Tau2LoopError",

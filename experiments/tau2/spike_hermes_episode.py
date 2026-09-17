@@ -1,7 +1,7 @@
 """One mock task, end to end: hermes as the agent, tau2's user simulator and scoring.
 
 This is the full Option-B run: hermes drives the agent side and executes tau2's domain
-tools, tau2's ``UserSimulator`` plays the customer, ``hermes_tau2_loop`` owns the
+tools, tau2's ``UserSimulator`` plays the customer, ``benchmarks.tau2.episode`` owns the
 turn-taking, and ``evaluate_simulation`` scores the recorded trajectory against the gold
 one.  ``spike_episode_offline`` already pins the recording and the scoring with a scripted
 agent, so anything that goes wrong here is either hermes or the model.
@@ -21,7 +21,7 @@ import sys
 sys.path.insert(0, "src")
 
 from rsimem.hosts.hermes.hermes_tau2_agent import build_hermes_tau2_agent, hermes_agent_turn  # noqa: E402
-from rsimem.hosts.hermes.hermes_tau2_loop import run_episode  # noqa: E402
+from rsimem.benchmarks.tau2.episode import run_episode  # noqa: E402
 
 AGENT_LLM = os.environ.get("TAU2_AGENT_LLM", "gpt-5.6-terra")
 USER_LLM = os.environ.get("TAU2_USER_LLM", "openai/gpt-5.6-terra")

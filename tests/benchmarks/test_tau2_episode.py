@@ -19,7 +19,7 @@ from typing import Any, Mapping, Sequence
 
 import pytest
 
-from rsimem.hosts.hermes.hermes_tau2_loop import (
+from rsimem.benchmarks.tau2.episode import (
     AGENT_STOP_TOKEN,
     EpisodeResult,
     Tau2LoopError,
@@ -226,7 +226,7 @@ def test_an_execution_missing_from_the_transcript_refuses_the_turn() -> None:
     """A call that hit the database but is absent from the transcript would make the
     replay score a database the agent never saw, so the turn is refused instead."""
 
-    with pytest.raises(Tau2LoopError, match="never appeared in the hermes transcript"):
+    with pytest.raises(Tau2LoopError, match="never appeared in the agent's transcript"):
         hermes_turn_to_tau2(
             _turn(_plain_assistant("done")),
             factory=FakeFactory(),
@@ -448,7 +448,7 @@ def test_an_execution_the_transcript_omits_is_also_a_harness_error() -> None:
 
     result = _run(agent_turn, executed=executed)
     assert result.termination_reason == "agent_error"
-    assert "never appeared in the hermes transcript" in result.harness_error
+    assert "never appeared in the agent's transcript" in result.harness_error
 
 
 def test_the_environment_is_initialized_from_the_task_before_the_first_turn() -> None:

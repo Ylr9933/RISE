@@ -1142,3 +1142,150 @@ TAU2_REASONING=low \
 TAU2_ROOT=benchmarks/tau2-bench PYTHONPATH=src:benchmarks/past-bench/agents/hermes-agent \
 .scratch/w10/.venv/bin/python experiments/tau2/pilot_arm.py --domain mock --arm off --tasks 0-9 --out <jsonl>
 ```
+
+---
+
+## R14｜审计方：框架开始搭 —— τ² 的**协议**搬进 benchmark 槽，契约落地
+
+用户指示：**先搭框架，别急着跑正式实验**；子集只用于验证代码。所以这一轮做的是结构。
+
+### 1. τ² 的回合制从 host 槽搬到 benchmark 槽（`benchmarks/tau2/episode.py`）
+
+**为什么必须搬**：`run_episode` 里全是 **τ² 的protocol**（谁先说话、一个回合如何变成若干条 tau2
+消息、何时终止、`###STOP###`/`###TRANSFER###` 的语义、`MAX_STEPS`/`TOO_MANY_ERRORS`/`TIMEOUT` 的判定）。
+它原先住在 `hosts/hermes/hermes_tau2_loop.py` ⇒ **一个 host 成了某个 benchmark 会话规则的 owner**：
+换 host 就得重写一遍，而且**终止语义写错不会报错、只会静默得 0 分**。
+
+搬完之后的依赖方向是干净的：
+
+```
+benchmarks/tau2/episode.py   只 import 标准库（+ 自己的 results.py/中性核心）
+        ▲
+        │  实现 AgentTurn 回调 / 提供 ToolExecution
+hosts/hermes/hermes_tau2_agent.py + hermes_tau2_toolset.py     ← 配对胶水（host 侧）
+```
+
+- host 侧只需要提供**两样东西**：一个 `agent_turn` 回调（怎么产生一个回合），
+  以及**满足 `ToolExecution` 协议的执行日志**（`name` / `arguments` / `response`）。
+- benchmark 侧不再认识 hermes：`ExecutedCall` 的扁平属性是 host 说"我有这个能力"，
+  协议本身由 benchmark 声明（`ToolExecution`，structural typing）。
+- 消息文案里所有 "hermes" 都改成中性的 "the agent"：否则 benchmark 槽里躺着一个 host 的名字，
+  下一个人会以为这里可以依赖 hermes。
+- `PAIR_GLUE` 随之从 3 条降到 **2 条**（架构测试的上限现在是 0 条 host→method + 2 条 host×benchmark）。
+- 测试跟着搬：`tests/hosts/test_tau2_loop.py` → `tests/benchmarks/test_tau2_episode.py`（它测的是协议，不是 host）。
+
+**验证**：`tests/benchmarks` 38 passed / 1 skipped；**全量 1313 passed / 2 skipped / 0 failed**；
+`spike_episode_offline.py` 仍然复现原生参照（`user_stop` / reward 1.0 / db_match True）。
+
+### 2. benchmark 契约落地（`benchmarks/tau2/adapter.py`）
+
+与 `benchmarks/past` 同构：`enumerate_cases` / `reset` / `step` / `evaluate_final`。
+三条性质是这次刻意钉死的（它们错了都会**产出看起来很合理的数**）：
+
+1. **case_id 不含任何题面内容**：`tau2-case.<sha256(domain\0task_id\0split)[:40]>`。程序化验证：
+   `"Important Meeting" not in case_id`。
+2. **split 用 τ² 自己的**（retail: train 74 / test 40；airline: train 30 / test 20）。
+   τ² **没有 validation**，mock **只有 base** ⇒ 这两个角色**一律拒绝**，除非调用方显式给出 case 名单。
+   原先我写的 fallback 会让 mock 的 `final` 落到 `base`（= train 同一批题），
+   那等于把**样本内**的数报成**留出**的——这是量具最不能犯的错，已改掉并在测试里钉死。
+3. **分数只在 final 边界可得**：`reset` 不带 digest、`step` 的事件 `attributes` 为空、
+   `evaluate_final` 没给 provider 就拒绝；返回的是 **score_digest 而不是 reward 本身**。
+
+### 3. driver 两处健壮性（子集跑出来的）
+
+- **域没有 user tools 时必须能跑**：`Environment.get_user_tools()` 在 retail/airline 上**直接 raise**
+  （mock 才有）。我原先无条件调用 ⇒ retail 10 题**全部** `harness_crash: User tools not available`，
+  0.0 秒一题、10 题全废。tau2 自己的 builder 是 `try/except` 之后 `or None`，现在照做。
+- **系统性错误要早停**：同一错误在**任何工具调用之前**连续出现 3 次 ⇒ 停止并打印，而不是把 10 个槽位都烧掉。
+  第一版守卫写错了（按原始字符串比，而错误里带 request id ⇒ 永远不触发），现在按**只保留字母**的指纹比。
+
+### 4. 子集实跑结果（**只用于验证代码**，不作结论）
+
+**mock**：4 个模型逐题完全一致、均值都是 0.800 ⇒ **无分辨率**（见 R13）。
+
+**retail 前 10 题**（agent=`deepseek-flash`，user=`gpt-5.6-terra`@kuaipao）：
+
+```
+跑完 10 题：7 题正常评分，3 题 harness 崩溃
+7 题全部 reward=1.0 / db_match=True（每题 6–9 次工具调用，40–299 秒）
+3 题崩溃的原因**全部是 kuaipao 网关**：ServiceUnavailableError "No available channel"（用户侧）
+```
+
+三个结论：
+
+1. **代码是通的**：retail 的 6–9 步工具链、DB 重放、NL judge 全部走通，没有新 bug。
+2. **网关才是瓶颈**：用户侧 30% 的集直接死掉。这不是代码问题，但是**框架必须处理的问题**：
+   campaign 层必须能重跑 harness 失败集、并且**绝不把它算进 agent 的能力**。
+3. **丢掉的恰好是最难的 3 题**（gold 动作 11/12/13 个，通过的是 5–6 个动作的）。
+   所以"retail 太简单"这个印象是**幸存者偏差**，我已经用 DeepSeek 两侧重跑这三题（避免网关）。
+
+---
+
+## R15｜审计方：retail 的分数**依赖一个我们拿不到的判官**（这是框架级决策，需要你定）
+
+### 事实（全部实测）
+
+τ² 各域的 reward_basis 构成不一样，**决定了这一域能不能打分**：
+
+| 域 | 题数 | reward_basis | 是否需要 LLM judge |
+| --- | --- | --- | --- |
+| **mock** | 10 | `[DB, COMMUNICATE]` 为主 | **不需要**（COMMUNICATE 是**字符串包含**检查，不是 LLM） |
+| **airline** | 50 | **全部** `[DB, COMMUNICATE]`，且 `communicate_info` **全为空** | **不需要**（空 ⇒ 直接 1.0） |
+| **retail** | 114 | **112 题** `[DB, NL_ASSERTION]` | **需要** → `gpt-4.1-2025-04-14` |
+
+而 **`gpt-4.1-2025-04-14` 我们四个 key 一个都拿不到**：
+
+```
+POST kuaipao.ai/v1  model=gpt-4.1-2025-04-14
+ -> {"error":{"code":"model_not_found","message":"No available channel for model
+     gpt-4.1-2025-04-14 under group codex_vip (distributor)"}}
+```
+（另外三个 key 的 `/models` 列表里也没有它）。而且**这个判官模型不是 `evaluate_simulation` 的参数**：
+`evaluator_nl_assertions.py:122` 直接 import `tau2.config.DEFAULT_LLM_NL_ASSERTIONS`，
+litellm 再从**环境变量**拿 base_url/key——也就是说判官会跟着 `OPENAI_BASE_URL` 走。
+
+### 由此暴露的两个**框架缺陷**（都已修）
+
+1. **打分失败会连带丢掉已经跑完的整集**。retail 最难的 3 题（gold 动作 11/12/13 个）
+   agent **全部正常跑完**（`user_stop`、10–11 次工具调用、83–109 秒），
+   然后判官超时 ⇒ 我原来的 driver 把整集当成 `harness_crash` 丢掉（记录里 0.0 秒、0 次工具）。
+   **最难的样本被系统性丢弃**，这比掉几分严重得多。
+   现在：**执行与打分分离**——轨迹保留、打分重试 3 次、仍失败则记为 `score_error`（与 `harness_error` 分开）。
+   重跑同样 3 题的结果：`harness_failures=0  unscored=3`，三集的工具调用数与耗时**都保住了**。
+2. **判官配置必须进产物**。每行现在记 `judge_model` / `judge_endpoint`；
+   并且提供**显式、响亮、可记录**的 `TAU2_JUDGE_LLM` 覆盖（默认不覆盖）——
+   不覆盖就保持与 τ² 已发表数字可比；覆盖则只在本次各臂之间可比，**不能**跟论文数字比。
+
+### 需要你定的三选一（retail）
+
+- **A. 换判官**：`TAU2_JUDGE_LLM=gpt-5.6-terra`（我们端点能服务）。各臂内部可比，与 τ² 论文数字不可比。
+- **B. 换 key**：给一个能服务 `gpt-4.1-2025-04-14` 的端点（原生 OpenAI 或代理）。与论文数字可比，最严谨。
+- **C. 先用 airline**：50 题（train 30 / test 20），**不需要判官**，现在就能跑完整流程。
+
+**我的建议：先 C 后 B**。airline 已经验证可用（见下），retail 的结论等 B 拿到再补；A 只作为"必须马上看趋势"时的临时手段，
+且必须在产物与论文里写明判官被换过。
+
+### 顺带：mock 的**第二个**出题缺陷（同样已用无模型实验证明）
+
+`mock/update_task_with_initialization_data` 的 `communicate_info` 里放的是**两句描述期望行为的话**
+（"The agent acknowledged the previous context"），而 COMMUNICATE 做的是**字面子串匹配**——
+除非 agent 恰好把那句话原样说出来，否则永远不满足。这就是 4 个模型全部 `reward=0.0 / db_match=True` 的原因。
+证明脚本已扩成 `experiments/tau2/check_mock_task_defects.py`（两个缺陷一起，秒级可复现）：
+
+```
+dismiss_notification in trajectory = False  reward=0.0  db_match=True
+dismiss_notification in trajectory = True   reward=0.0  db_match=False
+communicate_info the check demands   = ['The agent acknowledged the previous context', ...]
+an assistant message saying it       -> met=True
+the same words reworded              -> met=False
+```
+
+### airline 子集实跑（10 题，agent=deepseek-flash，顾客=deepseek-v4-pro，**全程不碰网关**）
+
+```
+10/10 正常评分，0 harness 失败，0 未评分，13.9 分钟
+8 题 reward=1.0 / db=True，2 题 reward=0.0 / db=False（真的没做完 gold 动作）
+mean = 0.800，**有方差**（mock 是四个模型逐题一致、方差 0）
+```
+
+**这是第一个"有分辨率"的域**：分数会动，失败有原因（DB 不匹配），且不依赖任何拿不到的组件。

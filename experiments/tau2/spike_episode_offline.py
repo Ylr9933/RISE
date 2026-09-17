@@ -21,7 +21,7 @@ import sys
 
 sys.path.insert(0, "src")
 
-from rsimem.hosts.hermes.hermes_tau2_loop import run_episode  # noqa: E402
+from rsimem.benchmarks.tau2.episode import run_episode  # noqa: E402
 from rsimem.hosts.hermes.hermes_tau2_toolset import forward_tool_call  # noqa: E402
 
 
