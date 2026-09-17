@@ -96,6 +96,8 @@ Measured so far (our agent and model, no memory):
 | analysis: paired comparison, noise floor, artifact description, artifact diff | done |
 | analysis: paired **process** comparison over the event stream | `compare_events.py` |
 | first end-to-end L reading, official airline split (30 train / 20 held out) | **flat**, and explained: the baseline is at 0.84 |
+| L axis re-run with the event channel, airline train 30, none/L0/L1 | score **flat** (p=1.000); process **not** flat: L1 episodes use 13% fewer user turns (p=0.012) |
+| oracle upper bound on the four walls (hand-written procedures, k=4) | **0/28** -- the walls are capability walls, not information walls |
 | candidate measurement on our own 7 hard tasks | done: **fixes none of them** -- airline cannot carry the L-axis |
 | retail headroom measurement | done: 2 failures in 21 measured tasks; too few to distinguish arms |
 | telecom headroom measurement | running (first 20 train tasks) |
@@ -126,6 +128,24 @@ Three checks, all of which the tooling answers:
 
 Six arms in parallel are comfortable against the DeepSeek endpoint; hermes' tool registry is
 process-global, so parallel arms are separate processes.
+
+## What the instrument has already shown that a score cannot
+
+* **The reward hides its factors.**  Task 7 reached a correct database in 17 of 31 episodes and
+  scored zero in all 31: the natural-language criterion wanted a total the agent miscomputed
+  ($708 against an expected $1628).  `EpisodeRecord.criteria` keeps the factors apart, and
+  telecom's reward does not contain the database check at all.
+* **Saturation is measurable, and so is its cause.**  Airline: 4 walls and 7 of 50 tasks with
+  any failure.  Retail (borrowed selection): 2 failures in 24 episodes.  Telecom (first 20 train
+  tasks): every failure was the step budget, and doubling it gave 20/20.
+* **A better memory is not a neutral one.**  Hand-written procedure lessons moved nothing on the
+  walls (0/28) and trended *negative* on the tasks the baseline passes (12/24 -> 9/24 -> 5/22,
+  p=0.125), which is a direction the field usually assumes away.
+* **Process is where the difference is.**  With identical rewards, the arm whose updater sees its
+  own history finishes in 13% fewer user turns (p=0.012) while the trajectory-only arm is
+  indistinguishable from no memory at all.
+* **The event channel changes what the operator writes.**  Replaying the same 26 stored episodes:
+  0 of 64 lessons mention a figure or a total without the channel; 11 of 66 do with it.
 
 ## Known limits
 
