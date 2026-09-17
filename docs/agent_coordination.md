@@ -1074,3 +1074,71 @@ merged.update(args); merged.update(kwargs)   # ← kwargs 赢
 所以第二个模型只能用现有可用的：`gpt-5.5`（实测 1.8s，最快）或 `gpt-5.6-sol`。
 模型名本来就只是一个开关（`TAU2_AGENT_LLM`），driver 现在**把模型与 reasoning 档写进每一行结果**，
 方便两模型对照。**如果你有 DeepSeek 的 key/endpoint，直接给我，接上就是一个参数。**
+
+---
+
+## R13｜审计方：DeepSeek 接入成功（第二个模型通了），以及 mock 域的"没有分辨率"结论
+
+### DeepSeek：可用，而且确实快
+
+用户提供的独立端点（`api_key.md:20-22`，`https://api.deepseek.com`）实测：
+
+| 模型 | 单轮延迟 | 工具调用 | 结论 |
+| --- | --- | --- | --- |
+| `deepseek-flash` | **0.6–1.0s** | ✅ 正确返回 `tool_calls`，带 id，能接着 tool 结果继续 | **比 kuaipao 快 2–3 倍** |
+| `deepseek-v4-pro` | 1.7–1.9s | ✅ 同上 | 略慢 |
+
+端点只提供这两个模型（`/models` 实测），没有 `gpt-*`；也没有别的地方能拿到 "v4.1 flash" 之外的别名。
+她的 `_supports_reasoning_extra_body()` 对非 OpenRouter 路由返回 False ⇒ hermes **不会**往 DeepSeek 发
+`extra_body.reasoning`，正好避开了 400 风险（不是我们改的，是它本来就这么判）。
+
+### 顺手修掉两个 driver 缺陷（否则两模型对照做不了）
+
+1. **agent 与 user simulator 现在可以各用各的端点**。以前两边共读 `OPENAI_BASE_URL/API_KEY`，
+   于是"固定 user、只变 agent"这件事根本表达不出来（更糟的是会**静默**让 user 也跑在被测模型上）。
+   新增 `TAU2_AGENT_BASE_URL/API_KEY` 与 `TAU2_USER_BASE_URL/API_KEY`，并**把 endpoint 写进每一行结果**。
+2. **litellm 只认环境变量**：把 `api_key` 塞进 `llm_args` 不生效，user simulator 会以
+   `Missing credentials` 重试后失败。现在 driver 显式把 user 侧凭据导出到 `OPENAI_*` 环境变量
+   （agent 侧不受影响，因为它拿到的是显式参数）。
+
+### ⚠️ mock 域：4 个模型**逐题完全相同**，它没有分辨率
+
+| task | terra | gpt-5.5 | ds-flash | ds-v4-pro |
+| --- | --- | --- | --- | --- |
+| 8 题 | 1.0 / DB✓ | 1.0 / DB✓ | 1.0 / DB✓ | 1.0 / DB✓ |
+| `update_task_with_initialization_data` | 0.0 / DB✓ | 0.0 / DB✓ | 0.0 / DB✓ | 0.0 / DB✓ |
+| `update_task_with_user_tools` | 0.0 / DB✗ | 0.0 / DB✗ | 0.0 / DB✗ | 0.0 / DB✗ |
+| **mean** | **0.800** | **0.800** | **0.800** | **0.800** |
+| harness 失败 | 0 | 0 | 0 | 0 |
+| 总墙钟 | 7.2 min | 6.3 min | 8.8 min | 8.8 min |
+
+**结论：mock 只能当"管道通不通"的自检，不能用来测任何能力差异**——四个模型（含两个 DeepSeek）
+逐题一致、均值一致、方差为 0。要测出记忆/自改进的效应必须上 **retail（114 题）** 或 airline。
+
+### 其中一题是**出题缺陷**，不是我们的 bug（已用无模型的确定性实验证明）
+
+`mock/update_task_with_user_tools` 的 reward_basis 含 `DB`，而 gold 环境**只重放 agent 的动作**
+（`task.evaluation_criteria.actions`），不重放 user 的动作。但这一题的场景要求顾客先用
+`check_notifications`、之后又调用 `dismiss_notification`——而 `dismiss_notification`
+**是 mutating 且属于 user toolkit**，会改 user DB。于是：
+
+```
+同一段轨迹，只差顾客那次 dismiss_notification：
+  轨迹里没有 dismiss_notification  ->  db_match = True
+  轨迹里有   dismiss_notification  ->  db_match = False     ← 必然
+```
+
+（`experiments/tau2/repro_dbcheck.py`，无模型、可复现。）**tau2 自己的 orchestrator + 自己的
+LLMAgent 在同一题上也拿 reward 0.0**（实测），所以这是 benchmark 的题面缺陷：
+这一题的 0 分是常数，不是测量。**聚合时必须把这类"所有臂都恒定失败"的题识别出来**，
+否则它只是把每个条件的均值一起拉低、并稀释真实差异。
+
+### mock 的跑法（供复现）
+
+```
+TAU2_AGENT_LLM=deepseek-flash TAU2_AGENT_BASE_URL=https://api.deepseek.com TAU2_AGENT_API_KEY=<ds> \
+TAU2_USER_LLM=openai/gpt-5.6-terra TAU2_USER_BASE_URL=https://kuaipao.ai/v1 TAU2_USER_API_KEY=<line13> \
+TAU2_REASONING=low \
+TAU2_ROOT=benchmarks/tau2-bench PYTHONPATH=src:benchmarks/past-bench/agents/hermes-agent \
+.scratch/w10/.venv/bin/python experiments/tau2/pilot_arm.py --domain mock --arm off --tasks 0-9 --out <jsonl>
+```

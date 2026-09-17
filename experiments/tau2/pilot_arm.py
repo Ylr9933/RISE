@@ -14,6 +14,17 @@ Duck-typed users are not used here: the real ``UserSimulator`` and the real
     .scratch/w10/.venv/bin/python experiments/tau2/pilot_arm.py \
         --domain mock --tasks 0-9 --out .scratch/pilots/mock_off.jsonl --arm off
 
+The agent and the customer simulator have independent endpoints, so a study that varies
+the agent model keeps the simulator fixed -- and can run the two on different providers:
+
+    TAU2_AGENT_LLM=deepseek-flash     TAU2_AGENT_BASE_URL=https://api.deepseek.com \
+    TAU2_AGENT_API_KEY=... \
+    TAU2_USER_LLM=openai/gpt-5.6-terra TAU2_USER_BASE_URL=https://kuaipao.ai/v1 \
+    TAU2_USER_API_KEY=... \
+    ... pilot_arm.py --domain mock --tasks 0-9 --out ... --arm off
+
+``OPENAI_API_KEY``/``OPENAI_BASE_URL`` are still read as the fallback for both sides.
+
 Each record holds only what a score is made of -- no task prose, no message text, no tool
 arguments -- so a results file can be shared without carrying the benchmark's content.
 """
@@ -39,6 +50,15 @@ from rsimem.hosts.hermes.hermes_tau2_loop import run_episode  # noqa: E402
 AGENT_LLM = os.environ.get("TAU2_AGENT_LLM", "gpt-5.6-terra")
 USER_LLM = os.environ.get("TAU2_USER_LLM", "openai/gpt-5.6-terra")
 
+#: The two sides may sit on different providers -- a study that varies the agent model
+#: keeps the customer simulator fixed, and pinning both to one endpoint would make that
+#: impossible to express (or worse, silently run the user on the same model as the agent
+#: and call the result a comparison).  Both fall back to ``OPENAI_*``.
+AGENT_BASE_URL = os.environ.get("TAU2_AGENT_BASE_URL") or os.environ.get("OPENAI_BASE_URL")
+AGENT_API_KEY = os.environ.get("TAU2_AGENT_API_KEY") or os.environ.get("OPENAI_API_KEY")
+USER_BASE_URL = os.environ.get("TAU2_USER_BASE_URL") or os.environ.get("OPENAI_BASE_URL")
+USER_API_KEY = os.environ.get("TAU2_USER_API_KEY") or os.environ.get("OPENAI_API_KEY")
+
 #: Reasoning effort is part of the measurement, not a detail: tau2's own runs
 #: (``spike_native_reference``) pin it, so a hermes arm measured at a different effort
 #: would differ for a reason the experiment never varied.  Kept in one place and printed
@@ -57,7 +77,9 @@ class EpisodeRecord:
     #: summary: a two-model study concatenates arms, and a number whose model is not on the
     #: same line as the number is a number nobody can attribute later.
     agent_model: str
+    agent_endpoint: str
     user_model: str
+    user_endpoint: str
     reasoning_effort: str
     task_id: str
     termination: str
@@ -101,14 +123,25 @@ def run_one(domain: str, task_index: int, arm: str, *, max_steps: int, max_itera
     agent = build_hermes_tau2_agent(
         environment=environment,
         executed=executed,
-        base_url=os.environ.get("OPENAI_BASE_URL"),
-        api_key=os.environ.get("OPENAI_API_KEY"),
+        base_url=AGENT_BASE_URL,
+        api_key=AGENT_API_KEY,
         model=AGENT_LLM,
         max_iterations=max_iterations,
         reasoning_config=dict(REASONING_CONFIG),
     )
+    # tau2's simulator reaches the provider through litellm, and litellm reads its
+    # credentials from the environment: passing ``api_key`` through ``llm_args`` is not
+    # honoured on this path and the request fails with "Missing credentials" after the
+    # retries (measured, not assumed).  Exporting is therefore the working form -- and it
+    # is also what keeps the agent's endpoint independent, since hermes is given its
+    # credentials explicitly and never looks at the environment.
+    os.environ["OPENAI_BASE_URL"] = USER_BASE_URL or os.environ.get("OPENAI_BASE_URL", "")
+    os.environ["OPENAI_API_KEY"] = USER_API_KEY or os.environ.get("OPENAI_API_KEY", "")
     user = UserSimulator(
-        llm=USER_LLM, instructions=task.user_scenario, tools=environment.get_user_tools()
+        llm=USER_LLM,
+        instructions=task.user_scenario,
+        tools=environment.get_user_tools(),
+        llm_args={"temperature": 0.0},
     )
 
     started = time.perf_counter()
@@ -140,7 +173,9 @@ def run_one(domain: str, task_index: int, arm: str, *, max_steps: int, max_itera
         arm=arm,
         domain=domain,
         agent_model=AGENT_LLM,
+        agent_endpoint=AGENT_BASE_URL or "default",
         user_model=USER_LLM,
+        user_endpoint=USER_BASE_URL or "default",
         reasoning_effort=REASONING_EFFORT,
         task_id=str(task.id),
         termination=result.termination_reason.value,
@@ -189,7 +224,9 @@ def main() -> int:
                     arm=args.arm,
                     domain=args.domain,
                     agent_model=AGENT_LLM,
+                    agent_endpoint=AGENT_BASE_URL or "default",
                     user_model=USER_LLM,
+                    user_endpoint=USER_BASE_URL or "default",
                     reasoning_effort=REASONING_EFFORT,
                     task_id=f"index-{index}",
                     termination="harness_crash",
@@ -216,7 +253,10 @@ def main() -> int:
 
     rewards = [r.reward for r in scored if r.harness_error is None and r.reward is not None]
     harness = [r for r in scored if r.harness_error is not None]
-    print(f"\nagent={AGENT_LLM} reasoning_effort={REASONING_EFFORT} user={USER_LLM}")
+    print(
+        f"\nagent={AGENT_LLM} @ {AGENT_BASE_URL}  reasoning_effort={REASONING_EFFORT}\n"
+        f"user ={USER_LLM} @ {USER_BASE_URL}"
+    )
     print(
         f"arm={args.arm} episodes={len(scored)} scored={len(rewards)} "
         f"harness_failures={len(harness)} "
