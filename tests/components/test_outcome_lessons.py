@@ -619,3 +619,94 @@ def test_the_contribution_builds_one_observer_per_episode() -> None:
     contribution.wrap_turn(lambda message, history: [], "case.1")
     contribution.wrap_turn(lambda message, history: [], "case.2")
     assert seen == ["case.1", "case.2"]
+
+
+# -- the operator that only exists because the updater can see its own history ----------
+
+
+def _arm_with_history(tmp_path: Path, channels, *, injections: int = 3, observer=None):
+    """An arm that has injected one lesson into several episodes, all of them failures.
+
+    The fake writer also writes a lesson per update, so the store is never only the seeded
+    one -- which is realistic and is why the assertions below name the seeded lesson rather
+    than the whole retrieval result.
+    """
+
+    memory = _memory(tmp_path, FakeWriter(("A lesson worth doubting.",)), channels=channels)
+    if observer is not None:
+        memory.observer = observer
+    lesson = Lesson(text="A lesson worth doubting.", source_case="seed", outcome="failed")
+    memory.store.append([lesson])
+    for index in range(injections):
+        case = f"case.{index}"
+        memory.current_case = case
+        seen: list = []
+        memory.wrap_turn(lambda message, history: seen.append(history) or [])("do the thing", [])
+        memory.observe(case_id=case, outcome={**FAILURE, "reward": 0.0})
+    return memory, lesson
+
+
+def test_a_lesson_that_never_helped_is_retired_when_the_channels_allow_it(tmp_path: Path) -> None:
+    memory, lesson = _arm_with_history(
+        tmp_path, ["terminal_outcome", "trajectory", "provenance_joins", "update_process_memory"]
+    )
+    assert lesson.lesson_id in memory.retired_lesson_ids()
+    still_retrieved = {item.lesson_id for item in memory.injectable(query="do the thing")}
+    assert lesson.lesson_id not in still_retrieved
+
+
+def test_the_same_lesson_is_kept_when_the_channels_do_not_allow_it(tmp_path: Path) -> None:
+    """The ablation in one assertion: without provenance and its own history the method has
+    nothing to judge a lesson on, so it does not judge one."""
+
+    memory, lesson = _arm_with_history(tmp_path, ["terminal_outcome", "trajectory"])
+    assert memory.can_retire() is False
+    assert memory.retired_lesson_ids() == frozenset()
+    assert lesson.lesson_id in {item.lesson_id for item in memory.injectable(query="do the thing")}
+
+
+def test_a_lesson_that_helped_once_is_not_retired(tmp_path: Path) -> None:
+    """One success is evidence; a single failure is not."""
+
+    memory = _memory(
+        tmp_path, FakeWriter(("A lesson.",)),
+        channels=["terminal_outcome", "provenance_joins", "update_process_memory"],
+    )
+    lesson = Lesson(text="A lesson.", source_case="seed", outcome="failed")
+    memory.store.append([lesson])
+    for index, reward in enumerate((0.0, 1.0, 0.0, 0.0)):
+        case = f"case.{index}"
+        memory.current_case = case
+        memory.wrap_turn(lambda message, history: [])("x", [])
+        memory.observe(case_id=case, outcome={**FAILURE, "reward": reward})
+    assert memory.retired_lesson_ids() == frozenset()
+
+
+def test_a_lesson_injected_too_few_times_is_not_retired(tmp_path: Path) -> None:
+    """A single failure says more about the episode than about the lesson."""
+
+    memory, _ = _arm_with_history(
+        tmp_path, ["terminal_outcome", "provenance_joins", "update_process_memory"],
+        injections=2,
+    )
+    assert memory.retired_lesson_ids() == frozenset()
+
+
+def test_retirement_survives_a_restart_and_does_not_repeat(tmp_path: Path) -> None:
+    channels = ["terminal_outcome", "provenance_joins", "update_process_memory"]
+    memory, lesson = _arm_with_history(tmp_path, channels)
+    first = memory.retire_ineffective()
+    restarted = _memory(tmp_path, FakeWriter(("x",)), channels=channels)
+    assert restarted.retired_lesson_ids() == frozenset({lesson.lesson_id})
+    assert restarted.retire_ineffective() == ()  # already retired, not retired again
+
+
+def test_retirement_is_visible_in_the_ledger(tmp_path: Path) -> None:
+    observer = RecordingObserver()
+    channels = ["terminal_outcome", "provenance_joins", "update_process_memory"]
+    memory, _ = _arm_with_history(tmp_path, channels, observer=observer)
+    retirements = [
+        event for event in observer.events
+        if (event.attributes or {}).get("operation") == "retire"
+    ]
+    assert retirements and retirements[0].artifact_ids

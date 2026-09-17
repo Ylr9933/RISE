@@ -34,6 +34,13 @@ Without the freeze, phase 2 keeps updating from the very cases it is being score
 score describes an artifact that is still moving.  Without the split, every score is partly
 in-sample.  Every row records which phase it came from.
 
+The pair the sweep derives is only as interesting as what the extra channel *buys*, and for
+this method it buys an operator: with ``provenance_joins`` (which lessons reached which
+episodes) and ``update_process_memory`` (how those episodes turned out) the method can retire
+a lesson whose episodes all failed, and without them it has nothing to judge a lesson on and
+does not try.  A comparison whose arms write similar lessons is therefore still a comparison
+of different *operators*.
+
 The L-axis pair has a canonical shape, and it matters that the two arms differ in exactly
 one channel:
 

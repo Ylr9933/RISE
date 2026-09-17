@@ -83,6 +83,11 @@ class OutcomeLessonMemory:
         # credit record says what that decision turned out to be worth.  Rewriting the first
         # would destroy the very history the L1 arm exists to read.
         self.credit_path = self.state_dir / "credits.jsonl"
+        #: Lessons the method stopped trusting, and the episodes it judged them on.
+        self.retirements_path = self.state_dir / "retirements.jsonl"
+        #: What each episode scored, as the method was told at update time.  Kept because
+        #: judging a lesson later requires knowing how the episodes it reached turned out.
+        self.outcomes_path = self.state_dir / "case_outcomes.jsonl"
         self.writer = writer
         self.inject_limit = int(inject_limit)
         self.lesson_limit = int(lesson_limit)
@@ -110,16 +115,109 @@ class OutcomeLessonMemory:
             )
         )
 
+    #: The channels an operator needs before it can judge its own lessons.  Without both,
+    #: the method has no record of where a lesson went or what happened there, and an
+    #: attempt at retirement would be guessing -- so it does not attempt it.
+    CHANNELS_FOR_RETIREMENT = frozenset({"provenance_joins", "update_process_memory"})
+
+    def can_retire(self) -> bool:
+        return self.CHANNELS_FOR_RETIREMENT <= self.channels
+
+    def retired_lesson_ids(self) -> frozenset[str]:
+        if not self.retirements_path.is_file():
+            return frozenset()
+        return frozenset(
+            json.loads(line)["lesson_id"]
+            for line in self.retirements_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        )
+
+    def case_reward(self, case_id: str) -> float | None:
+        """What an episode scored, as far as the method was told."""
+
+        if not self.outcomes_path.is_file():
+            return None
+        for line in self.outcomes_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                payload = json.loads(line)
+                if payload.get("case_id") == case_id:
+                    return payload.get("reward")
+        return None
+
+    def retire_ineffective(self, *, min_injections: int = 3) -> tuple[str, ...]:
+        """Stop retrieving lessons whose episodes have all gone badly.
+
+        This is the operator that exists *because* the updater can see its own history: it
+        needs to know which lessons were injected where (``provenance_joins``) and what
+        those episodes came to (``update_process_memory``).  A run declaring neither cannot
+        do it and does not pretend to -- which is the difference between a method that
+        accumulates and one whose operator can change, made into a run configuration.
+
+        Deliberately conservative: a lesson is retired only after it has been injected
+        ``min_injections`` times and every one of those episodes failed.  A single failure
+        says more about the episode than about the lesson.
+        """
+
+        if not self.can_retire():
+            return ()
+        already = self.retired_lesson_ids()
+        injected: dict[str, list[str]] = {}
+        for item in self.injections:
+            for lesson_id in item.lesson_ids:
+                injected.setdefault(lesson_id, []).append(item.case_id)
+        retired: list[str] = []
+        with self.retirements_path.open("a", encoding="utf-8") as handle:
+            for lesson_id, cases in sorted(injected.items()):
+                if lesson_id in already or len(cases) < min_injections:
+                    continue
+                outcomes = [self.case_reward(case) for case in cases]
+                known = [reward for reward in outcomes if reward is not None]
+                if len(known) < min_injections or any(reward == 1.0 for reward in known):
+                    continue
+                handle.write(
+                    json.dumps(
+                        {
+                            "lesson_id": lesson_id,
+                            "injections": len(cases),
+                            "failed_episodes": len(known),
+                            "reason": "injected repeatedly with no success",
+                        },
+                        ensure_ascii=True,
+                    )
+                    + "\n"
+                )
+                retired.append(lesson_id)
+        if retired:
+            self._emit(
+                MemoryEventKind.MUTATION_COMMITTED,
+                artifact_ids=tuple(retired),
+                attributes={
+                    "operation": "retire",
+                    "reason": "injected repeatedly with no success",
+                    "min_injections": min_injections,
+                },
+            )
+        return tuple(retired)
+
     def injectable(self, *, query: str, tools: Sequence[str] = ()) -> tuple[Lesson, ...]:
         """Retrieve for one turn, emitting what was asked and what came back."""
 
-        candidates = self.store.load()
+        candidates = [
+            lesson for lesson in self.store.load()
+            if lesson.lesson_id not in self.retired_lesson_ids()
+        ]
         self._emit(
             MemoryEventKind.QUERY,
             query_chars=len(query),
             attributes={"limit": self.inject_limit, "namespace": "lessons", "tools": list(tools)},
         )
-        hits = self.store.retrieve(query=query, tools=tools, limit=self.inject_limit)
+        retired = self.retired_lesson_ids()
+        hits = tuple(
+            lesson for lesson in self.store.retrieve(
+                query=query, tools=tools, limit=self.inject_limit + len(retired)
+            )
+            if lesson.lesson_id not in retired
+        )[: self.inject_limit]
         self._emit(
             MemoryEventKind.RETRIEVED,
             artifact_ids=tuple(lesson.lesson_id for lesson in hits),
@@ -331,7 +429,15 @@ class OutcomeLessonMemory:
     ) -> tuple[Lesson, ...]:
         """One update: read the view, ask the writer, store what comes back."""
 
+        with self.outcomes_path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(
+                    {"case_id": case_id, "reward": outcome.get("reward")}, ensure_ascii=True
+                )
+                + "\n"
+            )
         self._credit_previous_update(case_id=case_id, reward=outcome.get("reward"))
+        self.retire_ineffective()
         existing = self.store.load()
         if trajectory is not None and "trajectory" in self.channels:
             # The channel's name promises the episode, not a summary of it: without the
