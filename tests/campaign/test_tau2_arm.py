@@ -9,6 +9,7 @@ either tau2 or hermes installed.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -450,3 +451,36 @@ def test_an_ablation_that_would_differ_in_more_than_the_channel_is_refused() -> 
 def test_a_malformed_ablation_is_refused(kwargs, match) -> None:
     with pytest.raises(ValueError, match=match):
         tau2_arm.channel_subsets(**kwargs)
+
+
+# -- picking a run back up ---------------------------------------------------------------
+
+
+def test_only_the_cases_not_already_recorded_are_run_again(tmp_path: Path) -> None:
+    """A retail arm is hours of wall-clock; starting over because case 27 failed is waste."""
+
+    results = tmp_path / "arm.jsonl"
+    results.write_text(
+        json.dumps({"case_id": "case.1", "reward": 1.0}) + "\n"
+        + json.dumps({"case_id": "case.2", "reward": None}) + "\n",
+        encoding="utf-8",
+    )
+    done = tau2_arm.completed_case_ids(results)
+    # a failed case is a result too: re-running it would spend an episode to learn the same
+    assert done == frozenset({"case.1", "case.2"})
+    pending = tau2_arm.pending_cases([FakeCase("case.1"), FakeCase("case.2"), FakeCase("case.3")], done)
+    assert [case.case_id for case in pending] == ["case.3"]
+
+
+def test_a_missing_or_unreadable_results_file_means_start_from_the_beginning(tmp_path: Path) -> None:
+    """Refusing to start is worse than repeating one episode."""
+
+    assert tau2_arm.completed_case_ids(tmp_path / "absent.jsonl") == frozenset()
+    broken = tmp_path / "broken.jsonl"
+    broken.write_text("{not json}\n", encoding="utf-8")
+    assert tau2_arm.completed_case_ids(broken) == frozenset()
+
+
+def test_nothing_to_do_when_every_case_is_already_recorded() -> None:
+    cases = [FakeCase("case.1")]
+    assert tau2_arm.pending_cases(cases, ["case.1"]) == ()

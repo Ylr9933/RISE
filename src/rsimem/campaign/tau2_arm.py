@@ -25,6 +25,7 @@ is how the hardest three retail episodes were lost before it existed.
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from dataclasses import asdict, dataclass, field, replace
@@ -67,6 +68,38 @@ class MethodContribution:
             hook = getattr(self, name)
             if hook is not None and not callable(hook):
                 raise TypeError(f"{name} must be callable when present")
+
+
+def completed_case_ids(results_path: Path) -> frozenset[str]:
+    """Which cases a results file already holds, so a run can pick up where it stopped.
+
+    Deliberately reads the *measured* and the failed rows alike: a case that failed is a
+    result too, and re-running it would spend an episode to learn the same thing.  A file
+    that cannot be read counts as empty, because refusing to start is worse than repeating
+    one episode.
+    """
+
+    path = Path(results_path)
+    if not path.is_file():
+        return frozenset()
+    seen: set[str] = set()
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                payload = json.loads(line)
+                case_id = payload.get("case_id")
+                if isinstance(case_id, str) and case_id:
+                    seen.add(case_id)
+    except (OSError, json.JSONDecodeError):
+        return frozenset()
+    return frozenset(seen)
+
+
+def pending_cases(cases: Sequence[Any], done: Sequence[str]) -> tuple[Any, ...]:
+    """The cases still to run, in their original order."""
+
+    finished = set(done)
+    return tuple(case for case in cases if str(getattr(case, "case_id", "")) not in finished)
 
 
 def channel_subsets(
@@ -516,8 +549,10 @@ __all__ = [
     "HostTurn",
     "MethodContribution",
     "channel_subsets",
+    "completed_case_ids",
     "failure_fingerprint",
     "no_memory_arm",
+    "pending_cases",
     "run_arm",
     "run_case",
     "summarize",
