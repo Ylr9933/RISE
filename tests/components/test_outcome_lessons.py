@@ -396,3 +396,123 @@ def test_the_channels_that_are_produced_are_the_ones_an_arm_can_fill() -> None:
     for channel in ("terminal_outcome", "trajectory", "provenance_joins",
                     "update_process_memory", "resource_telemetry"):
         assert validate_channels([channel]) == frozenset({channel})
+
+
+# -- the trajectory channel: the episode, not a summary of it ---------------------------
+
+
+def _turns(memory: OutcomeLessonMemory, case_id: str, exchanges):
+    """Drive the wrapper the way the host does: per turn, with the case already set."""
+
+    memory.current_case = case_id
+    wrapped = memory.wrap_turn(lambda message, history: exchanges.pop(0))
+    out = []
+    for message, _ in list(exchanges):
+        out.append(wrapped(message, []))
+    return out
+
+
+def test_the_transcript_carries_what_was_said_not_only_which_tools_ran() -> None:
+    """The lesson worth writing is about what the agent said wrong, and a tool list
+    cannot show that."""
+
+    memory = _memory(Path("/tmp/does-not-matter-5"))
+    memory.current_case = "case.1"
+    wrapped = memory.wrap_turn(lambda message, history: [
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"function": {"name": "cancel_reservation", "arguments": '{"reservation_id": "X"}'}}]},
+        {"role": "tool", "content": '{"ok": true}'},
+        {"role": "assistant", "content": "Done, I cancelled it."},
+    ])
+    wrapped("please cancel my flight", [])
+    transcript = memory.transcript_view("case.1")
+    assert [entry["role"] for entry in transcript["messages"]] == [
+        "user", "assistant", "tool", "assistant",
+    ]
+    assert transcript["messages"][0]["content"] == "please cancel my flight"
+    assert transcript["messages"][1]["tool_calls"][0]["name"] == "cancel_reservation"
+    assert transcript["messages"][-1]["content"] == "Done, I cancelled it."
+    assert transcript["truncated"] is False
+
+
+def test_the_transcript_accumulates_across_the_turns_of_one_episode() -> None:
+    memory = _memory(Path("/tmp/does-not-matter-6"))
+    memory.current_case = "case.1"
+    wrapped = memory.wrap_turn(lambda message, history: [{"role": "assistant", "content": "ok"}])
+    wrapped("first", [])
+    wrapped("second", [])
+    assert [entry["content"] for entry in memory.transcript_view("case.1")["messages"]
+            if entry["role"] == "user"] == ["first", "second"]
+
+
+def test_a_new_case_starts_a_new_transcript() -> None:
+    """Otherwise one episode's conversation would be shown to the updater as another's."""
+
+    memory = _memory(Path("/tmp/does-not-matter-7"))
+    memory.current_case = "case.1"
+    memory.wrap_turn(lambda message, history: [{"role": "assistant", "content": "one"}])("a", [])
+    memory.current_case = "case.2"
+    memory.wrap_turn(lambda message, history: [{"role": "assistant", "content": "two"}])("b", [])
+    assert memory.transcript_view("case.1")["messages"][-1]["content"] == "one"
+    assert memory.transcript_view("case.2")["messages"][-1]["content"] == "two"
+
+
+def test_the_transcript_is_capped_and_says_so() -> None:
+    from rsimem.memory_systems.outcome_lessons import MAX_TRANSCRIPT_MESSAGES
+
+    memory = _memory(Path("/tmp/does-not-matter-8"))
+    memory.current_case = "case.1"
+    wrapped = memory.wrap_turn(lambda message, history: [{"role": "assistant", "content": "x"}])
+    for index in range(MAX_TRANSCRIPT_MESSAGES):
+        wrapped(f"turn {index}", [])
+    view = memory.transcript_view("case.1")
+    assert view["truncated"] is True
+    assert len(view["messages"]) < view["messages_total"]
+
+
+def test_a_long_message_is_clipped_and_says_by_how_much() -> None:
+    memory = _memory(Path("/tmp/does-not-matter-9"))
+    memory.current_case = "case.1"
+    memory.wrap_turn(lambda message, history: [{"role": "assistant", "content": "y" * 5000}])("x", [])
+    entry = memory.transcript_view("case.1")["messages"][-1]
+    assert entry["content"].endswith("chars]") and len(entry["content"]) < 5000
+
+
+def test_the_transcript_reaches_the_updater_only_under_its_channel(tmp_path: Path) -> None:
+    """The channel is the switch; a run that did not declare it must not receive it."""
+
+    for channels, expected in (
+        (["terminal_outcome"], False),
+        (["terminal_outcome", "trajectory"], True),
+    ):
+        writer = FakeWriter(("A lesson.",))
+        memory = _memory(tmp_path / "+".join(channels), writer, channels=channels)
+        memory.current_case = "case.1"
+        memory.wrap_turn(
+            lambda message, history: [{"role": "assistant", "content": "I cancelled it."}]
+        )("cancel please", [])
+        memory.observe(
+            case_id="case.1", outcome=FAILURE,
+            trajectory={"tools": ["cancel_reservation"], "steps": 3, "errors": 0},
+        )
+        payload = json.loads(
+            build_prompt(writer.views[-1], limit=3, existing=()).user
+        )
+        assert ("messages" in payload.get("trajectory", {})) is expected
+
+
+def test_the_conversation_never_reaches_the_results_row() -> None:
+    """The record is a results artifact; the method may read the conversation, the file
+    anyone might share may not hold it."""
+
+    from rsimem.campaign.tau2_arm import EpisodeRecord
+
+    record = EpisodeRecord(
+        arm="a", method="m", learning=True, domain="airline", case_id="c",
+        agent_model="x", agent_endpoint="e", user_model="u", user_endpoint="e",
+        judge_model="j", reasoning_effort="low", termination="user_stop", reward=1.0,
+        db_match=True, harness_error=None, score_error=None, step_count=3, num_errors=0,
+        tool_calls=1, tools=("cancel_reservation",), messages=4, wall_seconds=1.0,
+    )
+    assert "transcript" not in json.dumps(record.to_json())
+    assert "messages" not in {key for key in record.to_json() if key != "messages"}

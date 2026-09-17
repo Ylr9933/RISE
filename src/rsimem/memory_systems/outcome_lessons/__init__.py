@@ -38,6 +38,13 @@ from .updater import (
 #: cannot see its own history, so it is the L0 end of the axis.
 DEFAULT_CHANNELS: tuple[str, ...] = ("terminal_outcome",)
 
+#: How much of an episode's conversation the ``trajectory`` channel carries.  A cap rather
+#: than the whole thing because an updater prompt that grows without bound eventually stops
+#: being a prompt; and a cap that *reports itself* rather than silently truncating, because
+#: an updater shown a partial episode must be able to tell that it is partial.
+MAX_TRANSCRIPT_MESSAGES = 40
+MAX_MESSAGE_CHARS = 1200
+
 
 @dataclass(frozen=True, slots=True)
 class InjectedMemory:
@@ -73,7 +80,14 @@ class OutcomeLessonMemory:
         self.inject_limit = int(inject_limit)
         self.lesson_limit = int(lesson_limit)
         self.injections: list[InjectedMemory] = []
-        self._pending_index: int | None = None
+        #: The conversation, per case, as the turn wrapper sees it.  It lives here rather
+        #: than on the record because the record is a results artifact and stays free of
+        #: task content: the method may read what happened, the evidence file may not.
+        self.transcripts: dict[str, list[dict[str, Any]]] = {}
+        #: Which episode the next turn belongs to.  The host sets it before wrapping; a
+        #: method used without a host still has to work, so it starts as the empty case
+        #: rather than not existing.
+        self.current_case: str = ""
 
     # -- reading side ------------------------------------------------------------------
 
@@ -104,17 +118,62 @@ class OutcomeLessonMemory:
             if block:
                 self.injections.append(
                     InjectedMemory(
-                        case_id=getattr(self, "current_case", ""),
+                        case_id=self.current_case,
                         lesson_ids=tuple(lesson.lesson_id for lesson in lessons),
                         chars=len(block),
                     )
                 )
                 history = [*history, {"role": "system", "content": block}]
-            return turn(user_message, history)
+            produced = turn(user_message, history)
+            self._record_turn(user_message, produced)
+            return produced
 
         return wrapped
 
+    def _record_turn(self, user_message: str, produced: Any) -> None:
+        """Keep this turn's exchange, so an updater can be shown what actually happened.
+
+        Captured here rather than read off the episode result because the result is a
+        results artifact: what the agent said is exactly what a lesson needs and exactly
+        what must not end up in a file anyone might share.
+        """
+
+        transcript = self.transcripts.setdefault(self.current_case, [])
+        if user_message:
+            transcript.append({"role": "user", "content": _clip(user_message)})
+        for entry in produced or ():
+            if not isinstance(entry, Mapping):
+                continue
+            role = entry.get("role")
+            if role == "assistant":
+                calls = [
+                    {
+                        "name": (call.get("function") or {}).get("name"),
+                        "arguments": _clip(str((call.get("function") or {}).get("arguments"))),
+                    }
+                    for call in (entry.get("tool_calls") or [])
+                ]
+                if entry.get("content") or calls:
+                    transcript.append(
+                        {"role": "assistant", "content": _clip(str(entry.get("content") or "")),
+                         "tool_calls": calls}
+                    )
+            elif role == "tool":
+                transcript.append({"role": "tool", "content": _clip(str(entry.get("content") or ""))})
+
     # -- writing side ------------------------------------------------------------------
+
+    def transcript_view(self, case_id: str) -> dict[str, Any]:
+        """The episode's conversation, capped, and saying whether it was capped."""
+
+        transcript = list(self.transcripts.get(case_id, ()))
+        total = len(transcript)
+        kept = transcript[-MAX_TRANSCRIPT_MESSAGES:]
+        return {
+            "messages": kept,
+            "messages_total": total,
+            "truncated": total > len(kept),
+        }
 
     def view_for(
         self,
@@ -225,6 +284,11 @@ class OutcomeLessonMemory:
 
         self._credit_previous_update(case_id=case_id, reward=outcome.get("reward"))
         existing = self.store.load()
+        if trajectory is not None and "trajectory" in self.channels:
+            # The channel's name promises the episode, not a summary of it: without the
+            # conversation an updater cannot see what the agent said wrong, which is the
+            # lesson worth writing.
+            trajectory = {**trajectory, **self.transcript_view(case_id)}
         view = self.view_for(
             case_id=case_id,
             outcome=outcome,
@@ -258,6 +322,12 @@ class OutcomeLessonMemory:
                 + "\n"
             )
         return added
+
+
+def _clip(text: str) -> str:
+    if len(text) <= MAX_MESSAGE_CHARS:
+        return text
+    return text[:MAX_MESSAGE_CHARS] + f"...[+{len(text) - MAX_MESSAGE_CHARS} chars]"
 
 
 __all__ = [
