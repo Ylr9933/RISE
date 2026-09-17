@@ -1,0 +1,221 @@
+"""The arm layer: three slots composed, and what a row must be able to answer.
+
+This is the run layer, so these tests are about its own contract rather than about tau2 or
+hermes: what a method may ask for, how a failed episode differs from a failed score, and
+what an aggregation must refuse to call a result.  Fakes stand in for all three slots --
+which is the point of the design, and the reason this file runs in milliseconds without
+either tau2 or hermes installed.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from rsimem.campaign import tau2_arm
+from rsimem.campaign.tau2_arm import (
+    BenchmarkSlot,
+    EpisodeRecord,
+    HostTurn,
+    MethodContribution,
+    no_memory_arm,
+    run_arm,
+    summarize,
+)
+
+
+@pytest.fixture(autouse=True)
+def _no_retry_backoff(monkeypatch):
+    """Prove the retry happened without spending its backoff."""
+
+    monkeypatch.setattr(tau2_arm, "SCORE_RETRY_DELAY_SECONDS", 0.0)
+
+
+# -- fakes standing in for the three slots ---------------------------------------------
+
+
+@dataclass
+class FakeTermination:
+    value: str
+
+
+@dataclass
+class FakeResult:
+    termination_reason: FakeTermination
+    harness_error: str | None = None
+    step_count: int = 3
+    num_errors: int = 0
+    messages: tuple = ("m",)
+
+
+@dataclass
+class FakeCase:
+    case_id: str
+    environment: Any = None
+    task: Any = None
+    fails: bool = False
+    scores: float = 1.0
+    scoring_raises: bool = False
+
+
+class FakeBenchmark:
+    def __init__(self, cases: list[FakeCase]) -> None:
+        self.cases = cases
+        self.scored: list[str] = []
+
+    def enumerate_cases(self, split):
+        return tuple(self.cases)
+
+    def materialize(self, case: FakeCase):
+        return case
+
+    def run(self, case, *, agent_turn, executed, max_steps, options=None):
+        assert options is not None and "user_llm" in options, "run options must arrive"
+        if case.fails:
+            raise RuntimeError("the episode blew up before producing anything")
+        agent_turn("hello", ())
+        return FakeResult(termination_reason=FakeTermination("user_stop"))
+
+    def score(self, result, case):
+        self.scored.append(case.case_id)
+        if case.scoring_raises:
+            raise RuntimeError("judge unavailable")
+        return type("Reward", (), {"reward": case.scores, "db_check": None})()
+
+
+def fake_host(seen: list[dict]):
+    def factory(environment, *, method: MethodContribution, state_dir: Path, case_id: str):
+        seen.append({"method": method, "state_dir": state_dir, "case_id": case_id})
+        return HostTurn(turn=lambda message, history: [{"role": "assistant", "content": "ok"}],
+                        executed=[object()])
+
+    return factory
+
+
+def _run(cases, *, method=None, host_seen=None, **kwargs):
+    benchmark = FakeBenchmark(cases)
+    records = run_arm(
+        arm="test",
+        benchmark=benchmark,
+        cases=cases,
+        host=fake_host(host_seen if host_seen is not None else []),
+        method=method or no_memory_arm(),
+        state_dir=Path(".scratch/does-not-matter"),
+        split="train",
+        strategy={"agent_model": "a", "user_model": "u", "judge_model": "j"},
+        max_steps=10,
+        options={"user_llm": "openai/x"},
+        **kwargs,
+    )
+    return benchmark, records
+
+
+# -- what a method may ask for ---------------------------------------------------------
+
+
+def test_no_memory_is_a_named_choice_not_an_absence() -> None:
+    assert no_memory_arm().method_id == "none"
+    assert no_memory_arm().toolsets == ()
+
+
+def test_a_contribution_carries_tools_the_environment_and_a_wrapper() -> None:
+    wrapped = MethodContribution(
+        method_id="memq", toolsets=("memory",), environment={"HERMES_HOME": "/tmp/x"},
+        wrap_turn=lambda turn: turn,
+    )
+    assert wrapped.toolsets == ("memory",)
+    assert wrapped.environment == {"HERMES_HOME": "/tmp/x"}
+    assert callable(wrapped.wrap_turn)
+
+
+@pytest.mark.parametrize("kwargs, match", [
+    ({"method_id": ""}, "non-empty string"),
+    ({"method_id": "  "}, "non-empty string"),
+    ({"method_id": 7}, "non-empty string"),
+    ({"method_id": "m", "wrap_turn": "not callable"}, "must be callable"),
+])
+def test_a_malformed_contribution_is_refused(kwargs, match) -> None:
+    with pytest.raises((TypeError, ValueError), match=match):
+        MethodContribution(**kwargs)
+
+
+def test_the_method_reaches_the_host_and_is_recorded() -> None:
+    seen: list[dict] = []
+    _, records = _run(
+        [FakeCase("case.1")],
+        method=MethodContribution(method_id="memq", toolsets=("memory",)),
+        host_seen=seen,
+    )
+    assert seen[0]["method"].method_id == "memq"
+    assert records[0].method == "memq"
+
+
+# -- what a row must answer ------------------------------------------------------------
+
+
+def test_a_row_carries_the_configuration_that_produced_it() -> None:
+    """A number whose configuration lives in a shell history is not attributable."""
+
+    _, records = _run([FakeCase("case.1")])
+    row = records[0]
+    assert (row.agent_model, row.user_model, row.judge_model) == ("a", "u", "j")
+    assert row.arm == "test" and row.domain == "train"
+    assert row.case_id == "case.1"
+    assert row.measured is True
+
+
+def test_a_failed_episode_and_a_failed_score_are_different_rows() -> None:
+    """The distinction exists because the hardest retail episodes were lost with it absent:
+    an episode that ran is real work, and a judge outage must not erase it."""
+
+    _, records = _run([FakeCase("case.bad", fails=True), FakeCase("case.unjudged", scoring_raises=True)])
+    broke, unjudged = records
+    assert broke.harness_error and "blew up" in broke.harness_error
+    assert broke.score_error is None and broke.measured is False
+    assert unjudged.harness_error is None
+    assert unjudged.score_error and "judge unavailable" in unjudged.score_error
+    # the episode's own figures survive the scoring failure
+    assert unjudged.step_count == 3 and unjudged.tool_calls == 1
+    assert unjudged.measured is False
+
+
+def test_a_case_that_raises_never_stops_the_arm() -> None:
+    _, records = _run([FakeCase("a", fails=True), FakeCase("b")])
+    assert len(records) == 2
+    assert records[1].measured is True
+
+
+# -- what an aggregation must refuse to call a result ----------------------------------
+
+
+def test_the_summary_keeps_failures_out_of_the_mean() -> None:
+    _, records = _run([
+        FakeCase("passes", scores=1.0),
+        FakeCase("fails", scores=0.0),
+        FakeCase("broke", fails=True),
+        FakeCase("unjudged", scoring_raises=True),
+    ])
+    summary = summarize("test", records)
+    assert summary.episodes == 4
+    assert summary.measured == 2
+    assert summary.harness_failures == 1
+    assert summary.unscored == 1
+    assert summary.mean_reward == pytest.approx(0.5)
+    assert summary.always_failed == ("fails",)
+
+
+def test_a_case_every_episode_fails_is_named_rather_than_averaged_away() -> None:
+    """A constant is not a reading: left in, it lowers every arm's mean equally."""
+
+    _, records = _run([FakeCase("impossible", scores=0.0), FakeCase("ok", scores=1.0)])
+    assert summarize("test", records).always_failed == ("impossible",)
+
+
+def test_an_arm_with_nothing_measured_reports_no_number() -> None:
+    _, records = _run([FakeCase("broke", fails=True)])
+    summary = summarize("test", records)
+    assert summary.mean_reward is None and summary.reward_min is None
+    assert summary.harness_failures == 1

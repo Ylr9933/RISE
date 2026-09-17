@@ -1,0 +1,346 @@
+"""One arm of a tau2 campaign: benchmark, host and method composed, and what it records.
+
+An *arm* is the triple -- one benchmark, one host, one method -- and a campaign is several
+arms compared.  They are composed here rather than inside each other, which is what lets a
+method be added without touching a host and a host be swapped without touching the
+benchmark.  The pieces cross the boundary as opaque callables:
+
+* the **benchmark** supplies its cases, runs one episode and scores it
+  (``benchmarks/tau2``, behind :class:`BenchmarkSlot`);
+* the **host** builds the agent for one episode and returns the turn callable, applying
+  whatever the method asked for (:class:`HostFactory`);
+* the **method** is a :class:`MethodContribution` -- toolsets, environment, an optional
+  turn wrapper -- and is the only one of the three that knows anything about memory.
+
+This module imports neither a host nor a method.  It is the run layer, so it *may*; being
+unable to is what makes the orthogonality checkable instead of aspirational.
+
+Two things it records deliberately.  Every episode carries the configuration that produced
+it -- models, endpoints, judge, arm -- because a number whose configuration lives in a shell
+history is a number nobody can attribute later.  And a failed *episode* stays apart from a
+failed *score*: retail's reward is judged by an LLM, and a judge outage after a completed
+episode must not read as an agent that gave up.  That distinction is not hypothetical; it
+is how the hardest three retail episodes were lost before it existed.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Mapping, Protocol, Sequence
+
+
+@dataclass(frozen=True, slots=True)
+class MethodContribution:
+    """What enabling one method means for one arm.
+
+    Data rather than behaviour wherever it can be: toolsets and environment are what a
+    memory system actually needs from a host like hermes, and keeping them declarative
+    means the host stays in charge of how they are applied.
+    """
+
+    method_id: str
+    #: Extra toolsets to enable for this arm (a memory tool, say).
+    toolsets: tuple[str, ...] = ()
+    #: Environment the host should run with -- a persistent home directory, for instance,
+    #: which is what makes memory outlive an episode.
+    environment: Mapping[str, str] = field(default_factory=dict)
+    #: Optional wrapper around the host's turn, so a method can inject before it and
+    #: observe after it without the host knowing a method exists.  Applied by the host,
+    #: which is the only side that knows the turn's shape.
+    wrap_turn: Callable[[Any], Any] | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.method_id, str) or not self.method_id.strip():
+            raise ValueError("method ID must be a non-empty string")
+        object.__setattr__(self, "toolsets", tuple(self.toolsets))
+        object.__setattr__(self, "environment", dict(self.environment))
+        if self.wrap_turn is not None and not callable(self.wrap_turn):
+            raise TypeError("wrap_turn must be callable when present")
+
+
+def no_memory_arm() -> MethodContribution:
+    """The baseline: the host's own tools and nothing else.
+
+    Named rather than left as the absence of a record, so that "no method" is a choice the
+    results file states.
+    """
+
+    return MethodContribution(method_id="none")
+
+
+@dataclass(frozen=True, slots=True)
+class HostTurn:
+    """What a host hands back for one episode: the turn, and its tool-execution log."""
+
+    turn: Callable[[str, Sequence[Mapping[str, Any]]], Sequence[Mapping[str, Any]]]
+    #: The log the benchmark reads to rebuild the trajectory.  A host that runs its own
+    #: tools must supply one; a host that lets the benchmark run them may pass ``None``.
+    executed: list[Any] | None = None
+
+
+class HostFactory(Protocol):  # pragma: no cover - structural typing only
+    def __call__(
+        self, environment: Any, *, method: MethodContribution, state_dir: Path, case_id: str
+    ) -> HostTurn: ...
+
+
+class BenchmarkSlot(Protocol):  # pragma: no cover - structural typing only
+    """The three things the run layer needs from a benchmark, and nothing else."""
+
+    def enumerate_cases(self, split: Any) -> Sequence[Any]: ...
+
+    def materialize(self, case: Any) -> Any:
+        """The live objects for one case; the result is opaque except for ``environment``."""
+
+    def run(
+        self,
+        case: Any,
+        *,
+        agent_turn: Any,
+        executed: Any,
+        max_steps: int,
+        options: Mapping[str, Any] | None = None,
+    ) -> Any:
+        """Run one materialized case and return something ``score`` accepts.
+
+        ``options`` carries run configuration the benchmark may interpret; the run layer
+        passes it through without knowing what is in it.
+        """
+
+    def score(self, result: Any, case: Any) -> Any: ...
+
+
+@dataclass(frozen=True, slots=True)
+class EpisodeRecord:
+    """One episode, content-free, with the configuration that produced it."""
+
+    arm: str
+    method: str
+    domain: str
+    case_id: str
+    agent_model: str
+    agent_endpoint: str
+    user_model: str
+    user_endpoint: str
+    judge_model: str
+    reasoning_effort: str
+    termination: str
+    reward: float | None
+    db_match: bool | None
+    #: The episode itself failed: nothing was measured.
+    harness_error: str | None
+    #: The episode ran and could not be scored: the work is real, the number is missing.
+    score_error: str | None
+    step_count: int
+    num_errors: int
+    tool_calls: int
+    messages: int
+    wall_seconds: float
+
+    @property
+    def measured(self) -> bool:
+        """Whether this row is a reading rather than a failure of the apparatus."""
+
+        return (
+            self.harness_error is None
+            and self.score_error is None
+            and self.reward is not None
+        )
+
+    def to_json(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class ArmSummary:
+    arm: str
+    method: str
+    episodes: int
+    measured: int
+    harness_failures: int
+    unscored: int
+    mean_reward: float | None
+    reward_min: float | None
+    reward_max: float | None
+    wall_minutes: float
+    #: Cases every measured episode failed.  A case no arm passes is a constant rather than
+    #: a reading: left in, it lowers every condition's mean equally and hides the
+    #: differences a campaign is looking for.
+    always_failed: tuple[str, ...] = ()
+
+    def to_json(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def run_arm(
+    *,
+    arm: str,
+    benchmark: BenchmarkSlot,
+    cases: Sequence[Any],
+    host: HostFactory,
+    method: MethodContribution,
+    state_dir: Path,
+    split: Any,
+    strategy: Mapping[str, str],
+    max_steps: int,
+    options: Mapping[str, Any] | None = None,
+    on_record: Callable[[EpisodeRecord], None] | None = None,
+) -> tuple[EpisodeRecord, ...]:
+    """Run one arm over its cases, one episode at a time."""
+
+    records: list[EpisodeRecord] = []
+    for case in cases:
+        record = run_case(
+            arm=arm,
+            benchmark=benchmark,
+            case=case,
+            host=host,
+            method=method,
+            state_dir=state_dir,
+            split=split,
+            strategy=strategy,
+            max_steps=max_steps,
+            options=options,
+        )
+        records.append(record)
+        if on_record is not None:
+            on_record(record)
+    return tuple(records)
+
+
+def run_case(
+    *,
+    arm: str,
+    benchmark: BenchmarkSlot,
+    case: Any,
+    host: HostFactory,
+    method: MethodContribution,
+    state_dir: Path,
+    split: Any,
+    strategy: Mapping[str, str],
+    max_steps: int,
+    options: Mapping[str, Any] | None = None,
+) -> EpisodeRecord:
+    """One case: run it, then score it -- and never let the second destroy the first."""
+
+    base: dict[str, Any] = {
+        "arm": arm,
+        "method": method.method_id,
+        "domain": getattr(split, "value", str(split)),
+        "case_id": str(getattr(case, "case_id", "unknown")),
+        **{
+            key: strategy.get(key, "")
+            for key in (
+                "agent_model", "agent_endpoint", "user_model", "user_endpoint",
+                "judge_model", "reasoning_effort",
+            )
+        },
+    }
+    started = time.perf_counter()
+    try:
+        materialized = benchmark.materialize(case)
+        # The host is handed the environment, never the task: the task is the answer key,
+        # and a method that could read it would not be measuring anything.
+        host_turn = host(
+            materialized.environment,
+            method=method,
+            state_dir=state_dir,
+            case_id=base["case_id"],
+        )
+        result = benchmark.run(
+            materialized,
+            agent_turn=host_turn.turn,
+            executed=host_turn.executed,
+            max_steps=max_steps,
+            options=options,
+        )
+    except Exception as error:  # the episode produced nothing to score
+        return EpisodeRecord(
+            **base, termination="harness_crash", reward=None, db_match=None,
+            harness_error=f"{type(error).__name__}: {error}", score_error=None,
+            step_count=0, num_errors=0, tool_calls=0, messages=0,
+            wall_seconds=time.perf_counter() - started,
+        )
+
+    wall = time.perf_counter() - started
+    reward_info, score_error = _score_with_retries(benchmark, result, case)
+    db = getattr(reward_info, "db_check", None) if reward_info is not None else None
+    return EpisodeRecord(
+        **base,
+        termination=getattr(
+            result.termination_reason, "value", str(result.termination_reason)
+        ),
+        reward=getattr(reward_info, "reward", None),
+        db_match=getattr(db, "db_match", None),
+        harness_error=result.harness_error,
+        score_error=score_error,
+        step_count=result.step_count,
+        num_errors=result.num_errors,
+        tool_calls=len(host_turn.executed or ()),
+        messages=len(result.messages),
+        wall_seconds=wall,
+    )
+
+
+#: Backoff between scoring attempts.  A module constant rather than a parameter so that a
+#: test can set it to zero without every caller having to thread a knob it does not care
+#: about -- and a test that sleeps twelve seconds to prove a retry happened is a test that
+#: stops being run.
+SCORE_RETRY_DELAY_SECONDS = 2.0
+
+
+def _score_with_retries(benchmark: BenchmarkSlot, result: Any, case: Any, *, attempts: int = 3):
+    """Score a finished episode, retrying because the judge is not part of the episode.
+
+    A judge outage after the agent has done the work is an apparatus failure, not a
+    measurement: retrying costs seconds, and losing the episode costs the hardest sample in
+    the set.
+    """
+
+    last: str | None = None
+    for attempt in range(attempts):
+        try:
+            return benchmark.score(result, case), None
+        except Exception as error:
+            last = f"{type(error).__name__}: {error}"
+            time.sleep(SCORE_RETRY_DELAY_SECONDS * (attempt + 1))
+    return None, last
+
+
+def summarize(arm: str, records: Sequence[EpisodeRecord]) -> ArmSummary:
+    """One arm's totals, and the cases that no measured episode passed."""
+
+    measured = [r for r in records if r.measured]
+    rewards = [r.reward for r in measured]
+    failures = [r for r in records if r.harness_error is not None]
+    unscored = [r for r in records if r.harness_error is None and r.score_error is not None]
+    return ArmSummary(
+        arm=arm,
+        method=records[0].method if records else "none",
+        episodes=len(records),
+        measured=len(measured),
+        harness_failures=len(failures),
+        unscored=len(unscored),
+        mean_reward=(sum(rewards) / len(rewards)) if rewards else None,
+        reward_min=min(rewards) if rewards else None,
+        reward_max=max(rewards) if rewards else None,
+        wall_minutes=sum(r.wall_seconds for r in records) / 60.0,
+        always_failed=tuple(sorted({r.case_id for r in measured if r.reward == 0.0})),
+    )
+
+
+__all__ = [
+    "SCORE_RETRY_DELAY_SECONDS",
+    "ArmSummary",
+    "BenchmarkSlot",
+    "EpisodeRecord",
+    "HostFactory",
+    "HostTurn",
+    "MethodContribution",
+    "no_memory_arm",
+    "run_arm",
+    "run_case",
+    "summarize",
+]

@@ -1289,3 +1289,92 @@ mean = 0.800，**有方差**（mock 是四个模型逐题一致、方差 0）
 ```
 
 **这是第一个"有分辨率"的域**：分数会动，失败有原因（DB 不匹配），且不依赖任何拿不到的组件。
+
+---
+
+## R16｜审计方：三槽正交**闭合**了 —— 臂（arm）层落地，方法接入不需要改 host
+
+用户指示：先 C（airline）后 B（retail 判官的 key），并且**不必与 τ² 已发表数字对齐**，
+"分数大致合理就行"。据此：judge 覆盖（方案 A）从"临时手段"升级为**可用选项**，
+但**仍然逐行记录**——因为"换过判官"这件事必须能从产物里看出来。
+
+### 这一轮把最后一环补上了：run 层
+
+```
+                     ┌─────────────────────────────────────────┐
+   benchmark 槽 ────► │  src/rsimem/benchmarks/tau2/            │
+   （题目+协议+打分） │    adapter.py  契约 + materialize/run/score
+                     │    episode.py  回合制/终止语义            │
+                     └─────────────────────────────────────────┘
+                                        ▲
+   run 层 ──────────► src/rsimem/campaign/tau2_arm.py
+   （组合+记录+汇总）  · MethodContribution（方法要什么：toolsets / env / wrap_turn）
+                      · run_arm / run_case（执行与打分**分离**）
+                      · EpisodeRecord（逐行带配置）/ ArmSummary（含 always_failed）
+                                        ▲
+   host 槽 ─────────► src/rsimem/hosts/hermes/hermes_tau2_host.py
+   （怎么产生一个回合） build_hermes_host 把 contribution 变成实际配置
+   method 槽 ───────► 由 run 层选：`--method none` / `--method hermes-memory` / …
+```
+
+**关键性质（都有测试钉住）**：
+
+1. **run 层不认识 host 也不认识 method**（`campaign/tau2_arm.py` 只 import 标准库）。
+   它通过三个不透明入口组合：benchmark 的 `materialize/run/score`、host 的工厂、method 的
+   `MethodContribution`（纯数据 + 一个可选包装器）。**新增一个方法 = 在 run 层加一个 contribution，
+   不改任何槽**。
+2. **host 拿到环境、拿不到题目**。case_id 是无内容的，run 层根本无法反查题目——这是设计，
+   因为"能读到答案的 method"什么都没在测。题目只存在于 benchmark 槽内部。
+3. **每个臂都有自己隔离的 hermes home**，**包括 baseline**。这一条是实测发现的：
+   baseline 原本会写进开发者真实的 `~/.hermes`，更糟的是它会**读到那里已有的记忆**——
+   于是"无记忆臂"带着别人的记忆上场，两臂差的就不只是方法了。
+4. **执行与打分分离**（R15 的教训固化成代码）：`score_error` 与 `harness_error` 分开记录，
+   打分重试 3 次，重试间隔是模块常量（测试里置 0，否则一条测试要睡 12 秒）。
+5. **汇总不把常数当读数**：`ArmSummary.always_failed` 直接点名"所有已测集都失败"的 case。
+
+### 实测（smoke，各 2 集）
+
+| arm | method | 结果 | 证据 |
+| --- | --- | --- | --- |
+| smoke | `none` | 2/2 measured，reward 1.0 | 无 `HERMES_HOME` 泄漏 |
+| mem | `hermes-memory` | 2/2 measured，reward 1.0 | home 下生成 `memories/` `sessions/` `SOUL.md`；**两个会话都注册了 `memory`/`skills_*` 工具**（baseline 没有） |
+
+方法确实生效：**同一个 case 在两臂里 agent 的行为不同**（`eebc581d`：off 用 11 次工具拿 1.0，
+mem 用 2 次拿 0.0）。**但 n=1、单 replicate，这不能说明任何因果**——只说明"臂真的产生了不同轨迹"，
+这正是要验证的东西。
+
+### 测试
+
+- 新增 `tests/campaign/test_tau2_arm.py`（13 条，**0.06 秒**，全用假件：三槽都可以被替换本身就是设计目标）；
+- 新增 `tests/hosts/test_tau2_host.py`（9 条：工具集顺序、环境恢复、变量"原本没有就恢复成没有"、
+  wrap_turn 由 host 施加、每个 episode 一个独立执行日志、用户侧凭据不许移动 agent）；
+- 零测试模块棘轮**抓到新文件并逼我补测试**（`hermes_tau2_host`），这正是它存在的意义。
+
+### 第一个真实两臂对比（airline train 0–9，agent=deepseek-flash，顾客=deepseek-v4-pro，low effort）
+
+```
+case          off              mem
+833bcb26      1.0/T (4t)       1.0/T (7t)
+9c8c0d55      1.0/T (6t)       1.0/T (6t)
+1dc47e68      1.0/T (11t)      0.0/T (2t)   ← 唯一翻转
+6e6b240f      1.0/T (9t)       1.0/T (9t)
+f9f94169      1.0/T (6t)       1.0/T (5t)
+27379c85      0.0/F (12t)      0.0/T (14t)  ← 两臂都失败
+ddee1a40      1.0/T (8t)       1.0/T (8t)
+81c0e76a      1.0/T (16t)      1.0/T (11t)
+4638bc11      1.0/T (7t)       1.0/T (7t)
+62766986      1.0/T (5t)       1.0/T (5t)
+
+off: measured=10/10  harness=0  unscored=0  mean=0.900  17.0 min
+mem: measured=10/10  harness=0  unscored=0  mean=0.800  17.1 min
+```
+
+**这不构成结论，也不该被当结论用**：n=10、**单 replicate**、两臂各差一题。
+它证明的是**仪器现在能出干净的读数**——两臂都是 10/10 有效、0 器械故障、0 未评分，
+逐 case 可比、耗时可比。要判断"记忆有没有用"，先得知道**这台仪器的噪声底**，那需要 replicate。
+
+**下一步（我建议的顺序）**：
+1. **测噪声底**：同一臂（先 `off`）跑 3 个 replicate，看同 case 的分数翻转率——
+   这直接给出"多大的差异才算差异"（τ² 自己的 pass^k 也是为此存在）。
+2. 噪声底可接受后，再上**跨迭代的 L 轴**实验（同一方法、产物因反馈变好），
+   那才是我们真正要讲的"信息必要性"。

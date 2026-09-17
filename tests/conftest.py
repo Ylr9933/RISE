@@ -14,6 +14,8 @@ for path in (REPOSITORY_ROOT / "src", REPOSITORY_ROOT / "experiments", REPOSITOR
 
 for relative in (
     ".",
+    "benchmarks",
+    "campaign",
     "core",
     "components/extraction",
     "components/persistence",

@@ -53,6 +53,7 @@ def build_hermes_tau2_agent(
     api_key: str | None = None,
     model: str = "gpt-5.6-terra",
     toolset_name: str = DEFAULT_TOOLSET,
+    toolsets: Sequence[str] | None = None,
     system_prompt: str | None = None,
     max_iterations: int = 40,
     quiet_mode: bool = True,
@@ -60,9 +61,10 @@ def build_hermes_tau2_agent(
 ) -> Any:
     """Register the domain tools and build the hermes agent that will use them.
 
-    ``enabled_toolsets`` is the only toolset, which is both what makes the run clean and
-    how the no-memory arm is expressed: a memory system adds its own toolset to this list
-    (or wraps the turn), and nothing else about the host changes.
+    ``toolsets`` defaults to the benchmark's toolset alone, which is how the no-memory arm
+    is expressed; a memory method adds its own to the list (or wraps the turn), and nothing
+    else about the host changes.  The benchmark's toolset is always first and never
+    optional -- an agent that cannot call the domain's tools is not running the task.
 
     hermes' tool registry is global, so the forwarders for a domain are overwritten by the
     next call to this function: one episode per process at a time, or a per-agent registry.
@@ -80,7 +82,7 @@ def build_hermes_tau2_agent(
         base_url=base_url,
         api_key=api_key,
         model=model,
-        enabled_toolsets=[toolset_name],
+        enabled_toolsets=list(dict.fromkeys((toolset_name, *(toolsets or ())))),
         ephemeral_system_prompt=system_prompt
         if system_prompt is not None
         else tau2_agent_system_prompt(environment),

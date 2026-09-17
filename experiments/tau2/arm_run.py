@@ -1,0 +1,201 @@
+"""Run one arm over one tau2 split, with the three slots composed at the run layer.
+
+    TAU2_ROOT=benchmarks/tau2-bench PYTHONPATH=src \\
+    TAU2_AGENT_LLM=deepseek-flash TAU2_AGENT_BASE_URL=https://api.deepseek.com \\
+    TAU2_AGENT_API_KEY=... TAU2_USER_LLM=openai/gpt-5.6-terra \\
+    TAU2_USER_BASE_URL=https://kuaipao.ai/v1 TAU2_USER_API_KEY=... \\
+    .scratch/w10/.venv/bin/python experiments/tau2/arm_run.py \\
+        --domain airline --split train --tasks 0-9 --arm off --method none --out <jsonl>
+
+The arm decides the method, never the host or the benchmark: ``--method none`` is the
+baseline, ``--method hermes-memory`` turns on hermes' own memory toolsets over a home that
+outlives the episode, and anything else is a new contribution here rather than an edit to
+either slot.
+
+``--judge`` overrides tau2's NL-assertion judge, which matters for retail: its reward is
+judged by ``gpt-4.1-2025-04-14``, which none of our endpoints serves, so a retail arm
+cannot be scored without either an endpoint that has it or this override.  An override is
+printed loudly and recorded on every row, because it changes what the reward means.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+sys.path.insert(0, "src")
+
+from rsimem.benchmarks.tau2.adapter import Tau2BenchmarkAdapter  # noqa: E402
+from rsimem.campaign.tau2_arm import (  # noqa: E402
+    no_memory_arm,
+    run_arm,
+    summarize,
+)
+from rsimem.run_contract import BenchmarkSplit  # noqa: E402
+
+AGENT_MODEL = os.environ.get("TAU2_AGENT_LLM", "deepseek-flash")
+AGENT_BASE_URL = os.environ.get("TAU2_AGENT_BASE_URL") or os.environ.get("OPENAI_BASE_URL")
+AGENT_API_KEY = os.environ.get("TAU2_AGENT_API_KEY") or os.environ.get("OPENAI_API_KEY")
+USER_MODEL = os.environ.get("TAU2_USER_LLM", "openai/gpt-5.6-terra")
+USER_BASE_URL = os.environ.get("TAU2_USER_BASE_URL") or os.environ.get("OPENAI_BASE_URL")
+USER_API_KEY = os.environ.get("TAU2_USER_API_KEY") or os.environ.get("OPENAI_API_KEY")
+REASONING_EFFORT = os.environ.get("TAU2_REASONING", "low")
+JUDGE_OVERRIDE = os.environ.get("TAU2_JUDGE_LLM") or None
+
+try:
+    from tau2.config import DEFAULT_LLM_NL_ASSERTIONS as TAU2_JUDGE_MODEL
+except Exception:  # tau2 lives in its own venv
+    TAU2_JUDGE_MODEL = "unavailable"
+
+
+def apply_judge_override() -> str:
+    """Point tau2's NL-assertion judge elsewhere, loudly, or leave it alone.
+
+    The evaluator imports the constant at module import time and takes no model argument,
+    so both bindings have to be replaced; there is no supported parameter.
+    """
+
+    if JUDGE_OVERRIDE is None:
+        return TAU2_JUDGE_MODEL
+    import tau2.config as tau2_config
+    import tau2.evaluator.evaluator_nl_assertions as nl_assertions
+
+    tau2_config.DEFAULT_LLM_NL_ASSERTIONS = JUDGE_OVERRIDE
+    nl_assertions.DEFAULT_LLM_NL_ASSERTIONS = JUDGE_OVERRIDE
+    print(
+        f"\n*** judge override: NL assertions scored by {JUDGE_OVERRIDE!r} instead of "
+        f"tau2's {TAU2_JUDGE_MODEL!r}.\n"
+        "*** Rewards stay comparable between the arms of this run and are NOT comparable\n"
+        "*** to published tau2 numbers, which use tau2's own judge.\n",
+        flush=True,
+    )
+    return JUDGE_OVERRIDE
+
+
+def parse_tasks(spec: str, total: int) -> list[int]:
+    if "-" in spec:
+        start, end = spec.split("-", 1)
+        indices = list(range(int(start), int(end) + 1))
+    else:
+        indices = [int(part) for part in spec.split(",") if part.strip()]
+    for index in indices:
+        if not 0 <= index < total:
+            raise SystemExit(f"task index {index} is outside 0..{total - 1}")
+    return indices
+
+
+def build_method(name: str, state_dir: Path):
+    """The one place an arm's method is chosen -- by the run layer, not by a slot."""
+
+    if name == "none":
+        return no_memory_arm()
+    if name == "hermes-memory":
+        from rsimem.hosts.hermes.hermes_tau2_host import memory_contribution
+
+        return memory_contribution()
+    raise SystemExit(f"unknown method {name!r}; add it to build_method in the run layer")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--domain", default="airline")
+    parser.add_argument("--split", default="train", choices=[s.value for s in BenchmarkSplit] + ["base"])
+    parser.add_argument("--arm", default="off")
+    parser.add_argument("--method", default="none")
+    parser.add_argument("--tasks", default="0-9")
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--state-dir", default=None)
+    parser.add_argument("--max-steps", type=int, default=60)
+    parser.add_argument("--max-iterations", type=int, default=20)
+    args = parser.parse_args()
+
+    from rsimem.hosts.hermes.hermes_tau2_host import build_hermes_host
+
+    judge = apply_judge_override()
+    root = Path(os.environ.get("TAU2_ROOT", "benchmarks/tau2-bench"))
+    adapter = Tau2BenchmarkAdapter(root, args.domain, max_turns=args.max_steps)
+
+    # ``base`` is not a contract role; a run that wants it must say so through train.
+    split = BenchmarkSplit(args.split) if args.split != "base" else BenchmarkSplit.TRAIN
+    all_cases = adapter.enumerate_cases(split)
+    indices = parse_tasks(args.tasks, len(all_cases))
+    cases = [all_cases[index] for index in indices]
+
+    state_dir = Path(args.state_dir or f".scratch/arms/{args.arm}")
+    state_dir.mkdir(parents=True, exist_ok=True)
+    method = build_method(args.method, state_dir)
+
+    strategy = {
+        "agent_model": AGENT_MODEL,
+        "agent_endpoint": AGENT_BASE_URL or "default",
+        "user_model": USER_MODEL,
+        "user_endpoint": USER_BASE_URL or "default",
+        "judge_model": judge,
+        "reasoning_effort": REASONING_EFFORT,
+        # Interpreted by the benchmark, opaque to the run layer.
+        "user_llm": USER_MODEL,
+    }
+    host = build_hermes_host(
+        base_url=AGENT_BASE_URL,
+        api_key=AGENT_API_KEY,
+        model=AGENT_MODEL,
+        max_iterations=args.max_iterations,
+        reasoning_config={"effort": REASONING_EFFORT},
+        user_base_url=USER_BASE_URL,
+        user_api_key=USER_API_KEY,
+    )
+
+    print(
+        f"arm={args.arm} method={method.method_id} domain={args.domain} split={split.value}\n"
+        f"  agent={AGENT_MODEL} @ {AGENT_BASE_URL}\n"
+        f"  user ={USER_MODEL} @ {USER_BASE_URL}\n"
+        f"  judge={judge}{' (OVERRIDDEN)' if JUDGE_OVERRIDE else ''}   "
+        f"cases={len(cases)}   state={state_dir}",
+        flush=True,
+    )
+
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    handle = out.open("w", encoding="utf-8")
+
+    def record_and_report(record) -> None:
+        handle.write(json.dumps(record.to_json(), ensure_ascii=True) + "\n")
+        handle.flush()
+        flag = "ok" if record.measured else "FAILED"
+        print(
+            f"[{record.case_id.split('.')[-1][:8]}] {record.termination:<14} "
+            f"reward={record.reward} db={record.db_match} tools={record.tool_calls:>2} "
+            f"{record.wall_seconds:>6.1f}s {flag}"
+            + (f"  {record.harness_error or record.score_error}" if not record.measured else ""),
+            flush=True,
+        )
+
+    try:
+        records = run_arm(
+            arm=args.arm,
+            benchmark=adapter,
+            cases=cases,
+            host=host,
+            method=method,
+            state_dir=state_dir,
+            split=split,
+            strategy=strategy,
+            max_steps=args.max_steps,
+            options={"user_llm": USER_MODEL, "user_llm_args": {"temperature": 0.0}},
+            on_record=record_and_report,
+        )
+    finally:
+        handle.close()
+
+    summary = summarize(args.arm, records)
+    print(f"\n{json.dumps(summary.to_json(), indent=2)}")
+    print(f"records = {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

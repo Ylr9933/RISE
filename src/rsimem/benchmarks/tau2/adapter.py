@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
@@ -53,6 +54,20 @@ _TAU2_SPLIT_FOR_ROLE = {
 
 class Tau2AdapterError(ValueError):
     """The adapter cannot answer without inventing something."""
+
+
+@dataclass(frozen=True, slots=True)
+class Tau2Case:
+    """One case, materialized: the host sees the environment, never the task.
+
+    The task is what a method could read the answer from, so it stays on this side of the
+    boundary; the environment is what the host's tools must call.
+    """
+
+    request: Any
+    environment: Any
+    task: Any
+    user_constructor: Any
 
 
 def _digest(*parts: str) -> str:
@@ -227,6 +242,103 @@ class Tau2BenchmarkAdapter:
             event,
         )
 
+    # -- what the run layer drives, without it knowing tau2 exists ----------------------
+
+    def materialize(self, request: BenchmarkTaskRequest) -> "Tau2Case":
+        """The live objects for one case, with the task kept on this side.
+
+        The case-to-task mapping stays here.  A case ID is content-free by design, so the
+        run layer cannot look the task up -- and should not be able to, since holding the
+        task is how a method or a host could read the answer.  The host is handed the
+        environment (it has to call the tools) and never the task.
+        """
+
+        from tau2.registry import registry as tau2_registry
+        from tau2.user.user_simulator import UserSimulator
+
+        task_id = self._task_id_for(request)
+        task = next(
+            (t for t in tau2_registry.get_tasks_loader(self.domain)(None)
+             if str(t.id) == task_id),
+            None,
+        )
+        if task is None:
+            raise Tau2AdapterError(f"task {task_id!r} is not in domain {self.domain!r}")
+        environment = tau2_registry.get_env_constructor(self.domain)()
+        return Tau2Case(
+            request=request,
+            environment=environment,
+            task=task,
+            user_constructor=UserSimulator,
+        )
+
+    def _task_id_for(self, request: BenchmarkTaskRequest) -> str:
+        """The task behind one case, resolved by re-enumerating *that* case's split.
+
+        Per split rather than across all of them: a domain need not back every contract
+        role, and asking for the roles it does not back would refuse a case that is
+        perfectly valid in the role it claims.
+        """
+
+        for task_id, case in zip(
+            self.task_ids_for(request.split), self.enumerate_cases(request.split)
+        ):
+            if case.case_id == request.case_id:
+                return task_id
+        raise Tau2AdapterError("benchmark case is not registered in this domain")
+
+    def run(
+        self,
+        case: "Tau2Case",
+        *,
+        agent_turn: Callable[..., Any],
+        executed: Any = None,
+        max_steps: int = 100,
+        options: Mapping[str, Any] | None = None,
+    ):
+        """Run one materialized case through tau2's own protocol.
+
+        ``options`` is how the run layer hands over configuration this adapter interprets
+        -- the customer model, for one -- without the run layer having to know that tau2
+        has such a thing.
+        """
+
+        from .episode import run_episode
+
+        settings = dict(options or {})
+        user_llm = settings.get("user_llm")
+        user_llm_args = settings.get("user_llm_args")
+        user = case.user_constructor(
+            llm=user_llm or _default_user_llm(),
+            instructions=case.task.user_scenario,
+            tools=_user_tools(case.environment, case.task),
+            llm_args=dict(user_llm_args or {"temperature": 0.0}),
+        )
+        return run_episode(
+            domain=self.domain,
+            task=case.task,
+            environment=case.environment,
+            user_simulator=user,
+            agent_turn=agent_turn,
+            executed=executed,
+            max_steps=max_steps,
+        )
+
+    def score(self, result: Any, request: BenchmarkTaskRequest):
+        """tau2's own evaluation of one finished episode."""
+
+        from tau2.evaluator.evaluator import EvaluationType, evaluate_simulation
+
+        return evaluate_simulation(
+            simulation=result.to_simulation_run(
+                simulation_id=f"tau2-{request.case_id}"
+            ),
+            task=self.materialize(request).task,
+            evaluation_type=EvaluationType.ALL,
+            solo_mode=False,
+            domain=self.domain,
+        )
+
     def evaluate_final(self, request: BenchmarkTaskRequest) -> FinalEvaluationRecord:
         self._known(request)
         if self._final_score_digest_provider is None:
@@ -239,6 +351,26 @@ class Tau2BenchmarkAdapter:
             metric_id="tau2.official_task_metric.v1",
             score_digest=self._final_score_digest_provider(request),
         )
+
+
+def _default_user_llm() -> str:
+    """tau2's own default customer model, read from tau2 rather than guessed."""
+
+    try:
+        from tau2.config import DEFAULT_LLM_USER
+
+        return f"openai/{DEFAULT_LLM_USER}"
+    except Exception:
+        return "openai/gpt-4.1-2025-04-14"
+
+
+def _user_tools(environment: Any, task: Any):
+    """The customer's tools, or ``None`` -- retail and airline raise rather than empty."""
+
+    try:
+        return environment.get_user_tools(include=task.user_tools) or None
+    except Exception:
+        return None
 
 
 def score_digest(reward: float, *, passed: bool | None = None) -> str:
@@ -255,4 +387,4 @@ def score_digest(reward: float, *, passed: bool | None = None) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-__all__ = ["Tau2AdapterError", "Tau2BenchmarkAdapter", "score_digest"]
+__all__ = ["Tau2AdapterError", "Tau2BenchmarkAdapter", "Tau2Case", "score_digest"]
