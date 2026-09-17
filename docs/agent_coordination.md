@@ -857,3 +857,86 @@ manifest 会记录 `code_revision`，聚合对它**fail-closed**。而审计方�
 主工作区的改动**不影响**其 campaign。**但严禁改 `experiments/adamem/*`。**
 
 **验收（第 4 步）**：5 组测试，硬条件是「**无 policy 时逐字等于现状**」与「**`request_digest` 不变**」。
+
+---
+
+## R10｜审计方：τ²-Bench 接入 —— ② 运行闭环已跑通（spike 0b 完成）
+
+**状态**：✅ 端到端跑通，**与 tau2 原生参照逐项对齐**。
+
+### 做了什么
+
+把 τ² 从一个「外部 harness」改成我们三槽架构里的 **benchmark 槽**，hermes 当 **host**：
+
+| 文件 | 角色 |
+| --- | --- |
+| `src/rsimem/hosts/hermes/hermes_tau2_toolset.py` | hermes × tau2 工具口（已有，本轮加**执行日志**） |
+| `src/rsimem/hosts/hermes/hermes_tau2_loop.py` | **新**：一集的回合制（谁在什么时候说话、何时结束） |
+| `src/rsimem/hosts/hermes/hermes_tau2_agent.py` | **新**：把一个 hermes `AIAgent` 绑成 loop 的 `agent_turn` |
+| `tests/hosts/test_tau2_loop.py` | **新**：22 个不依赖 tau2/hermes 的单测（假件注入） |
+| `experiments/tau2/spike_episode_offline.py` | **新**：无模型的整条流水线（验证录制 + 真实评分） |
+| `experiments/tau2/spike_hermes_episode.py` | **新**：hermes 真跑一集（Option B 全链路） |
+
+三个测试文件都在 `PAIR_GLUE` 白名单里登记（架构测试因此仍然全绿）。
+
+### 为什么是「我们驱动 loop」
+
+τ² 的 `Orchestrator` 假设 agent **每回合只返回一条消息**、由 orchestrator 去执行工具调用；
+而 hermes 的 `run_conversation` 是**自己内部跑完整个工具循环**才返回。两者拼在一起会把同一个
+工具调用执行两次 —— 第二次会再把数据库改一遍，而且记进轨迹的 tool 结果无法被 evaluator 的
+replay 复现（`EnvironmentEvaluator` 不读活的数据库，它**从轨迹重建**环境，再和 gold 比 hash）。
+所以 loop 由我们驱动，hermes 的执行日志就是轨迹的真值来源。
+
+### 判定标准（硬门槛）：`evaluate_simulation` 只认两个终止原因
+
+`AGENT_STOP` / `USER_STOP` 之外一律 **reward 0.0**（含 `MAX_STEPS`、`TOO_MANY_ERRORS`）。
+也就是说：**终止语义错一点，不会报错，只会得到一个看起来很合理的 0 分**。所以：
+
+- 工具调用/结果的 id 必须配对（replay 靠它对齐）；
+- `ToolMessage.error` 必须真实（它喂 `max_errors` 预算）——这个标志在 hermes 的 transcript 里
+  **看不到**（hermes 的 registry 把异常吞成 `{"error": ...}` 字符串），只能由工具口在执行时记录；
+- host 侧失败（provider 429、迭代预算耗尽、回合没录全）不能混进分数：`EpisodeResult.harness_error`
+  单独记录，终止原因按 `AGENT_ERROR`，**聚合时可以据此剔除，而不是把它平均进某个条件的能力**。
+
+### 实测结果（cheap key `kuaipao.ai/v1` + `gpt-5.6-terra`，2026-09-17）
+
+**A. 无模型流水线**（`spike_episode_offline.py`，mock/`create_task_1`）：
+
+```
+termination = user_stop   reward = 1.0   db_match = True   harness_error = None
+```
+
+**B. hermes 真跑一集**（`spike_hermes_episode.py`，同一任务）：
+
+```
+[0] AssistantMessage  'Hi! How can I help you today?'      <- tau2 的固定开场白
+[1] UserMessage       'I need to create a task called "Important Meeting" for user_1.'
+[2] AssistantMessage  calls=['get_users']                  <- hermes 自己决定先查
+[3] ToolMessage       '[{"user_id": "user_1", ...}]'
+[4] AssistantMessage  calls=['create_task']
+[5] ToolMessage       '{"task_id": "task_2", "title": "Important Meeting", ...}'
+[6] AssistantMessage  '{"message":"Created task ... for user_1 ...","task_id":"task_2"}'
+[7] UserMessage       '###STOP###'
+
+termination = user_stop   reward = 1.0   db_match = True   harness_error = None
+```
+
+对照 `spike_native_reference.py`（tau2 自己的 orchestrator + 自己的 LLMAgent，同一任务）：
+**8 条消息、`USER_STOP`、reward 1.0、`db_match=True`** —— 逐项一致。（第 [6] 条回复是 JSON，
+是 tau2 自己的 agent instruction 里 “Always make sure you generate valid JSON only” 造成的，
+说明我们用的是 tau2 原文 prompt 而非改写。）
+
+### 两个已知限制（写在这里，避免以后当成 bug）
+
+1. **hermes 的工具注册表是全局的**：`register_tau2_toolset` 按工具名覆盖 forwarder，
+   所以**一个进程同一时刻只能跑一集**（或需要 per-agent registry）。campaign 若要多进程并行，
+   每集一个进程即可。
+2. **每个 hermes 回合 ≈ 1–3 分钟**（cheap key，low effort）。mock 这一集从 14:33:35 到 14:34:34
+   ≈ 1 分钟，其中 2 次工具调用。
+
+### 下一步（按与主线约定的顺序，② 已完 → 立刻 ①）
+
+**① host → method 注入重构**：把「这一臂用哪个记忆系统」的决定从 host 内部搬到 run 层。
+现在 host 里还有 2 处方法接线（`hermes_integration.py:122` 的 `build_hermes_native_registry`、
+`hermes_past_bridge.py:153/471` 的 `static_writeback` + `adamem`），把它们移出去后，
+`HOST_METHOD_WIRING` 上限从 2 降到 0，新增 MemQ / Recuris 就不再需要改 host。

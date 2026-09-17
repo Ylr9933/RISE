@@ -29,6 +29,7 @@ those are the parts that must match tau2's own semantics exactly (a wrong
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
 #: The toolset name hermes sees.  A custom toolset is created under this name so a run
@@ -39,6 +40,53 @@ DEFAULT_TOOLSET = "tau2_domain"
 
 class Tau2ToolPortError(RuntimeError):
     """The port cannot be built, or a tool call cannot be forwarded."""
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCallShape:
+    """The four attributes tau2's ``Environment.get_response`` reads.
+
+    Deliberately local rather than tau2's ``ToolCall``: this glue talks to an
+    environment, and importing the benchmark's data model only to call one method would
+    make the port depend on tau2's types.  ``get_response`` reads ``name``,
+    ``requestor``, ``arguments`` and ``id`` and type-checks none of them, which the
+    port's integration spike re-verifies against a real environment.
+    """
+
+    name: str
+    arguments: Mapping[str, Any] = field(default_factory=dict)
+    requestor: str = "assistant"
+    id: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutedCall:
+    """One tool call hermes made, with the result tau2's environment gave back.
+
+    The transcript alone cannot reconstruct this.  hermes' registry turns an exception
+    into an ``{"error": ...}`` *string* inside an ordinary tool result, so the
+    ``ToolMessage.error`` flag tau2 uses for its error budget is invisible there; and a
+    call that never reached the environment at all looks exactly like one that did.  The
+    run loop records tau2's own ``ToolMessage`` objects here as they are produced, so the
+    scored trajectory carries what actually happened to the benchmark's database.
+    """
+
+    tool_call: ToolCallShape
+    response: Any
+
+    def matches(self, call: Any) -> bool:
+        """Whether ``call`` is this execution, matched positionally within one turn.
+
+        hermes' registry handler never sees the model's call id, so the recorded side has
+        none; the name is the invariant that catches a dropped or duplicated execution
+        shifting every later pairing by one.
+        """
+
+        if self.tool_call.name != getattr(call, "name", None):
+            return False
+        mine = getattr(self.tool_call, "id", "")
+        theirs = getattr(call, "id", "")
+        return not (mine and theirs) or mine == theirs
 
 
 class _Tool(Protocol):  # pragma: no cover - structural typing only
@@ -78,18 +126,45 @@ def _function_schema(tool: _Tool) -> dict[str, Any]:
     }
 
 
-def forward_tool_call(environment: _Environment, name: str, arguments: Mapping[str, Any]) -> str:
+def declared_parameters(function_schema: Mapping[str, Any]) -> frozenset[str]:
+    """The parameter names a tool declares, from its extracted *function* schema.
+
+    Takes the inner ``{"name", "description", "parameters"}`` dict (what hermes
+    registers), not the ``parameters`` object on its own.  An absent or malformed
+    ``parameters`` yields the empty set, which drops every argument rather than
+    forwarding something tau2 would reject.
+    """
+
+    parameters = function_schema.get("parameters")
+    if not isinstance(parameters, Mapping):
+        return frozenset()
+    properties = parameters.get("properties")
+    if not isinstance(properties, Mapping):
+        return frozenset()
+    return frozenset(str(key) for key in properties)
+
+
+def forward_tool_call(
+    environment: _Environment,
+    name: str,
+    arguments: Mapping[str, Any],
+    *,
+    executed: list[ExecutedCall] | None = None,
+) -> str:
     """Execute one tool call in tau2's environment and return what hermes should see.
 
     ``ToolMessage.content`` is ``str | None``; an empty result is reported as an explicit
     ``null`` payload rather than an empty string, so a model cannot mistake "the tool
     returned nothing" for "the tool said nothing happened".
+
+    The call is appended to ``executed`` after the environment answers, so the log records
+    exactly what the benchmark's database saw -- never a call that is still in flight.
     """
 
-    from tau2.data_model.message import ToolCall  # imported lazily: tau2 is optional
-
-    call = ToolCall(id="", name=name, arguments=dict(arguments), requestor="assistant")
+    call = ToolCallShape(name=name, arguments=dict(arguments))
     response = environment.get_response(call)
+    if executed is not None:
+        executed.append(ExecutedCall(tool_call=call, response=response))
     content = getattr(response, "content", None)
     if content is None:
         return json.dumps({"result": None}, ensure_ascii=True)
@@ -101,12 +176,18 @@ def register_tau2_toolset(
     *,
     toolset_name: str = DEFAULT_TOOLSET,
     description: str | None = None,
+    executed: list[ExecutedCall] | None = None,
 ) -> tuple[str, ...]:
     """Register every tool the environment exposes into hermes, and return their names.
 
     Registering is idempotent by name: re-running it for a second task of the same
     domain overwrites the forwarder with one bound to the new environment, which is what
     a per-episode environment requires.
+
+    ``executed``, when given, is the episode's execution log: every call the model's
+    arguments actually reach the environment through is appended to it, in call order.
+    The run loop reads it back to build tau2's trajectory -- see
+    :class:`ExecutedCall` for why the transcript is not enough.
     """
 
     from tools.registry import registry  # hermes owns this registry
@@ -124,7 +205,9 @@ def register_tau2_toolset(
             name=name,
             toolset=toolset_name,
             schema=schema,
-            handler=_forwarder(environment, name),
+            handler=_forwarder(
+                environment, name, declared_parameters(schema), executed=executed
+            ),
             description=schema["description"],
         )
         names.append(name)
@@ -139,28 +222,43 @@ def register_tau2_toolset(
     return tuple(names)
 
 
-def _forwarder(environment: _Environment, name: str) -> Callable[..., str]:
+def _forwarder(
+    environment: _Environment,
+    name: str,
+    allowed: frozenset[str],
+    *,
+    executed: list[ExecutedCall] | None = None,
+) -> Callable[..., str]:
     """A hermes handler: ``handler(args, **kwargs)`` is the registry's calling shape.
 
-    Getting this wrong is quiet rather than loud -- the registry catches every handler
-    exception and returns it as a ``{"error": ...}`` tool *result*, so the model simply
-    sees a failed tool -- which is why the shape is stated here and asserted in tests.
+    Getting the shape wrong is quiet rather than loud -- the registry catches every
+    handler exception and returns it as a ``{"error": ...}`` tool *result*, so the model
+    simply sees a failed tool -- which is why the shape is stated here and asserted in
+    tests.  The same silence is why arguments are filtered: hermes passes its own
+    bookkeeping kwargs (``task_id`` and friends) alongside the model's arguments, and
+    tau2's toolkit rejects an unexpected keyword outright, so a create_task would fail
+    with ``got an unexpected keyword argument 'task_id'`` and look like a benchmark bug.
+    Only the parameters the tool's own schema declares are forwarded.
+
+    The call is appended to ``executed`` *after* the environment answers, so a partially
+    logged call is impossible: what the log holds is exactly what the database saw.
     """
 
     def call(args: Mapping[str, Any] | None = None, **kwargs: Any) -> str:
-        arguments: dict[str, Any] = {}
+        merged: dict[str, Any] = {}
         if isinstance(args, Mapping):
-            arguments.update(args)
+            merged.update(args)
         elif args is not None:
             raise Tau2ToolPortError(
                 f"tool {name!r} arguments must be a mapping, got {type(args).__name__}"
             )
-        # hermes may pass its own bookkeeping keys; only the model's arguments belong
-        # to the benchmark tool.
-        arguments.update(
+        merged.update(
             {key: value for key, value in kwargs.items() if not key.startswith("__")}
         )
-        return forward_tool_call(environment, name, arguments)
+        call_shape = {
+            key: value for key, value in merged.items() if key in allowed
+        }
+        return forward_tool_call(environment, name, call_shape, executed=executed)
 
     call.__name__ = f"tau2_{name}"
     return call
@@ -168,7 +266,10 @@ def _forwarder(environment: _Environment, name: str) -> Callable[..., str]:
 
 __all__ = [
     "DEFAULT_TOOLSET",
+    "ExecutedCall",
     "Tau2ToolPortError",
+    "ToolCallShape",
+    "declared_parameters",
     "forward_tool_call",
     "register_tau2_toolset",
 ]

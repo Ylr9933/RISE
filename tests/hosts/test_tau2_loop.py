@@ -1,0 +1,569 @@
+"""The hermes x tau2 episode loop: message conversion, turn-taking, and termination.
+
+Everything here runs without tau2 and without hermes.  The loop takes its environment,
+user simulator, message factory and agent turn as injections precisely so it can be
+pinned this way: those four are where a tau2-version difference would show up, and the
+part that is ours -- which message goes where, and why the episode ends -- is the part a
+wrong answer scores as zero instead of failing loudly.
+
+``evaluate_simulation`` returns 0.0 for every termination reason except ``AGENT_STOP``
+and ``USER_STOP``, so an off-by-one in the budget or a missed stop token does not produce
+an error: it produces a plausible low score.  That is what most of these tests are for.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Mapping, Sequence
+
+import pytest
+
+from rsimem.hosts.hermes.hermes_tau2_loop import (
+    AGENT_STOP_TOKEN,
+    EpisodeResult,
+    Tau2LoopError,
+    hermes_turn_to_tau2,
+    run_episode,
+    tau2_history_to_hermes,
+)
+from rsimem.hosts.hermes.hermes_tau2_toolset import ExecutedCall, ToolCallShape
+
+
+# -- the fake tau2 data model ----------------------------------------------------------
+
+
+@dataclass
+class FakeToolCall:
+    id: str
+    name: str
+    arguments: Mapping[str, Any]
+    requestor: str = "assistant"
+
+
+@dataclass
+class FakeMessage:
+    role: str
+    content: str | None = None
+    tool_calls: list[Any] = field(default_factory=list)
+    id: str = ""
+    requestor: str = ""
+    error: bool = False
+    timestamp: str | None = None
+    turn_idx: int | None = None
+
+    def validate(self) -> None:
+        if not self.content and not self.tool_calls:
+            raise ValueError(f"{self.role} message has neither content nor tool calls")
+
+
+@dataclass(frozen=True)
+class FakeMultiToolMessage:
+    role: str
+    tool_messages: list[FakeMessage]
+
+
+class FakeFactory:
+    def assistant(self, *, content, tool_calls=None):
+        return FakeMessage(role="assistant", content=content, tool_calls=list(tool_calls or []))
+
+    def tool(self, *, id, content, requestor, error):
+        return FakeMessage(role="tool", content=content, id=id, requestor=requestor, error=error)
+
+    def tool_call(self, *, id, name, arguments):
+        return FakeToolCall(id=id, name=name, arguments=arguments)
+
+    def tool_results(self, results):
+        if len(results) == 1:
+            return results[0]
+        return FakeMultiToolMessage(role="tool", tool_messages=list(results))
+
+
+@dataclass(frozen=True)
+class FakeTerminations:
+    """Stands in for ``tau2.data_model.simulation.TerminationReason``."""
+
+    AGENT_STOP: str = "agent_stop"
+    USER_STOP: str = "user_stop"
+    MAX_STEPS: str = "max_steps"
+    TOO_MANY_ERRORS: str = "too_many_errors"
+    TIMEOUT: str = "timeout"
+    AGENT_ERROR: str = "agent_error"
+    USER_ERROR: str = "user_error"
+
+
+class FakeEnvironment:
+    def __init__(self, responses: Mapping[str, Any] | None = None) -> None:
+        self.responses = dict(responses or {})
+        self.states: list[dict[str, Any]] = []
+        self.calls: list[FakeToolCall] = []
+
+    def set_state(self, *, initialization_data, initialization_actions, message_history):
+        self.states.append(
+            {
+                "initialization_data": initialization_data,
+                "initialization_actions": initialization_actions,
+                "message_history": list(message_history),
+            }
+        )
+
+    def get_response(self, call: Any) -> FakeMessage:
+        self.calls.append(call)
+        answer = self.responses.get(call.name, {"ok": True})
+        if isinstance(answer, FakeMessage):
+            return answer
+        return FakeMessage(role="tool", content=str(answer), id=call.id, requestor="assistant")
+
+
+class FakeUser:
+    """A scripted user: replies are consumed in order, then it stops."""
+
+    def __init__(self, replies: Sequence[str]) -> None:
+        self.replies = list(replies)
+        self.sent: list[str] = []
+        self.stopped: list[Any] = []
+        self.histories: list[list[Any]] = []
+
+    def get_init_state(self, message_history=()):
+        self.histories.append(list(message_history))
+        return {"seen": []}
+
+    def generate_next_message(self, message, state):
+        self.sent.append(getattr(message, "content", None) or "")
+        text = self.replies.pop(0) if self.replies else AGENT_STOP_TOKEN
+        return FakeMessage(role="user", content=text), state
+
+    def is_stop(self, message) -> bool:
+        return AGENT_STOP_TOKEN in (message.content or "")
+
+    def stop(self, message=None, state=None) -> None:
+        self.stopped.append(message)
+
+
+@dataclass
+class FakeTask:
+    id: str = "task-1"
+    initial_state: Any = None
+
+
+def _turn(*assistant_and_tool_entries: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [dict(entry) for entry in assistant_and_tool_entries]
+
+
+def _tool_call_entry(name: str, arguments: Mapping[str, Any], *, id: str = "call-1") -> dict:
+    import json
+
+    return {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {"id": id, "function": {"name": name, "arguments": json.dumps(arguments)}}
+        ],
+    }
+
+
+def _plain_assistant(text: str) -> dict:
+    return {"role": "assistant", "content": text}
+
+
+# -- conversion ------------------------------------------------------------------------
+
+
+def test_a_hermes_tool_call_becomes_a_tau2_call_with_its_id_intact() -> None:
+    """The id is what pairs a call with its result in tau2's evaluator replay."""
+
+    produced = hermes_turn_to_tau2(
+        _turn(_tool_call_entry("create_task", {"title": "x"}, id="call-7")),
+        factory=FakeFactory(),
+        executed=[
+            ExecutedCall(
+                tool_call=ToolCallShape(name="create_task", arguments={"title": "x"}),
+                response=FakeMessage(role="tool", content='{"task_id": "1"}', id="call-7"),
+            )
+        ],
+    )
+    assert [m.role for m in produced] == ["assistant", "tool"]
+    assert produced[0].tool_calls[0].name == "create_task"
+    assert produced[0].tool_calls[0].arguments == {"title": "x"}
+    assert produced[1].id == "call-7"
+    assert produced[1].content == '{"task_id": "1"}'
+    assert produced[1].error is False
+
+
+def test_the_recorded_tool_result_keeps_tau2s_error_flag() -> None:
+    """hermes' transcript shows an error as ordinary text; the flag comes from tau2."""
+
+    produced = hermes_turn_to_tau2(
+        _turn(_tool_call_entry("get_user", {"user_id": "nobody"})),
+        factory=FakeFactory(),
+        executed=[
+            ExecutedCall(
+                tool_call=ToolCallShape(name="get_user", arguments={"user_id": "nobody"}),
+                response=FakeMessage(
+                    role="tool", content="Error: user not found", error=True
+                ),
+            )
+        ],
+    )
+    assert produced[1].error is True
+
+
+def test_a_call_hermes_rejected_is_recorded_as_an_errored_tool_message() -> None:
+    """The call never reached tau2, so there is no execution -- but tau2's replay skips
+    unknown tools and must still see the call, and its error budget must still count it."""
+
+    produced = hermes_turn_to_tau2(
+        _turn(_tool_call_entry("no_such_tool", {})),
+        factory=FakeFactory(),
+        executed=[],
+    )
+    assert produced[0].tool_calls[0].name == "no_such_tool"
+    assert produced[1].error is True
+    assert "not executed" in produced[1].content
+
+
+def test_an_execution_missing_from_the_transcript_refuses_the_turn() -> None:
+    """A call that hit the database but is absent from the transcript would make the
+    replay score a database the agent never saw, so the turn is refused instead."""
+
+    with pytest.raises(Tau2LoopError, match="never appeared in the hermes transcript"):
+        hermes_turn_to_tau2(
+            _turn(_plain_assistant("done")),
+            factory=FakeFactory(),
+            executed=[
+                ExecutedCall(
+                    tool_call=ToolCallShape(name="create_task", arguments={}),
+                    response=FakeMessage(role="tool", content="{}"),
+                )
+            ],
+        )
+
+
+def test_a_turns_tool_results_are_matched_in_order_not_by_argument() -> None:
+    """Two identical calls in one turn are two executions; pairing is positional."""
+
+    produced = hermes_turn_to_tau2(
+        _turn(
+            _tool_call_entry("create_task", {"title": "x"}, id="a"),
+            _tool_call_entry("create_task", {"title": "x"}, id="b"),
+        ),
+        factory=FakeFactory(),
+        executed=[
+            ExecutedCall(
+                tool_call=ToolCallShape(name="create_task", arguments={"title": "x"}),
+                response=FakeMessage(role="tool", content="first"),
+            ),
+            ExecutedCall(
+                tool_call=ToolCallShape(name="create_task", arguments={"title": "x"}),
+                response=FakeMessage(role="tool", content="second"),
+            ),
+        ],
+    )
+    assert [m.content for m in produced if m.role == "tool"] == ["first", "second"]
+
+
+def test_malformed_tool_arguments_refuse_the_turn() -> None:
+    with pytest.raises(Tau2LoopError, match="not valid JSON"):
+        hermes_turn_to_tau2(
+            _turn(
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [
+                        {"id": "c1", "function": {"name": "create_task", "arguments": "{oops"}}
+                    ],
+                }
+            ),
+            factory=FakeFactory(),
+            executed=[],
+        )
+
+
+def test_hermes_bookkeeping_messages_never_reach_the_trajectory() -> None:
+    """hers injects nudges and synthetic prefixes; tau2's replay would not know them."""
+
+    produced = hermes_turn_to_tau2(
+        [{"role": "system", "content": "nudge"}, {"role": "user", "content": "prefix"}] + _turn(_plain_assistant("hi")),
+        factory=FakeFactory(),
+        executed=[],
+    )
+    assert [m.role for m in produced] == ["assistant"]
+
+
+def test_history_conversion_preserves_the_call_and_result_ids() -> None:
+    """hermes matches a result to its call by id, so a lost id orphans the result."""
+
+    call = FakeMessage(
+        role="assistant",
+        content=None,
+        tool_calls=[FakeToolCall(id="call-3", name="get_user", arguments={"user_id": "u1"})],
+    )
+    result = FakeMessage(role="tool", content="{}", id="call-3", requestor="assistant")
+    history = tau2_history_to_hermes([FakeMessage(role="user", content="hi"), call, result])
+    assert history[0] == {"role": "user", "content": "hi"}
+    assert history[1]["tool_calls"][0]["id"] == "call-3"
+    assert history[1]["tool_calls"][0]["call_id"] == "call-3"
+    assert history[2] == {"role": "tool", "tool_call_id": "call-3", "content": "{}"}
+
+
+# -- the episode -----------------------------------------------------------------------
+
+
+def _run(agent_turn, user_replies=("I need help",), **kwargs) -> EpisodeResult:
+    environment = FakeEnvironment()
+    return run_episode(
+        domain="mock",
+        task=FakeTask(),
+        environment=environment,
+        user_simulator=FakeUser(user_replies),
+        agent_turn=agent_turn,
+        factory=FakeFactory(),
+        terminations=FakeTerminations(),
+        **kwargs,
+    )
+
+
+def test_one_hermes_turn_becomes_tool_calls_plus_results_plus_a_reply() -> None:
+    """The shape tau2's evaluator replays: call, result, call, result, ... then text."""
+
+    executed: list[ExecutedCall] = []
+
+    def agent_turn(user_message, history):
+        assert user_message == "I need a new task"
+        executed.append(
+            ExecutedCall(
+                tool_call=ToolCallShape(name="create_task", arguments={"title": "x"}),
+                response=FakeMessage(role="tool", content='{"task_id": "1"}'),
+            )
+        )
+        return _turn(
+            _tool_call_entry("create_task", {"title": "x"}, id="call-1"),
+            {"role": "tool", "tool_call_id": "call-1", "content": '{"task_id": "1"}'},
+            _plain_assistant("Created it. Anything else?"),
+        )
+
+    result = _run(
+        agent_turn,
+        user_replies=("I need a new task", "Thank you. ###STOP###"),
+        executed=executed,
+    )
+    assert [m.role for m in result.messages] == [
+        "assistant",  # tau2's canned greeting
+        "user",
+        "assistant",  # the tool call
+        "tool",  # its result
+        "assistant",  # the reply hermes ended the turn with
+        "user",  # the stop
+    ]
+    assert result.termination_reason == "user_stop"
+    assert result.harness_error is None
+    assert result.num_errors == 0
+    assert [m.id for m in result.messages if m.role == "tool"] == ["call-1"]
+
+
+def test_timestamps_are_strictly_increasing_so_the_recorded_order_is_the_scored_order() -> None:
+    """tau2 sorts the trajectory by timestamp before scoring it."""
+
+    def agent_turn(user_message, history):
+        return _turn(_plain_assistant("hello"))
+
+    result = _run(agent_turn, user_replies=("hi", f"{AGENT_STOP_TOKEN}"))
+    stamps = [m.timestamp for m in result.messages]
+    assert stamps == sorted(stamps)
+    assert len(set(stamps)) == len(stamps)
+
+
+def test_the_agent_stop_token_ends_the_episode_as_agent_stop() -> None:
+    def agent_turn(user_message, history):
+        return _turn(_plain_assistant(f"All done. {AGENT_STOP_TOKEN}"))
+
+    result = _run(agent_turn)
+    assert result.termination_reason == "agent_stop"
+
+
+def test_a_user_stop_is_not_an_agent_error() -> None:
+    """tau2 scores only the two stop reasons; anything else is 0.0 regardless of DB state."""
+
+    def agent_turn(user_message, history):
+        return _turn(_plain_assistant("here you go"))
+
+    result = _run(agent_turn, user_replies=("###STOP###",))
+    assert result.termination_reason == "user_stop"
+
+
+def test_the_step_budget_ends_the_episode_as_max_steps() -> None:
+    def agent_turn(user_message, history):
+        return _turn(_plain_assistant("still working"))
+
+    result = _run(agent_turn, user_replies=("a", "b", "c"), max_steps=2)
+    assert result.termination_reason == "max_steps"
+
+
+def test_errored_tool_results_are_counted_towards_the_error_budget() -> None:
+    """The budget is what stops an agent that hallucinates tool names forever."""
+
+    executed: list[ExecutedCall] = []
+
+    def agent_turn(user_message, history):
+        executed.append(
+            ExecutedCall(
+                tool_call=ToolCallShape(name="get_user", arguments={"user_id": "nobody"}),
+                response=FakeMessage(role="tool", content="Error: not found", error=True),
+            )
+        )
+        return _turn(
+            _tool_call_entry("get_user", {"user_id": "nobody"}, id="c"),
+            _plain_assistant("Sorry, I could not find that user."),
+        )
+
+    result = _run(agent_turn, user_replies=("a", "b", "c", "d"), max_errors=2)
+    assert result.termination_reason == "too_many_errors"
+    assert result.num_errors == 2
+
+
+def test_a_turn_that_cannot_be_recorded_is_a_harness_error_not_a_silent_zero() -> None:
+    """An unrecordable turn is indistinguishable from a bad agent once tau2 scores it,
+    which is why the episode carries the reason itself."""
+
+    def agent_turn(user_message, history):
+        raise RuntimeError("HTTP 429 from the provider")
+
+    result = _run(agent_turn)
+    assert result.termination_reason == "agent_error"
+    assert "429" in result.harness_error
+    assert result.num_errors == 0
+
+
+def test_an_execution_the_transcript_omits_is_also_a_harness_error() -> None:
+    executed: list[ExecutedCall] = []
+
+    def agent_turn(user_message, history):
+        executed.append(
+            ExecutedCall(
+                tool_call=ToolCallShape(name="create_task", arguments={}),
+                response=FakeMessage(role="tool", content="{}"),
+            )
+        )
+        return _turn(_plain_assistant("done"))
+
+    result = _run(agent_turn, executed=executed)
+    assert result.termination_reason == "agent_error"
+    assert "never appeared in the hermes transcript" in result.harness_error
+
+
+def test_the_environment_is_initialized_from_the_task_before_the_first_turn() -> None:
+    """The evaluator replays from the task's initial state; a live environment that was
+    never initialized would still score, but every tool result would be wrong."""
+
+    environment = FakeEnvironment()
+    task = FakeTask(initial_state=type("S", (), {"initialization_data": {"x": 1}, "initialization_actions": None, "message_history": None})())
+    run_episode(
+        domain="mock",
+        task=task,
+        environment=environment,
+        user_simulator=FakeUser((AGENT_STOP_TOKEN,)),
+        agent_turn=lambda user_message, history: _turn(_plain_assistant("hi")),
+        factory=FakeFactory(),
+        terminations=FakeTerminations(),
+    )
+    assert environment.states[0]["initialization_data"] == {"x": 1}
+
+
+def test_the_user_simulator_never_sees_the_agents_tool_chatter() -> None:
+    """tau2's user history drops assistant tool calls; a user that saw them would react
+    to the agent's plumbing instead of to the conversation."""
+
+    def agent_turn(user_message, history):
+        assert [entry["role"] for entry in history] == ["assistant", "user"]
+        return _turn(_plain_assistant("all set"))
+
+    _run(agent_turn, user_replies=("do it", AGENT_STOP_TOKEN))
+
+
+# -- the hermes binding ----------------------------------------------------------------
+
+
+class FakeAgent:
+    """Stands in for ``AIAgent``: only ``run_conversation``'s return shape matters here."""
+
+    def __init__(self, result) -> None:
+        self.result = result
+        self.calls: list[tuple[str, list]] = []
+
+    def run_conversation(self, user_message, conversation_history=None):
+        self.calls.append((user_message, list(conversation_history or [])))
+        return self.result
+
+
+def _hermes_result(messages, **overrides):
+    result = {"messages": messages, "completed": True, "api_calls": 1, "final_response": "ok"}
+    result.update(overrides)
+    return result
+
+
+def test_the_turn_returns_only_what_hermes_added_and_never_its_own_nudges() -> None:
+    """``run_conversation`` echoes the history it was given plus the user message, so the
+    slice has to skip both -- and hermes' synthetic entries are not benchmark messages."""
+
+    from rsimem.hosts.hermes.hermes_tau2_agent import hermes_agent_turn
+
+    history = [{"role": "assistant", "content": "Hi! How can I help you today?"}]
+    agent = FakeAgent(
+        _hermes_result(
+            history
+            + [
+                {"role": "user", "content": "create a task"},
+                {"role": "system", "content": "memory nudge"},
+                {"role": "assistant", "content": "working on it"},
+                {"role": "user", "content": "recall prefix"},
+                {"role": "tool", "tool_call_id": "c1", "content": "{}"},
+            ]
+        )
+    )
+    produced = hermes_agent_turn(agent)("create a task", history)
+    assert [entry["role"] for entry in produced] == ["assistant", "tool"]
+    assert produced[0]["content"] == "working on it"
+    assert agent.calls == [("create a task", history)]
+
+
+def test_a_turn_that_did_not_complete_is_a_loop_error_not_a_short_transcript() -> None:
+    """A provider failure must not be scored as an agent that gave up."""
+
+    from rsimem.hosts.hermes.hermes_tau2_agent import hermes_agent_turn
+
+    agent = FakeAgent(_hermes_result([], completed=False, error="HTTP 429"))
+    with pytest.raises(Tau2LoopError, match="HTTP 429"):
+        hermes_agent_turn(agent)("hello", [])
+
+
+def test_an_interrupted_turn_is_a_loop_error_too() -> None:
+    from rsimem.hosts.hermes.hermes_tau2_agent import hermes_agent_turn
+
+    agent = FakeAgent(_hermes_result([], interrupted=True))
+    with pytest.raises(Tau2LoopError, match="interrupted"):
+        hermes_agent_turn(agent)("hello", [])
+
+
+def test_a_turn_that_ends_on_a_tool_result_is_recorded_as_a_harness_failure() -> None:
+    """An exhausted iteration budget leaves hermes mid-loop; the user cannot reply to a
+    tool result, and tau2's evaluator would replay a conversation that never happened."""
+
+    def agent_turn(user_message, history):
+        return _turn(
+            _tool_call_entry("create_task", {"title": "x"}, id="c1"),
+            {"role": "tool", "tool_call_id": "c1", "content": "{}"},
+        )
+
+    executed: list[ExecutedCall] = []
+
+    def recording_turn(user_message, history):
+        executed.append(
+            ExecutedCall(
+                tool_call=ToolCallShape(name="create_task", arguments={"title": "x"}),
+                response=FakeMessage(role="tool", content="{}"),
+            )
+        )
+        return agent_turn(user_message, history)
+
+    result = _run(recording_turn, executed=executed)
+    assert result.termination_reason == "agent_error"
+    assert "instead of a reply" in result.harness_error
