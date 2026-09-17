@@ -199,6 +199,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--domain", default="airline")
     parser.add_argument(
+        "--task-ids",
+        default=None,
+        help="measure exactly these task IDs (comma separated), e.g. the tasks a headroom "
+             "check found hard.  Takes the place of --selection",
+    )
+    parser.add_argument(
         "--selection",
         default=None,
         help="a frozen task selection written by another campaign (JSON with 'train' and "
@@ -237,8 +243,19 @@ def main() -> int:
 
     judge = apply_judge_override()
     root = Path(os.environ.get("TAU2_ROOT", "benchmarks/tau2-bench"))
+    if args.task_ids and args.selection:
+        raise SystemExit("--task-ids and --selection are two ways to choose the same thing")
     selection = None
     selection_digest = None
+    if args.task_ids:
+        from rsimem.benchmarks.tau2.adapter import Tau2BenchmarkAdapter as _Adapter
+
+        ids = tuple(part.strip() for part in args.task_ids.split(",") if part.strip())
+        if not ids:
+            raise SystemExit("--task-ids needs at least one ID")
+        # Resolved as an explicit selection for the phase being run, so the case list is
+        # exactly what was asked for rather than a subset of some file's roles.
+        selection = {BenchmarkSplit(split): ids}
     if args.selection:
         from rsimem.benchmarks.tau2.adapter import load_selection
 
@@ -289,6 +306,8 @@ def main() -> int:
 
     if selection_digest:
         print(f"  selection={args.selection} sha256={selection_digest[:12]} (not tau2's split)")
+    if args.task_ids:
+        print(f"  task-ids={args.task_ids} (explicit, not a split)")
     print(
         f"arm={args.arm} method={method.method_id} domain={args.domain} split={split.value}\n"
         f"  agent={AGENT_MODEL} @ {AGENT_BASE_URL}\n"
@@ -335,11 +354,15 @@ def main() -> int:
             "user": {"model": USER_MODEL, "endpoint": USER_BASE_URL},
             "updater": {"model": UPDATER_MODEL, "reasoning": UPDATER_REASONING},
             "judge": {"model": judge, "overridden": bool(JUDGE_OVERRIDE)},
-            "selection": {
-                "file": args.selection,
-                "sha256": selection_digest,
-                "note": "borrowed task selection, not tau2's own split",
-            } if selection_digest else None,
+            "selection": (
+                {
+                    "file": args.selection,
+                    "sha256": selection_digest,
+                    "note": "borrowed task selection, not tau2's own split",
+                }
+                if selection_digest
+                else ({"task_ids": args.task_ids, "note": "explicit task list"} if args.task_ids else None)
+            ),
             "max_steps": args.max_steps,
             "state_dir": str(state_dir),
         },
