@@ -149,11 +149,18 @@ def test_a_model_invented_argument_is_dropped_too() -> None:
     assert environment.calls[0].arguments == {"user_id": "u1", "title": "t"}
 
 
-def test_positional_args_and_kwargs_merge_with_kwargs_winning() -> None:
+def test_the_models_argument_wins_over_a_keyword_of_the_same_name() -> None:
+    """This assertion used to be the other way round, and that was the bug.
+
+    hermes calls handlers as ``handler(args, task_id=<session uuid>, ...)``: the keyword
+    is host context, ``args`` is the model's tool input.  Letting the keyword win meant any
+    tau2 tool declaring ``task_id`` silently received a session UUID instead.
+    """
+
     environment = _Environment([_Tool("create_task", _PARAMETERS)])
     handler = _forwarder(environment, "create_task", declared_parameters(_FUNCTION_SCHEMA))
     handler({"user_id": "from-args", "title": "t"}, user_id="from-kwargs")
-    assert environment.calls[0].arguments["user_id"] == "from-kwargs"
+    assert environment.calls[0].arguments["user_id"] == "from-args"
 
 
 def test_a_non_mapping_positional_argument_is_refused() -> None:
@@ -176,3 +183,50 @@ def test_an_optional_parameter_the_schema_declares_is_kept() -> None:
     handler = _forwarder(environment, "create_task", declared_parameters(schema))
     handler({"user_id": "u1", "description": None})
     assert environment.calls[0].arguments == {"user_id": "u1", "description": None}
+
+
+def test_host_bookkeeping_never_overrides_the_models_own_argument() -> None:
+    """hermes passes ``task_id`` (its session UUID) as a handler keyword.
+
+    A tau2 tool may declare a parameter with that same name -- mock's
+    ``update_task_status(task_id=...)`` does -- and letting the keyword win replaced the
+    model's ``"task_2"`` with a session UUID.  The benchmark then answered "Task <uuid>
+    not found" and the agent looked incompetent for a bug in the port.
+    """
+
+    parameters = {
+        "type": "object",
+        "properties": {"task_id": {"type": "string"}, "status": {"type": "string"}},
+        "required": ["task_id", "status"],
+    }
+    schema = {"name": "update_task_status", "description": "Update.", "parameters": parameters}
+    environment = _Environment([_Tool("update_task_status", parameters)])
+    handler = _forwarder(environment, "update_task_status", declared_parameters(schema))
+
+    handler(
+        {"task_id": "task_2", "status": "completed"},
+        task_id="9f1c-session-uuid",
+        user_task="something",
+        honcho_manager=object(),
+        honcho_session_key="key",
+    )
+    assert environment.calls[0].arguments == {"task_id": "task_2", "status": "completed"}
+
+
+def test_an_argument_the_model_omits_is_not_invented_from_host_context() -> None:
+    """Only the model's arguments are forwarded, so a missing one stays missing.
+
+    Filling ``task_id`` from hermes' session UUID would send a value the benchmark cannot
+    resolve, which reads as a hallucinated id rather than as an omission.
+    """
+
+    parameters = {
+        "type": "object",
+        "properties": {"task_id": {"type": "string"}, "status": {"type": "string"}},
+    }
+    schema = {"name": "update_task_status", "description": "Update.", "parameters": parameters}
+    environment = _Environment([_Tool("update_task_status", parameters)])
+    handler = _forwarder(environment, "update_task_status", declared_parameters(schema))
+
+    handler({"status": "completed"}, task_id="9f1c-session-uuid")
+    assert environment.calls[0].arguments == {"status": "completed"}

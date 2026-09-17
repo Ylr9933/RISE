@@ -245,20 +245,28 @@ def _forwarder(
     """
 
     def call(args: Mapping[str, Any] | None = None, **kwargs: Any) -> str:
-        merged: dict[str, Any] = {}
-        if isinstance(args, Mapping):
-            merged.update(args)
-        elif args is not None:
+        if args is None:
+            supplied: Mapping[str, Any] = {}
+        elif isinstance(args, Mapping):
+            supplied = args
+        else:
             raise Tau2ToolPortError(
                 f"tool {name!r} arguments must be a mapping, got {type(args).__name__}"
             )
-        merged.update(
-            {key: value for key, value in kwargs.items() if not key.startswith("__")}
+        # Only the model's own arguments, and only the ones this tool declares.  hermes
+        # passes its bookkeeping as *keyword* arguments -- ``task_id`` is its session UUID,
+        # plus ``user_task`` and two honcho handles -- and a tau2 tool is free to declare a
+        # parameter with the same name.  ``update_task_status(task_id=...)`` is exactly
+        # that case: letting the keyword win replaced the model's ``"task_2"`` with a
+        # session UUID, so the benchmark answered "Task <uuid> not found" and a perfectly
+        # reasonable agent looked incompetent.  The model's arguments are authoritative;
+        # host context never reaches a benchmark tool.
+        return forward_tool_call(
+            environment,
+            name,
+            {key: value for key, value in supplied.items() if key in allowed},
+            executed=executed,
         )
-        call_shape = {
-            key: value for key, value in merged.items() if key in allowed
-        }
-        return forward_tool_call(environment, name, call_shape, executed=executed)
 
     call.__name__ = f"tau2_{name}"
     return call

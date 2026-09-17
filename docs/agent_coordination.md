@@ -1006,3 +1006,71 @@ MemorySystemBinding(system_id, registry_factory, policy_binder=None)
 
 **零**。主线从冻结 worktree 跑，本次改动只落在主工作区；且 `HermesExperimentConfig` 的构造点
 已全部更新（测试 + past-bench adapter）。**仍然禁止改 `experiments/adamem/*`。**
+
+---
+
+## R12｜审计方：τ² pilot 暴露的**工具口真 bug**（已修），以及外部审计 8 条的核实结论
+
+### ⚠️ 最重要的一条：hermes 的 `task_id` 会**覆盖模型自己传的参数**
+
+**症状**：mock 第 4 题（`update_task_with_message_history`）在 `evaluate_simulation` 里直接
+`ValueError` 崩掉——**录进轨迹的 tool 调用无法被 replay 复现**：
+
+```
+录制:  update_task_status(task_id="task_2")  -> Error: Task 397c7a37-… not found
+replay: update_task_status(task_id="task_2") -> {"status": "completed"}   ← 不一致
+```
+
+**根因**（逐层查证，最后 dump hermes 原始 transcript 才定案）：
+hermes 调 handler 的形状是 `handler(args, **kwargs)`，而 `model_tools.py:416-430` 传的 kwargs 里有
+**`task_id` = 它自己的会话 UUID**（还有 `user_task` / `honcho_manager` / `honcho_session_key`）。
+而 `update_task_status` 的 schema **恰好也声明了 `task_id`**。我的 forwarder 当时写的是"kwargs 覆盖 args"：
+
+```python
+merged.update(args); merged.update(kwargs)   # ← kwargs 赢
+```
+
+于是模型传的 `"task_2"` 被静默换成会话 UUID，benchmark 回答 "Task \<uuid\> not found"，
+**agent 看起来像个笨蛋，实际是端口 bug**。而且不只是模拟题：retail/airline 里凡是有 `task_id`
+这类参数的 tool 全中。
+
+**修法**：**只转发模型自己的参数**（并按 schema 过滤），host 上下文永不进入 benchmark tool。
+参数名撞车时 args 赢；模型没传的参数就保持"没传"，**不用 host 的值去补**
+（补一个 benchmark 解析不了的 UUID，读起来像"模型幻觉了一个 id"）。
+
+**证据（修前 → 修后，同一题）**：
+```
+修复前: 6/10 集 harness 失败（其中 4 集直接崩在 evaluator）
+修复后: 同一批题（terra）任务 1/2/3/4 全部 reward=1.0 db=True；task 3 从 agent_error 变 user_stop
+```
+回归测试：`tests/hosts/test_tau2_tool_port.py` 新增两条（模型参数赢、缺参数不被 host 补）；
+并把一条**断言反了**的旧测试（"kwargs 赢"）改成正确方向——那条测试正是这个 bug 曾经被"钉死为正确"的地方。
+
+### 顺带修掉的另外两个我自己引入的 bug（同一次排查中发现）
+
+1. **有 message_history 的题目被多塞了一句开场白**。τ² 的 `Orchestrator.initialize` 只在
+   **任务没有历史**时才注入 `DEFAULT_FIRST_AGENT_MESSAGE`；有历史时它接着历史走、由 user 先说话。
+   我无条件追加，等于把"模型从没见过的一轮"插进录制轨迹中间——而 evaluator 正是从这条轨迹重建数据库的。
+   实测影响面：mock 10 题里 2 题有历史（retail 114 / airline 50 全无），两题都以 assistant 回复结尾。
+   现在：无历史才注入；历史不以"agent 回复"结尾（例如以 tool 结果结尾、需要 agent 先说话）**直接 fail-closed**，
+   因为那种开局这个 loop 没有建模。
+2. **回合失败时，已经打到 benchmark 上的 tool 调用被丢出轨迹**。provider 报错、迭代预算耗尽时，
+   hermes 可能已经改过数据库，但轨迹里没有——replay 就会描述另一个世界。现在失败路径会把这些
+   `(call, result)` 从执行日志**补录**进轨迹（id 是合成的，因为 hermes 的 registry 看不到模型的 call id；
+   evaluator 只需要"每个 call 配到自己的 result"）。
+
+### 网关实测（回答"要不要换模型/为什么一直卡"）
+
+| key | 位置 | 实测 |
+| --- | --- | --- |
+| 便宜 key | `api_key.md:9` | **不可用**：100s 超时、空响应体；pilot 首题 277s 后 rate-limit 失败 |
+| 稳定 key | `api_key.md:13` | **可用**：`gpt-5.6-terra` 2.1s、`gpt-5.5` 1.8s（同一句话探针） |
+| 最贵 key | `api_key.md:17` | 可用但更慢（6.9s） |
+
+**换到 line 13 之后，单集从 277s 失败 → 15–47s 正常**。
+
+**关于 "deepseek v4.1 flash"**：三个 key（都是 `kuaipao.ai/v1`）与主线在用的 tu-zi
+（`coding.tu-zi.com`，37 个模型）**都没有任何 DeepSeek 模型**（`/v1/models` 实测）。
+所以第二个模型只能用现有可用的：`gpt-5.5`（实测 1.8s，最快）或 `gpt-5.6-sol`。
+模型名本来就只是一个开关（`TAU2_AGENT_LLM`），driver 现在**把模型与 reasoning 档写进每一行结果**，
+方便两模型对照。**如果你有 DeepSeek 的 key/endpoint，直接给我，接上就是一个参数。**

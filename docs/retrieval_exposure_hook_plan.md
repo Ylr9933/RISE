@@ -509,3 +509,38 @@ raise ValueError("thin component is observation-only; policy update is fail-clos
 
 **为什么这一轮不顺手做掉**：第 2 条的单位选择会改证据语义，第 4 条若做错会直接打破 step 4 的硬条件；
 半做会产出"看起来统一、实际两套单位"的更坏状态。已把它作为下一步并写明三个待决点。
+
+---
+
+## ✅ 第 16 轮：开关接上了正式入口（此前只有测试能拧）
+
+**问题（由外部审计指出，已核实为真）**：策略机制、五个站点、证据链全都做好了，
+但 `set_selection_policies` / `use_selection_policies` **在 `src/` 里一次都没被调用过**
+（`grep` 只有定义处；26 处调用全在 `tests/`）。也就是说：**任何一次正式 run 跑的都是恒等策略**，
+"检索/曝光可被策略更新"这句话当时只是**能力描述**，不是运行事实。
+后果不是数字错，而是——若此刻去做「N 条通道 → 分数」的消融表，表里的差异**不可能**来自策略，
+因为策略压根没生效。
+
+**这一轮做了什么**：
+
+1. **配置可声明**：`SelectionPolicies.from_payload({"retrieval": {...}, "exposure": {...}})`。
+   **未知字段一律拒绝**（`top_k_episodic_typo` 不会静默退化成恒等——那等于把"全量曝光"标成"已收窄"）。
+   任一半可省略；全缺 = 恒等。
+2. **run 层接线**：past-bench 的 `rsimem.selection_policy` 配置块 → `HermesPastBenchBridge(selection_policies=...)`。
+   即"哪个配置用哪套策略"由 run 层决定，和 `MemorySystemBinding` 同一条原则。
+3. **bridge 生命周期内生效**：构造时 `set_selection_policies(...)`，`close()` 时 `reset_selection_policies()`。
+   进程级全局是既定设计（五个站点之一是**agent 自己调的鸭子类型方法**，没有我们的调用者可以穿透参数），
+   而"一个 bridge = 一个配置的一次会话"正是这个设计成立的前提。**close 必须还原**：
+   否则同一进程里的第二次 run 会继承上一次的收窄，把"没声明策略"记成"收窄过"。
+4. **证据本来就有**：曝光侧的 `policy_version` / `max_artifacts` / `max_chars` 早已进入
+   `ExposurePolicyConfig` 与 decision，检索侧的 `limit` 进入 retrieval 事件——所以**声明了什么、实际收窄到多少，
+   在产物里可查**，不需要新增证据面。
+
+**验收**：`tests/hosts/test_selection_policy_activation.py`（**12 passed**）——
+payload 往返、缺省即恒等、5 种畸形 payload 全部拒绝、**声明后站点真的变窄**（检索 limit 5→2；曝光 3 条→1 条）、
+**无声明时逐字不变**、`close()` 后回到恒等、bridge 上可读到本次声明的 payload。
+
+**仍然没做的（说清楚，避免误解）**：
+- 这套只在 **past 路径**上接通；**τ² 路径还没有任何记忆注入点**，所以 τ² 上暂时谈不上检索/曝光策略。
+- `fusion_weights`、`render_order`、`top_k_semantic` 三个字段**可解析但尚无可消费的站点**（`render_order`
+  的用途是给**全局**字符预算提供跨源顺序，见 `_exposed_indices` 的 docstring）。

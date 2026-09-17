@@ -1,7 +1,18 @@
 # RSIMem Capability Ledger And Defect List
 
-Status: `current working ledger; no production code changed by this audit`
-Date: `2026-09-15`
+Status: `superseded ledger; the claim below was wrong and is corrected here`
+Date: `2026-09-15` (status line corrected 2026-09-17)
+
+> **Correction.** This header used to read *"no production code changed by this
+> audit"*. The commit that introduced it (`beb2f6c`, 2026-09-15) deleted, in the same
+> change: **50 files under `experiments/` (15,526 lines)**, **59 test files (18,283
+> lines)**, 18 files under `src/rsimem/` (123 lines, mostly re-export stubs) and 22
+> lines of `pyproject.toml`. Measured with
+> `git show --numstat beb2f6c | awk '$1=="0" && $2>0'`. The line is kept in the
+> history above rather than silently rewritten because it is the reason this note
+> exists: a document that describes an audit must not also assert what the audit did
+> not touch. What survives of the ledger is the defect list below, which is still
+> readable; the claim about scope is not.
 Scope: `src/rsimem/`, `experiments/`, `benchmarks/past-bench/`, `tests/`
 
 This document replaced an earlier deletion-oriented audit. The owner clarified

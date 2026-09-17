@@ -53,6 +53,12 @@ class EpisodeRecord:
 
     arm: str
     domain: str
+    #: Which model and effort produced this row.  Recorded per line rather than only in the
+    #: summary: a two-model study concatenates arms, and a number whose model is not on the
+    #: same line as the number is a number nobody can attribute later.
+    agent_model: str
+    user_model: str
+    reasoning_effort: str
     task_id: str
     termination: str
     reward: float | None
@@ -133,6 +139,9 @@ def run_one(domain: str, task_index: int, arm: str, *, max_steps: int, max_itera
     return EpisodeRecord(
         arm=arm,
         domain=domain,
+        agent_model=AGENT_LLM,
+        user_model=USER_LLM,
+        reasoning_effort=REASONING_EFFORT,
         task_id=str(task.id),
         termination=result.termination_reason.value,
         reward=reward_info.reward,
@@ -179,6 +188,9 @@ def main() -> int:
                 record = EpisodeRecord(
                     arm=args.arm,
                     domain=args.domain,
+                    agent_model=AGENT_LLM,
+                    user_model=USER_LLM,
+                    reasoning_effort=REASONING_EFFORT,
                     task_id=f"index-{index}",
                     termination="harness_crash",
                     reward=None,

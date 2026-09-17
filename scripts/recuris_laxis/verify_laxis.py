@@ -1,4 +1,16 @@
-"""Verify the L-axis patch: identity is byte-identical, narrowing removes exactly one block."""
+"""Verify the L-axis patch: identity is byte-identical, narrowing removes exactly one block.
+
+**This script does not run in this repository.**  It imports ``recuris``, which lives in
+the sibling checkout ``Study/Recuris`` and is not a dependency of RSIMem, so a fresh clone
+of this tree cannot execute it -- the result it reports is therefore not reproducible from
+here alone.  To reproduce it, check out ``Study/Recuris``, apply the L-axis patch described
+in that repository's ``RECURIS_PATCHES.md`` (commit ``13a8650``), and run this file with
+that checkout importable.
+
+It is kept here because the *golden* file beside it is the evidence: ``state_md`` output
+before the patch, 644 bytes, committed so the identity claim can be re-checked rather than
+merely asserted.
+"""
 import json, sys, tempfile
 from pathlib import Path
 

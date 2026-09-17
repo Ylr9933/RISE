@@ -4,10 +4,13 @@ Two of RSIMem's six components are thin: ``retrieval`` decides *which* candidate
 artifacts are surfaced, and ``exposure`` decides *how much* of them reaches the
 model.  Both already publish their decision inputs and their current decision --
 ``hermes_integration.py`` emits ``candidate_artifact_ids`` and
-``selected_artifact_ids`` at five sites -- but at every site the second is the
-identity of the first, so the decision is currently a placeholder: semantic memory
-is injected in full with no top-k, and the procedural site passes ``all_ids``
-through unchanged.
+``selected_artifact_ids`` at six sites.  At five of them the second is the identity
+of the first, so those decisions were placeholders: semantic memory is injected in
+full with no top-k.  The sixth is not -- the procedural ``skill_view`` site selects
+the skills matching the probe's name, a genuine subset of the ``skills_list``
+candidates it publishes alongside -- and an earlier version of this paragraph
+claimed otherwise, which is worth knowing before trusting any summary of "which
+sites narrow".
 
 This module supplies the missing half: a *data* body describing a selection, and
 pure functions applying it.  Deliberately not a prompt: a retrieval or exposure
@@ -59,6 +62,21 @@ def _assert_content_free(value: object, *, path: str = "$") -> None:
     elif isinstance(value, (list, tuple)):
         for index, child in enumerate(value):
             _assert_content_free(child, path=f"{path}[{index}]")
+
+
+def _payload_fields(value: object, body: type, label: str) -> dict[str, object]:
+    """A declared body's fields, with unknown or misspelled keys refused.
+
+    Shared by both bodies so they cannot drift in how strictly they read a config.
+    """
+
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{label} payload must be a mapping")
+    known = set(getattr(body, "__dataclass_fields__", {}))
+    unknown = sorted(str(key) for key in value if key not in known)
+    if unknown:
+        raise ValueError(f"unknown {label} fields: {', '.join(unknown)}")
+    return dict(value)
 
 
 def _positive_or_none(value: object, name: str) -> int | None:
@@ -126,6 +144,24 @@ class RetrievalPolicyBody:
             "policy_version": self.policy_version,
         }
 
+    @classmethod
+    def from_payload(cls, value: object) -> "RetrievalPolicyBody":
+        """Parse a declared body, refusing anything this code does not understand.
+
+        Fail-closed on purpose.  A run that misspells ``top_k_episodic`` and is silently
+        given the identity body would produce a full-exposure number labelled as a
+        narrowed one -- the exact confusion the payload is supposed to prevent.
+        """
+
+        fields = _payload_fields(value, cls, "retrieval policy")
+        return cls(
+            top_k_semantic=fields.get("top_k_semantic"),
+            top_k_episodic=fields.get("top_k_episodic"),
+            min_episodic_score=fields.get("min_episodic_score"),
+            fusion_weights=fields.get("fusion_weights"),
+            policy_version=fields.get("policy_version") or "retrieval-policy.none",
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class ExposurePolicyBody:
@@ -175,6 +211,19 @@ class ExposurePolicyBody:
             "policy_version": self.policy_version,
         }
 
+    @classmethod
+    def from_payload(cls, value: object) -> "ExposurePolicyBody":
+        """Parse a declared body.  See ``RetrievalPolicyBody.from_payload``."""
+
+        fields = _payload_fields(value, cls, "exposure policy")
+        order = fields.get("render_order")
+        return cls(
+            max_context_chars=fields.get("max_context_chars"),
+            per_source_quota=fields.get("per_source_quota"),
+            render_order=tuple(order) if order is not None else None,
+            policy_version=fields.get("policy_version") or "exposure-policy.none",
+        )
+
 
 #: The bodies that reproduce the unwired behaviour.  Step 3 of the hook plan wires
 #: the call sites against these first, so that "no policy declared" is provably the
@@ -196,6 +245,38 @@ class SelectionPolicies:
 
     def payload(self) -> dict[str, object]:
         return {"retrieval": self.retrieval.payload(), "exposure": self.exposure.payload()}
+
+    @classmethod
+    def from_payload(cls, value: object) -> "SelectionPolicies":
+        """Parse ``{"retrieval": {...}, "exposure": {...}}``, either half optional.
+
+        This is the run layer's entry point: it is what makes the retrieval/exposure
+        decision settable from a configuration file rather than only from Python, so a
+        declared policy can be attached to a run -- and recorded with it -- instead of
+        living in a test.
+        """
+
+        if value is None:
+            return cls()
+        if not isinstance(value, Mapping):
+            raise ValueError("selection policy payload must be a mapping")
+        unknown = sorted(str(key) for key in value if key not in {"retrieval", "exposure"})
+        if unknown:
+            raise ValueError(f"unknown selection policy fields: {', '.join(unknown)}")
+        retrieval = value.get("retrieval")
+        exposure = value.get("exposure")
+        return cls(
+            retrieval=(
+                IDENTITY_RETRIEVAL_POLICY
+                if retrieval is None
+                else RetrievalPolicyBody.from_payload(retrieval)
+            ),
+            exposure=(
+                IDENTITY_EXPOSURE_POLICY
+                if exposure is None
+                else ExposurePolicyBody.from_payload(exposure)
+            ),
+        )
 
 
 #: The policies in force when a caller has declared none.  Identity by construction,

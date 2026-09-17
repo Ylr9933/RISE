@@ -14,6 +14,7 @@ an error: it produces a plausible low score.  That is what most of these tests a
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any, Mapping, Sequence
 
 import pytest
@@ -567,3 +568,107 @@ def test_a_turn_that_ends_on_a_tool_result_is_recorded_as_a_harness_failure() ->
     result = _run(recording_turn, executed=executed)
     assert result.termination_reason == "agent_error"
     assert "instead of a reply" in result.harness_error
+
+
+# -- the opening turn, and what a failed turn leaves behind ----------------------------
+
+
+def _task_with_history(*entries) -> FakeTask:
+    """A task carrying its own conversation, the way tau2's mock domain encodes one."""
+
+    state = SimpleNamespace(
+        initialization_data=None,
+        initialization_actions=None,
+        message_history=list(entries),
+    )
+    return FakeTask(id="with-history", initial_state=state)
+
+
+def test_a_task_with_its_own_history_is_not_greeted_again() -> None:
+    """tau2 only opens with the canned greeting when the task has no history.
+
+    Appending it anyway puts a turn the model never saw into the middle of the recorded
+    conversation, and the evaluator rebuilds the database from that same trajectory -- so
+    the replay would describe a different world than the run produced.
+    """
+
+    history = [
+        FakeMessage(role="user", content="please create the task"),
+        FakeMessage(
+            role="assistant",
+            tool_calls=[FakeToolCall(id="call_1", name="create_task", arguments={})],
+        ),
+        FakeMessage(role="tool", content='{"task_id": "task_2"}', id="call_1", requestor="assistant"),
+        FakeMessage(role="assistant", content="Done -- anything else?"),
+    ]
+
+    def agent_turn(user_message, hermes_history):
+        return _turn(_plain_assistant("I have marked it complete."))
+
+    environment = FakeEnvironment()
+    result = run_episode(
+        domain="mock",
+        task=_task_with_history(*history),
+        environment=environment,
+        user_simulator=FakeUser(("mark task_2 complete", AGENT_STOP_TOKEN)),
+        agent_turn=agent_turn,
+        factory=FakeFactory(),
+        terminations=FakeTerminations(),
+    )
+    texts = [message.content for message in result.messages]
+    assert "Hi! How can I help you today?" not in texts
+    assert texts[:4] == [message.content for message in history]
+    assert texts[4] == "mark task_2 complete"
+
+
+def test_a_task_whose_history_does_not_end_with_a_reply_is_refused() -> None:
+    """The agent would have to act before the user speaks; this loop does not model that,
+    and guessing would record an opening the benchmark never defined."""
+
+    history = [
+        FakeMessage(role="user", content="hi"),
+        FakeMessage(role="tool", content="{}", id="call_1", requestor="assistant"),
+    ]
+    with pytest.raises(Tau2LoopError, match="does not end with the agent's reply"):
+        run_episode(
+            domain="mock",
+            task=_task_with_history(*history),
+            environment=FakeEnvironment(),
+            user_simulator=FakeUser((AGENT_STOP_TOKEN,)),
+            agent_turn=lambda user_message, hermes_history: _turn(_plain_assistant("hi")),
+            factory=FakeFactory(),
+            terminations=FakeTerminations(),
+        )
+
+
+def test_a_turn_that_dies_after_touching_the_benchmark_still_records_what_it_did() -> None:
+    """The evaluator rebuilds the database from the trajectory, so a call that changed it
+    and is missing from the record makes the replay describe a different world -- which
+    ``Environment.set_state`` refuses outright rather than scoring."""
+
+    executed: list[ExecutedCall] = []
+
+    def agent_turn(user_message, hermes_history):
+        # the tool runs, and then the turn dies before any transcript exists
+        executed.append(
+            ExecutedCall(
+                tool_call=ToolCallShape(name="create_task", arguments={"title": "x"}),
+                response=FakeMessage(role="tool", content='{"task_id": "task_2"}'),
+            )
+        )
+        raise RuntimeError("HTTP 503 from the provider")
+
+    result = _run(agent_turn, executed=executed)
+    assert result.termination_reason == "agent_error"
+    assert "503" in result.harness_error
+    tail = result.messages[-2:]
+    assert [message.role for message in tail] == ["assistant", "tool"]
+    assert tail[0].tool_calls[0].name == "create_task"
+    assert tail[1].id == tail[0].tool_calls[0].id
+    assert tail[1].content == '{"task_id": "task_2"}'
+
+
+def test_a_failed_turn_with_nothing_executed_adds_nothing() -> None:
+    result = _run(lambda user_message, hermes_history: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert result.termination_reason == "agent_error"
+    assert [message.role for message in result.messages] == ["assistant", "user"]

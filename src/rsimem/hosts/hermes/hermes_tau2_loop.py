@@ -410,8 +410,18 @@ def run_episode(
     termination_reason = TerminationReason.MAX_STEPS
     harness_error: str | None = None
 
-    greeting = factory.assistant(content=FIRST_AGENT_MESSAGE)
-    messages.append(_stamp(greeting, messages))
+    # tau2's orchestrator opens with that greeting only when the task carries no history of
+    # its own; with one, it continues the conversation the task describes and lets the user
+    # speak next.  Appending the greeting anyway would put a turn the model never saw into
+    # the middle of the recorded conversation -- and the evaluator, which rebuilds the
+    # database from that same trajectory, would then disagree with the live run.
+    if not initial_history:
+        messages.append(_stamp(factory.assistant(content=FIRST_AGENT_MESSAGE), messages))
+    elif not _history_hands_the_turn_to_the_user(initial_history):
+        raise Tau2LoopError(
+            "this task's message history does not end with the agent's reply, so the "
+            "agent must act before the user speaks; the loop does not model that opening"
+        )
 
     def check_budget() -> bool:
         """True when a budget ended the episode, having set the reason."""
@@ -471,10 +481,16 @@ def run_episode(
         except Tau2LoopError as error:
             harness_error = str(error)
             termination_reason = TerminationReason.AGENT_ERROR
+            recovered = _recover_executions(executed, before, factory, messages)
+            messages.extend(recovered)
+            step_count += len(recovered)
             break
         except Exception as error:  # the provider, the harness, or the model's shape
             harness_error = f"{type(error).__name__}: {error}"
             termination_reason = TerminationReason.AGENT_ERROR
+            recovered = _recover_executions(executed, before, factory, messages)
+            messages.extend(recovered)
+            step_count += len(recovered)
             break
         if not produced:
             harness_error = "hermes produced no message for this turn"
@@ -517,6 +533,59 @@ def run_episode(
         duration=clock() - started,
         harness_error=harness_error,
     )
+
+
+def _history_hands_the_turn_to_the_user(history: Sequence[Any]) -> bool:
+    """Whether a task's own history ends where the user speaks next.
+
+    Mirrors tau2's ``initialize``: a history ending in the agent's reply (an assistant
+    message that is not a tool call) means the agent has just spoken, so the user is next.
+    """
+
+    last = history[-1]
+    return getattr(last, "role", None) == "assistant" and not _tool_calls_of(last)
+
+
+def _recover_executions(
+    executed: Sequence[ExecutedCall] | None,
+    before: int,
+    factory: "MessageFactory",
+    messages: Sequence[Any],
+) -> list[Any]:
+    """The calls that reached the benchmark before a turn failed, as tau2 messages.
+
+    A turn can die after hermes has already changed the database -- a provider error, an
+    exhausted iteration budget, a transcript that cannot be recorded.  The trajectory is
+    what tau2's evaluator rebuilds the database from, so dropping those calls leaves the
+    replay describing a different world than the one the run produced, and
+    ``Environment.set_state`` then refuses the run outright.  The calls did happen and this
+    is the only record of them.
+
+    The ids are synthetic because hermes' registry never sees the model's call id; the
+    evaluator only needs each call paired with its own result, which they are.
+    """
+
+    if not executed:
+        return []
+    recovered: list[Any] = []
+    for ordinal, entry in enumerate(executed[before:], start=1):
+        call_id = f"recovered-{ordinal}"
+        call = factory.tool_call(
+            id=call_id, name=entry.tool_call.name, arguments=dict(entry.tool_call.arguments)
+        )
+        recovered.append(_stamp(factory.assistant(content=None, tool_calls=[call]), messages))
+        recovered.append(
+            _stamp(
+                factory.tool(
+                    id=call_id,
+                    content=getattr(entry.response, "content", None),
+                    requestor="assistant",
+                    error=bool(getattr(entry.response, "error", False)),
+                ),
+                list(messages) + recovered,
+            )
+        )
+    return recovered
 
 
 def _valid_user_history(messages: Sequence[Any]) -> list[Any]:

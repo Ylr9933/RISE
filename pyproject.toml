@@ -19,10 +19,16 @@ rsimem-final-report = "rsimem.cli.final_report:main"
 
 [tool.setuptools]
 package-dir = {"" = "src", "experiments" = "experiments"}
+# Kept equal to the directories on disk by
+# tests/quality/test_architecture_boundaries.py::test_the_packaging_list_matches_the_tree:
+# a missing entry is invisible under an editable install and only shows up in a wheel, which
+# is the one build nobody runs until they need it.
 packages = [
     "rsimem",
     "rsimem.benchmarks",
     "rsimem.benchmarks.past",
+    "rsimem.benchmarks.tau2",
+    "rsimem.campaign",
     "rsimem.cli",
     "rsimem.evaluation",
     "rsimem.hosts",
@@ -30,13 +36,15 @@ packages = [
     "rsimem.lifecycle",
     "rsimem.memory",
     "rsimem.memory_systems",
-    "rsimem.memory_systems.semantic",
+    "rsimem.memory_systems.adamem",
+    "rsimem.memory_systems.hermes_native",
+    "rsimem.memory_systems.memq",
+    "rsimem.memory_systems.recuris",
     "rsimem.memory_systems.static_writeback",
-    "rsimem.memory_systems.episodic",
-    "rsimem.memory_systems.procedural",
     "experiments",
-    "experiments.base_memory",
     "experiments.adamem",
+    "experiments.analysis",
+    "experiments.base_memory",
 ]
 
 [tool.pytest.ini_options]

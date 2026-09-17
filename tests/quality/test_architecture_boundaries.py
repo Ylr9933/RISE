@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import ast
 from pathlib import Path
 
@@ -251,3 +253,118 @@ def test_the_three_slot_contract_lives_outside_every_slot() -> None:
         if name.startswith(("rsimem.benchmarks", "rsimem.hosts", "rsimem.memory_systems"))
     )
     assert inside_a_slot == [], inside_a_slot
+
+
+def test_the_packaging_list_matches_the_tree() -> None:
+    """``pyproject.toml`` must name exactly the packages that exist.
+
+    Both directions are silent.  A listed-but-absent package is only noticed when
+    setuptools runs, and a present-but-unlisted one is invisible entirely under an
+    editable install -- Python finds the directory anyway -- so the omission appears for
+    the first time in a wheel, which is the build nobody exercises until they ship.
+    ``rsimem.campaign``, the formal run layer, was in that state.
+
+    The list is also the one place that still knew about the retired
+    ``memory_systems/{semantic,episodic,procedural}`` layout, whose absence another test
+    in this file already asserts: a stale inventory is a rule enforced against a
+    directory that no longer exists.
+    """
+
+    import tomllib
+
+    with (ROOT / "pyproject.toml").open("rb") as handle:
+        declared = set(tomllib.load(handle)["tool"]["setuptools"]["packages"])
+
+    actual = set()
+    for root in (PACKAGE, ROOT / "experiments"):
+        for path in root.rglob("__init__.py"):
+            if "__pycache__" in path.parts:
+                continue
+            relative = path.parent.relative_to(ROOT)
+            parts = list(relative.parts)
+            if parts[0] == "src":
+                parts = parts[1:]
+            actual.add(".".join(parts))
+
+    assert sorted(declared - actual) == [], (
+        "pyproject.toml lists packages that do not exist; the packaging inventory is stale"
+    )
+    assert sorted(actual - declared) == [], (
+        "these packages exist but would not be shipped in a wheel"
+    )
+
+
+#: Production modules that no test names -- not even in passing.  Debt, recorded rather
+#: than hidden: these are imported by other production modules (so they load and cannot
+#: be deleted casually) but nothing exercises them, which means a change to one is felt
+#: first by a real run.  The list is a ratchet in both directions: adding an untested
+#: module fails, and so does writing a test for one without removing it here, because a
+#: stale entry claims coverage is missing where it now exists.
+UNTESTED_MODULES = (
+    "rsimem.cli.final_report",
+    "rsimem.lifecycle.evaluators",
+    "rsimem.memory.adaptation_contract",
+    "rsimem.memory.adaptive_matched_validation",
+    "rsimem.memory.adaptive_policy_validation",
+    "rsimem.memory.extraction_matched_activation",
+    "rsimem.memory.extraction_offline_validation",
+    "rsimem.memory.extraction_optimizer_audit",
+    "rsimem.memory.extraction_optimizer_builder",
+    "rsimem.memory.extraction_optimizer_contracts",
+    "rsimem.memory.extraction_optimizer_corpus",
+    "rsimem.memory.extraction_optimizer_provider",
+    "rsimem.memory.extraction_optimizer_store",
+    "rsimem.memory.extraction_prompt_optimizer",
+    "rsimem.memory.extraction_prompt_validation",
+    "rsimem.memory.extraction_validation_adapter",
+    "rsimem.memory.policy_intervention_path",
+    "rsimem.memory.pure_extraction_optimizer",
+    "rsimem.memory_systems.hermes_native.backends",
+    "rsimem.memory_systems.recuris.ledger_bridge",
+    "rsimem.memory_systems.static_writeback.prompt_adapter",
+)
+
+
+def _modules_no_test_names() -> set[str]:
+    """Production modules whose name appears nowhere in the test tree.
+
+    The test tree is read as text rather than resolved as imports on purpose: this asks
+    the weaker but unambiguous question "does any test even mention this module name?".
+    Both errors are therefore possible and both are the safe way round: a module can be
+    exercised through a package re-export without ever being named (so it is listed
+    although it is covered), and a module named in a comment counts as covered.  The list
+    over-reports debt and never hides it, which is what a ratchet needs.
+    """
+
+    blobs = [
+        path.read_text(encoding="utf-8", errors="ignore")
+        for root in (ROOT / "tests", ROOT / "benchmarks" / "past-bench" / "tests")
+        for path in root.rglob("*.py")
+        if "__pycache__" not in path.parts and path != Path(__file__)
+    ]
+    # This file is excluded because it *contains* the list: scanning it would find every
+    # name in the frozen set and report all of them as covered.  The file that records
+    # the debt cannot also be the evidence about it.
+    text = "\n".join(blobs)
+    missing = set()
+    for path in PACKAGE.rglob("*.py"):
+        if "__pycache__" in path.parts or path.name == "__init__.py":
+            continue
+        dotted = "rsimem." + ".".join(path.relative_to(PACKAGE).with_suffix("").parts)
+        leaf = dotted.rsplit(".", 1)[1]
+        if dotted in text or re.search(rf"\b{re.escape(leaf)}\b", text):
+            continue
+        missing.add(dotted)
+    return missing
+
+
+def test_no_new_production_module_ships_without_a_test_naming_it() -> None:
+    detected = _modules_no_test_names()
+    assert detected == set(UNTESTED_MODULES), (
+        "the untested-module ratchet moved: "
+        f"newly untested={sorted(detected - set(UNTESTED_MODULES))}, "
+        f"now covered={sorted(set(UNTESTED_MODULES) - detected)}"
+    )
+    for dotted in UNTESTED_MODULES:
+        path = PACKAGE / (dotted[len("rsimem."):].replace(".", "/") + ".py")
+        assert path.is_file(), f"stale untested-module entry: {dotted}"

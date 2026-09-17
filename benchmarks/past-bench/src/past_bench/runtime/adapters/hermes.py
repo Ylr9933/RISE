@@ -1106,6 +1106,7 @@ class HermesAdapter(RuntimeAdapter):
             HermesExperimentConfig,
         )
         from rsimem.hosts.hermes.hermes_past_bridge import HermesPastBenchBridge
+        from rsimem.memory.selection_policy import SelectionPolicies
         from rsimem.memory_systems.adamem import ADAMEM_BINDING
         from rsimem.memory_systems.registry import HERMES_NATIVE_BINDING
         from rsimem.lifecycle import (
@@ -1234,6 +1235,13 @@ class HermesAdapter(RuntimeAdapter):
                 capture_dir / "rsimem_lifecycle_receipts.json"
             ),
             lifecycle_complete=lifecycle_complete,
+            # Declared narrowing of what memory is retrieved and exposed.  Absent means
+            # the identity policy, which is what makes a policy-free run byte-identical to
+            # the unwired behaviour; a malformed block is refused rather than ignored, so a
+            # narrowed run cannot be recorded as a full-exposure one.
+            selection_policies=SelectionPolicies.from_payload(
+                rsimem_cfg.get("selection_policy")
+            ),
             static_writeback_config=static_writeback_config,
             static_completion_client=static_completion_client,
             static_operation_evidence_path=(

@@ -10,4 +10,8 @@ infrastructure. The executable surface is:
 
 `src/rsimem/` never imports these protocols. Legacy sensitivity, oracle,
 adaptive, extraction optimizer, and native attribution routes were retired in
-Stage 5 and are preserved only as read-only historical artifacts.
+Stage 5 and **deleted** (`beb2f6c`, 2026-09-15: 50 files, 15,526 lines, together
+with their 59 test files). They are not kept on disk and no read-only archive of
+them survives in this tree; `git show beb2f6c^:experiments/legacy/...` is the only
+way to read one. Recorded here because this paragraph used to promise an archive
+that the same commit removed.

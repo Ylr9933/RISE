@@ -52,7 +52,12 @@ from rsimem.memory.exposure_policy import (
     DeterministicExposurePolicy,
     ExposurePolicyConfig,
 )
-from rsimem.memory.selection_policy import active_selection_policies
+from rsimem.memory.selection_policy import (
+    SelectionPolicies,
+    active_selection_policies,
+    reset_selection_policies,
+    set_selection_policies,
+)
 from rsimem.memory.policy_evidence import JsonPolicyDecisionLedger
 from rsimem.memory.process_feedback import (
     JsonProcessFeedbackLedger,
@@ -212,6 +217,7 @@ class HermesPastBenchBridge:
         application_opportunity_schema: Mapping[str, Any] | None = None,
         pure_extraction_source_path: Path | None = None,
         pure_extraction_feedback_path: Path | None = None,
+        selection_policies: SelectionPolicies | None = None,
     ) -> None:
         if config.mode == HermesExecutionMode.NATIVE:
             raise ValueError("native mode must not construct an RSIMem bridge")
@@ -321,6 +327,15 @@ class HermesPastBenchBridge:
             execution_mode=config.mode.value,
             output_path=self.evidence_path,
         )
+        # The retrieval/exposure decision is process-wide (one of the five sites is a
+        # duck-typed method the *agent* calls, so there is no caller of ours to thread a
+        # parameter through), and a bridge is one session of one configuration -- which is
+        # the assumption that makes installing it here correct.  Declaring none is the
+        # identity policy, and the payload is recorded either way so a run's evidence says
+        # which policy produced its numbers instead of merely asserting one existed.
+        self.selection_policies = selection_policies or SelectionPolicies()
+        self._selection_policy_installed = self.selection_policies
+        set_selection_policies(self._selection_policy_installed)
         self.runtime = build_configured_hermes_runtime(
             hermes_home,
             config,
@@ -572,9 +587,11 @@ class HermesPastBenchBridge:
                 ),
                 observer=self.ledger,
                 ingestion_observer=static_ingestion_observer,
-                # No utility gate: ``utility_enabled`` is true only for the two legacy
+                # No gate from here: ``utility_enabled`` is true only for the two legacy
                 # utility modes, and ``StaticSemanticWritebackConfig.__post_init__`` rejects
-                # both, so there has never been a gate to build here.
+                # both, so this branch could never have built one.  The gate itself is not
+                # dead -- ``StaticSemanticWritebackRuntime`` builds its own when an adaptive
+                # policy store is present -- it simply is not this caller's to build.
                 utility_gate=None,
                 adaptive_policy_store=adaptive_store,
                 adaptive_parameters=static_writeback_config.adaptive_parameters,
@@ -3645,6 +3662,10 @@ class HermesPastBenchBridge:
                     entry.handler = handler
             self._tool_handlers.clear()
         finally:
+            # Back to the identity policy: a process that runs a second bridge must not
+            # inherit the first one's narrowing, which would silently label full exposure
+            # as a declared policy.
+            reset_selection_policies()
             self._agent = None
             self.host_adapter = None
             try:
