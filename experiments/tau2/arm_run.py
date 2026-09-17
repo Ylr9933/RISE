@@ -255,7 +255,7 @@ def main() -> int:
             raise SystemExit("--task-ids needs at least one ID")
         # Resolved as an explicit selection for the phase being run, so the case list is
         # exactly what was asked for rather than a subset of some file's roles.
-        selection = {BenchmarkSplit(split): ids}
+        selection = {BenchmarkSplit(args.split): ids}
     if args.selection:
         from rsimem.benchmarks.tau2.adapter import load_selection
 

@@ -710,3 +710,47 @@ def test_retirement_is_visible_in_the_ledger(tmp_path: Path) -> None:
         if (event.attributes or {}).get("operation") == "retire"
     ]
     assert retirements and retirements[0].artifact_ids
+
+
+# -- retrieval diversity: the fix for redundancy lexical identity cannot see --------------
+
+
+def test_the_top_k_are_not_five_ways_of_saying_one_thing(tmp_path: Path) -> None:
+    """An updater asked the same question thirty times writes thirty paraphrases, and the
+    top five by score are often one insight.  This is measured, not assumed: word overlap
+    between real paraphrases came out at 0.2, so no lexical threshold can separate them."""
+
+    store = LessonStore(tmp_path / "lessons.jsonl")
+    store.append([
+        Lesson(text="Check the booking date before cancelling.", source_case="case.a", outcome="failed"),
+        Lesson(text="Verify the booking date before you cancel.", source_case="case.a", outcome="failed"),
+        Lesson(text="Look up the booking date first when cancelling.", source_case="case.a", outcome="failed"),
+        Lesson(text="Confirm the passenger name before acting.", source_case="case.b", outcome="failed"),
+    ])
+    hits = store.retrieve(query="cancel the booking", tools=(), limit=2)
+    assert len(hits) == 2
+    # one per source episode, rather than the two highest-scoring paraphrases of one insight
+    assert {lesson.source_case for lesson in hits} == {"case.a", "case.b"}
+
+
+def test_diversity_does_not_cost_recall_when_episodes_are_scarce(tmp_path: Path) -> None:
+    """Fewer distinct episodes than asked for: fill the rest rather than return fewer."""
+
+    store = LessonStore(tmp_path / "lessons.jsonl")
+    store.append([
+        Lesson(text="Check the booking date.", source_case="case.a", outcome="failed"),
+        Lesson(text="Check the booking reference too.", source_case="case.a", outcome="failed"),
+    ])
+    assert len(store.retrieve(query="booking", tools=(), limit=2)) == 2
+
+
+def test_diversity_is_a_ranking_not_a_filter(tmp_path: Path) -> None:
+    """Nothing is withheld from the store; only the order of what reaches the model changes."""
+
+    store = LessonStore(tmp_path / "lessons.jsonl")
+    store.append([
+        Lesson(text="Alpha booking rule.", source_case="a", outcome="failed"),
+        Lesson(text="Beta booking rule.", source_case="b", outcome="failed"),
+    ])
+    assert len(store.load()) == 2
+    assert len(store.retrieve(query="booking", limit=1)) == 1

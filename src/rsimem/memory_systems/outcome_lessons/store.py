@@ -94,7 +94,9 @@ class LessonStore:
                 lessons.append(Lesson.from_json(json.loads(line)))
         return tuple(lessons)
 
-    def append(self, lessons: Iterable[Lesson]) -> tuple[Lesson, ...]:
+    def append(
+        self, lessons: Iterable[Lesson], *, near_duplicate_max: float | None = None
+    ) -> tuple[Lesson, ...]:
         """Add lessons, skipping any already present.  Returns what was actually added."""
 
         known = {lesson.lesson_id for lesson in self.load()}
@@ -116,6 +118,15 @@ class LessonStore:
         retrieval component that needed a second model would confound that with its own
         failures.  ``limit`` of zero retrieves nothing, which is how the ablation "memory
         stored but never injected" is expressed.
+
+        **Diversity by source episode.**  An updater asked the same question thirty times
+        writes thirty paraphrases of the same handful of themes, so the top five by score are
+        often five ways of saying one thing -- measured on a real arm: ninety lessons whose
+        word-level overlap between obvious paraphrases is 0.2, far too low for any threshold
+        to separate them.  Lexical deduplication was tried and withdrawn for that reason.
+        Taking at most one lesson per source episode needs no similarity judgement at all:
+        it uses provenance, which is exact, and two lessons from one episode are much more
+        likely to be one insight than two.
         """
 
         if limit <= 0:
@@ -137,9 +148,27 @@ class LessonStore:
                 score += 0.5
             scored.append((score, lesson.created_at, lesson))
         scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-        return tuple(lesson for score, _, lesson in scored[:limit] if score > 0) or tuple(
-            lesson for _, _, lesson in scored[:limit]
-        )
+        ranked = [lesson for score, _, lesson in scored if score > 0] or [
+            lesson for _, _, lesson in scored
+        ]
+
+        chosen: list[Lesson] = []
+        seen_sources: set[str] = set()
+        for lesson in ranked:
+            if lesson.source_case in seen_sources:
+                continue
+            chosen.append(lesson)
+            seen_sources.add(lesson.source_case)
+            if len(chosen) == limit:
+                return tuple(chosen)
+        # Fewer distinct episodes than asked for: the remaining slots go to the best of what
+        # is left rather than being left empty.
+        for lesson in ranked:
+            if lesson not in chosen:
+                chosen.append(lesson)
+                if len(chosen) == limit:
+                    break
+        return tuple(chosen)
 
 
 __all__ = ["Lesson", "LessonStore"]
