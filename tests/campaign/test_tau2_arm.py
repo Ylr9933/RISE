@@ -484,3 +484,77 @@ def test_a_missing_or_unreadable_results_file_means_start_from_the_beginning(tmp
 def test_nothing_to_do_when_every_case_is_already_recorded() -> None:
     cases = [FakeCase("case.1")]
     assert tau2_arm.pending_cases(cases, ["case.1"]) == ()
+
+
+# -- an episode survives the process that produced it ------------------------------------
+
+
+class _StoringBenchmark(FakeBenchmark):
+    """Records the order of saving and scoring, which is the whole point."""
+
+    def __init__(self, cases, *, scoring_raises: bool = False) -> None:
+        super().__init__(cases)
+        self.events: list[str] = []
+        self._scoring_raises = scoring_raises
+
+    def save_episode(self, result, path) -> None:
+        self.events.append("save")
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text("{}", encoding="utf-8")
+
+    def score(self, result, case):
+        self.events.append("score")
+        if self._scoring_raises:
+            raise RuntimeError("judge unavailable")
+        return super().score(result, case)
+
+
+def _run_with_trajectories(tmp_path, benchmark, *, learn=False):
+    return run_arm(
+        arm="t", benchmark=benchmark, cases=benchmark.cases, host=fake_host([]),
+        method=no_memory_arm(), state_dir=tmp_path, split="train", strategy={},
+        max_steps=5, learn=learn, options={"user_llm": "x"},
+        trajectory_dir=tmp_path / "trajectories",
+    )
+
+
+def test_the_episode_is_stored_before_it_is_scored(tmp_path: Path) -> None:
+    """Storing afterwards would recover nothing when scoring is what broke."""
+
+    benchmark = _StoringBenchmark([FakeCase("case.1")])
+    _run_with_trajectories(tmp_path, benchmark)
+    assert benchmark.events == ["save", "score"]
+    stored = list((tmp_path / "trajectories").glob("*.json"))
+    assert len(stored) == 1 and stored[0].stem == "case.1"
+
+
+def test_a_scoring_failure_leaves_a_recoverable_episode(tmp_path: Path) -> None:
+    """The gap this closes: a judge outage used to cost the episode's score permanently,
+    because the trajectory never existed outside the process."""
+
+    benchmark = _StoringBenchmark([FakeCase("case.1")], scoring_raises=True)
+    records = _run_with_trajectories(tmp_path, benchmark)
+    assert records[0].score_error is not None
+    assert (tmp_path / "trajectories" / "case.1.json").is_file()
+
+
+def test_a_storing_failure_does_not_destroy_the_reading(tmp_path: Path) -> None:
+    """Bookkeeping must never be able to take a measured episode down with it."""
+
+    class CannotStore(_StoringBenchmark):
+        def save_episode(self, result, path) -> None:
+            raise OSError("disk full")
+
+    benchmark = CannotStore([FakeCase("case.1")])
+    records = _run_with_trajectories(tmp_path, benchmark)
+    assert records[0].reward == 1.0 and records[0].measured is True
+
+
+def test_nothing_is_stored_unless_it_was_asked_for(tmp_path: Path) -> None:
+    benchmark = _StoringBenchmark([FakeCase("case.1")])
+    run_arm(
+        arm="t", benchmark=benchmark, cases=benchmark.cases, host=fake_host([]),
+        method=no_memory_arm(), state_dir=tmp_path, split="train", strategy={},
+        max_steps=5, options={"user_llm": "x"},
+    )
+    assert benchmark.events == ["score"] and not (tmp_path / "trajectories").exists()

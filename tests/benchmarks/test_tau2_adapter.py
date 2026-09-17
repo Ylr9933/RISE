@@ -219,3 +219,27 @@ def test_a_selection_file_missing_a_role_is_refused(tmp_path) -> None:
     path.write_text('{"train": ["0"]}', encoding="utf-8")
     with pytest.raises(Tau2AdapterError, match="no 'dev' key"):
         load_selection(path, roles={"train": BenchmarkSplit.TRAIN, "dev": BenchmarkSplit.FINAL})
+
+
+def test_a_task_keeps_one_identity_whichever_role_enumerates_it() -> None:
+    """Hashing the role in gave the same task two identities, so a baseline measured in one
+    role could not be paired with a candidate measured in another -- which is precisely the
+    pairing a headroom check needs."""
+
+    adapter = _adapter("airline")
+    train_ids = adapter.task_ids_for(BenchmarkSplit.TRAIN)
+    final_ids = adapter.task_ids_for(BenchmarkSplit.FINAL)
+    shared = set(train_ids) & set(final_ids)
+    if not shared:
+        pytest.skip("this domain's roles do not overlap")
+    train_cases = {a._task_id_for(c): c.case_id for c in adapter.enumerate_cases(BenchmarkSplit.TRAIN)}
+    final_cases = {a._task_id_for(c): c.case_id for c in adapter.enumerate_cases(BenchmarkSplit.FINAL)}
+    for task_id in shared:
+        assert train_cases[task_id] == final_cases[task_id]
+
+
+def test_identity_does_not_depend_on_the_role_at_all() -> None:
+    adapter = _adapter("retail")
+    assert adapter.case_id_for(BenchmarkSplit.TRAIN, "5") == adapter.case_id_for(
+        BenchmarkSplit.FINAL, "5"
+    )

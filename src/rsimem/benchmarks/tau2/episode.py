@@ -321,6 +321,62 @@ class EpisodeResult:
     #: condition's score.
     harness_error: str | None = None
 
+    def to_json(self) -> dict[str, Any]:
+        """The episode, serialisable, so it can be scored again later.
+
+        Scoring is the step that fails for reasons the episode had nothing to do with -- a
+        judge outage, a provider refusal -- and it is also the step whose *judge* may need to
+        be changed after the fact, such as when the model a benchmark pins is not one the
+        endpoints serve.  Neither is possible if the trajectory only ever existed in the
+        process that ran it, so the recorded episode is written down rather than kept.
+        """
+
+        return {
+            "domain": self.domain,
+            "task_id": self.task_id,
+            "termination_reason": getattr(self.termination_reason, "value", str(self.termination_reason)),
+            "step_count": self.step_count,
+            "num_errors": self.num_errors,
+            "harness_error": self.harness_error,
+            "messages": [message.model_dump() for message in self.messages],
+        }
+
+    @classmethod
+    def from_json(cls, payload: Mapping[str, Any]) -> "EpisodeResult":
+        """Rebuild an episode from :meth:`to_json`, for scoring in another process."""
+
+        from tau2.data_model.message import (
+            AssistantMessage,
+            Message,
+            MultiToolMessage,
+            ToolMessage,
+            UserMessage,
+        )
+        from tau2.data_model.simulation import TerminationReason
+
+        constructors = {
+            "assistant": AssistantMessage,
+            "user": UserMessage,
+            "tool": ToolMessage,
+            "multi_tool": MultiToolMessage,
+        }
+        messages = []
+        for entry in payload.get("messages") or ():
+            role = str(entry.get("role"))
+            constructor = constructors.get(role)
+            if constructor is None:
+                raise Tau2LoopError(f"a stored message has an unknown role {role!r}")
+            messages.append(constructor.model_validate(entry))
+        return cls(
+            domain=str(payload["domain"]),
+            task_id=str(payload["task_id"]),
+            messages=tuple(messages),
+            termination_reason=TerminationReason(str(payload["termination_reason"])),
+            step_count=int(payload.get("step_count") or 0),
+            num_errors=int(payload.get("num_errors") or 0),
+            harness_error=payload.get("harness_error"),
+        )
+
     def to_simulation_run(self, *, simulation_id: str | None = None, trial: int = 0) -> Any:
         """Build the ``SimulationRun`` that ``tau2.evaluator.evaluate_simulation`` wants.
 

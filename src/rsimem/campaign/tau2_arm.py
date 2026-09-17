@@ -200,6 +200,11 @@ class BenchmarkSlot(Protocol):  # pragma: no cover - structural typing only
 
     def score(self, result: Any, case: Any) -> Any: ...
 
+    def save_episode(self, result: Any, path: Path) -> Any:
+        """Write a finished episode somewhere it can be scored again, or raise."""
+
+    def load_episode(self, path: Path) -> Any: ...
+
 
 @dataclass(frozen=True, slots=True)
 class EpisodeRecord:
@@ -322,6 +327,7 @@ def run_arm(
     max_steps: int,
     learn: bool = True,
     options: Mapping[str, Any] | None = None,
+    trajectory_dir: Path | None = None,
     on_record: Callable[[EpisodeRecord], None] | None = None,
 ) -> tuple[EpisodeRecord, ...]:
     """Run one arm over its cases, one episode at a time.
@@ -347,6 +353,7 @@ def run_arm(
             max_steps=max_steps,
             learn=learn,
             options=options,
+            trajectory_dir=trajectory_dir,
         )
         records.append(record)
         if on_record is not None:
@@ -380,6 +387,7 @@ def run_case(
     max_steps: int,
     learn: bool = True,
     options: Mapping[str, Any] | None = None,
+    trajectory_dir: Path | None = None,
 ) -> EpisodeRecord:
     """One case: run it, then score it -- and never let the second destroy the first."""
 
@@ -426,6 +434,13 @@ def run_case(
         )
 
     wall = time.perf_counter() - started
+    # Before scoring: an episode whose *score* fails is exactly the one worth keeping, and a
+    # write afterwards would have nothing to write when scoring is what broke.
+    if trajectory_dir is not None:
+        try:
+            benchmark.save_episode(result, Path(trajectory_dir) / f"{base['case_id']}.json")
+        except Exception as error:  # never let bookkeeping destroy a reading
+            print(f"  could not store the episode for {base['case_id']}: {error}", flush=True)
     reward_info, score_error = _score_with_retries(benchmark, result, case)
     db = getattr(reward_info, "db_check", None) if reward_info is not None else None
     record = EpisodeRecord(

@@ -224,6 +224,12 @@ def main() -> int:
     parser.add_argument("--out", required=True)
     parser.add_argument("--state-dir", default=None)
     parser.add_argument(
+        "--save-trajectories",
+        action="store_true",
+        help="store each finished episode (content-bearing) under the state directory so it "
+             "can be scored again -- after a judge outage, or with a different judge",
+    )
+    parser.add_argument(
         "--resume",
         action="store_true",
         help="skip cases already present in --out and append the rest; a retail arm is "
@@ -420,6 +426,7 @@ def main() -> int:
             max_steps=args.max_steps,
             learn=not args.no_update,
             options={"user_llm": USER_MODEL, "user_llm_args": {"temperature": 0.0}},
+            trajectory_dir=(state_dir / "trajectories") if args.save_trajectories else None,
             on_record=record_and_report,
         )
     finally:

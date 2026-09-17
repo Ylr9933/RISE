@@ -204,9 +204,16 @@ class Tau2BenchmarkAdapter:
         )
 
     def case_id_for(self, split: BenchmarkSplit, task_id: str) -> str:
-        """The content-free identity of one case, stable across runs and machines."""
+        """The content-free identity of one case: ``(domain, task)`` and nothing else.
 
-        return f"tau2-case.{_digest(self.domain, task_id, BenchmarkSplit(split).value)[:40]}"
+        The split is deliberately *not* part of it.  A case is a task; which role enumerated
+        it is a property of the run, not of the case -- and hashing the role in gave the same
+        task two identities, so a baseline measured in one role could not be paired with a
+        candidate measured in another.  That is exactly the comparison a headroom check is,
+        and it silently produced "one task each" instead of a pairing.
+        """
+
+        return f"tau2-case.{_digest(self.domain, task_id)[:40]}"
 
     # -- the contract ------------------------------------------------------------------
 
@@ -214,7 +221,7 @@ class Tau2BenchmarkAdapter:
         role = BenchmarkSplit(split)
         requests: list[BenchmarkTaskRequest] = []
         for task_id in self.task_ids_for(role):
-            identity = _digest(self.domain, task_id, role.value)
+            identity = _digest(self.domain, task_id)
             requests.append(
                 BenchmarkTaskRequest(
                     case_id=f"tau2-case.{identity[:40]}",
@@ -344,6 +351,30 @@ class Tau2BenchmarkAdapter:
             executed=executed,
             max_steps=max_steps,
         )
+
+    def save_episode(self, result: Any, path: Path) -> Path:
+        """Write a finished episode where it can be scored again.
+
+        Called *before* scoring, deliberately: the whole point is that a scoring failure
+        leaves the work recoverable, and a write after the score would recover nothing when
+        the score is what broke.
+        """
+
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(result.to_json(), ensure_ascii=True) + "\n", encoding="utf-8"
+        )
+        return target
+
+    def load_episode(self, path: Path):
+        from .episode import EpisodeResult
+
+        try:
+            payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise Tau2AdapterError(f"stored episode {Path(path).name} cannot be read") from exc
+        return EpisodeResult.from_json(payload)
 
     def score(self, result: Any, request: BenchmarkTaskRequest):
         """tau2's own evaluation of one finished episode."""
