@@ -1947,3 +1947,85 @@ L 轴第一次有了可以承载它的域。**若 telecom 也接近饱和**，�
 
 **教训（第 N 次同型）**：`reward is None` 有三种完全不同的原因——装置崩了、评分失败了、
 方法自己坏了——**每一种都必须能在结果文件里被认出来**，否则汇总表会把它们平均成一个数。
+
+---
+
+## R26｜PAST 侧（接管方）：探针跑通，并抓到两处**从没跑通过**的证据
+
+用户定调分工：τ² 侧由原 agent 继续，PAST 侧由接管方做。接管第一个动作是探针（R8 的探针 1），
+结论比预期重要——**正式 native-Hermes 路径此前从未完成过一次**。
+
+### 探针做了什么
+
+零成本两步先过：`build-manifest`（冻结 `ee35c08`，working_tree clean）+
+`materialize`（**156 identities，accepted=true，10.1 秒**，与 `main_table_roster.md` 记录一致）。
+然后单族真跑：`EP01_prior_case_recall`，`B2_mem0_adamem_full_trajectory`，便宜 key + `gpt-5.6-terra`。
+
+### ⚠️ 缺陷 1：验收检查读错层级——配对模式下**从未真正执行过**
+
+`require_complete_phase`（`src/rsimem/evaluation/acceptance.py`）读
+`<root>/sequence_results.json`；但 PAST-Bench 在**配对模式**下把结果写到
+`<root>/<variant_label>/sequence_results.json`（`cli.py:2510`：`variant_dir = trace_root /
+variant_label if len(variants) > 1 else trace_root`）。而**每一行 formal 都是配对模式**——
+`AblationLift` 没有 without-persistence 臂就是无定义的。
+
+⇒ 后果不是"检查更严"，而是**检查没跑**：prefix 与 suffix 两次调用都抛
+`RuntimeError: AdaMem phase has no readable sequence results`，**在数据已落盘且完整之后**，
+provider 已经付过钱。历史 run 目录里 `sequence_*.json` **一个都没有**（只有 `manifests/`、
+`policies/`、`runs/`、`static/`），与"只跑过前置步骤、没跑通 run"一致。
+
+**修法**：接受两种布局（flat 优先，否则配对变体），且**配对时两个臂都校验**——
+只认第一个可读的臂会让"控制臂缺 usage"被对照臂掩盖，而控制臂正是 `AblationLift` 要减掉的那个。
+返回被接受的载荷以便调用方断言。新增 `tests/core/test_acceptance.py`（9 个用例，此前该函数**零测试**）。
+
+### ⚠️ 缺陷 2：被重试的请求不报 usage，于是**任何含 3+ 集的 family 都过不了验收**
+
+修好缺陷 1 之后检查才第一次真正看到数据，随即正确拒绝了它读到的集。两轮独立探针（8 集）：
+
+```
+有重试的集   3/3  不完整
+无重试的集   0/5  不完整
+```
+
+机制（`agent_orchestrator.py:746-753`）：`model_usage_complete = bool(model_calls) and
+all(record.usage_available for record in model_calls)`，而 `usage_available` 默认 `False`
+（`models/trace.py:44`）⇒ **一次重试就把整集标记为不完整**。
+
+这不只是"重试代价高"：验收是**按整条 phase** 判的，所以单集不完整即整个 family 失败。
+而 `experiments/replicate_batch.py` 的 `run_replicate_attempt` 只允许 `attempt_index ∈ {0,1}`
+（一次重试）⇒ 在观测到的重试率下，**一次 formal 家族的完成概率很低**。
+文档已记"三臂都有 usage-incomplete episode"（R7），本轮补上的是**它与重试的完全相关**
+以及**它现在会阻断 family 完成**。
+
+⇒ **PAST 侧主实验（R8 的 234 个 run）在此修复前跑不出来。** 这不是调参问题，是装置问题。
+
+### ⚠️ 通道生产者的三条架构阻塞（原估"接线即可"过于乐观）
+
+1. **`provenance_joins` / `resource_telemetry` 需要 static writeback 且只在 `with_persistence` 变体**
+   （`self_evolve.py:147-148`：`persistence_enabled=False` ⇒ 模式强制 `disabled`）。
+   实测：全仓库 `rsimem_provenance_joins.jsonl` 15 个、`rsimem_resource_telemetry.jsonl` 7 个，
+   **全部在 `.tmp_pytest/` 里**——生产 run 一次都没写出过。桥的调用点在
+   `_record_memory_use_evidence` 内、且要求 `future.memory_artifact_ids` 非空。
+2. **`update_process_memory` 在 prefix 阶段结构上不可能产出**：阶段顺序是
+   prefix(422) → 验收(431) → 构建反馈(459) → `update_policy`(479) → suffix(541)。
+   更新发生在反馈构建**之后**，所以"更新自己的历史"在第一次更新时不存在。
+3. **`update_budget != 1` 直接 raise**（`admem_launcher.py:275`）→ 单一 family 只做一次更新，
+   不存在"历次尝试"。`CampaignLedger` **在生产代码里从未被构造过**（grep 只命中 tests）。
+
+⇒ 补这三个通道**不是接线，是研究性改动**（多轮更新日程 / provenance 可达性），
+与 `layer2_architecture.md` §6"固定测量协议、放开方法日程"那个未决问题同源。
+
+### 溯源更正（流程）
+
+本轮对 `src/rsimem/evaluation/acceptance.py` 与新增 `tests/core/test_acceptance.py` 的改动，
+被并入了 `4405399`（τ² 侧的 retail/telecom 装置修复），**该 commit message 未提及这两处**。
+按本文件 §Ownership 第 2/3 条（共享文件单独成 commit + 同 commit 公告），此处补记归属。
+改动本身已完整保留并复验：`tests/core/test_acceptance.py` 9 passed，全量 **1463 passed / 4 skipped**。
+
+### 待用户定调
+
+1. **缺陷 2 怎么修**：让重试路径恢复 usage（改 vendored `run_agent.py`，须按
+   `RSIMEM_MODIFICATIONS.md` 披露），还是接受"重试即作废该集"并另设恢复机制？
+   ——注意 R2/R7 的纪律：**usage 不完整的数据不得进主表**，所以放宽验收不是选项。
+2. **通道生产者的顺序**：三条阻塞里，`provenance_joins` 最接近可达（只差 writeback 变体 +
+   非空 artifact），但 `update_process_memory` 需要先决定轮次日程。
