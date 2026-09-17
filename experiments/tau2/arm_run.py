@@ -33,6 +33,17 @@ only as the training set.
 Without the freeze, phase 2 keeps updating from the very cases it is being scored on, so its
 score describes an artifact that is still moving.  Without the split, every score is partly
 in-sample.  Every row records which phase it came from.
+
+The L-axis pair has a canonical shape, and it matters that the two arms differ in exactly
+one channel:
+
+    --channels terminal_outcome,trajectory                            # L0: sees the episode
+    --channels terminal_outcome,trajectory,update_process_memory      # L1: and its own history
+
+Declaring ``update_process_memory`` is the independent variable.  Leaving ``trajectory``
+out of *both* arms is a different experiment -- the updater then sees a pass or a fail and
+nothing about what happened, and writes nothing, which is what two runs launched this way
+did before the mistake was noticed.
 """
 
 from __future__ import annotations
