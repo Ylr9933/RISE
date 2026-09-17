@@ -1646,3 +1646,70 @@ experiments/tau2/sweep.py --name l2 --domain airline \
 1. **基线饱和的域测不出记忆效应**，与"记忆有没有用"无关；选题时先看 base rate。
 2. **一个通道只有在算子会用它的时候才可能有效应**；把通道塞进 prompt 不等于改变行为——
    先问"没有这个通道，方法能做的事是否变少"。
+
+---
+
+## R21｜审计方：Recuris 的**选题配方**（用户提醒后查证）—— 我们的零结果正是没做这一步
+
+### 事实（来自 Recuris 仓库 `splits/tau2/`，非二手转述）
+
+`split_manifest.json` 冻结了三份 split 并记了 sha256。retail 的 `selection_rule` 原文：
+
+```
+Train = 16 tasks with vanilla llm_agent baseline pass<=1/8 (k=8) AND champion full_v31 pass>=3/4,
+        i.e. hardest-for-bare tasks with proven memory-fixability.
+Dev   = 6 anchors with vanilla 8/8 (回归哨兵) + 6 improvable tasks with vanilla 1-2/8 and champion>=3/4.
+Wall-suspect tasks (both vanilla<=2/8 and champion<=1/4) are excluded from train and dev.
+All remaining 86 tasks are frozen; no test id is read during the run.
+```
+
+airline（`airline_from0_v3.json`）：train **11** / dev **10** / **test 0**，k=6，
+并且写明"**先测再选**"：`bare 3/4, champion 4/4` 才当 margin 任务留下；
+"the airline pool has NO unused improvable tasks (9 FIXABLE + 3 MIXED total)"；
+还引了 τ² 自己的消融数字（EM 77.0 / WM 79.5 / Full 84.0 vs base 75.5）说明**单轮增量落在 k=3 门槛的检测带之下**。
+
+**四个类别**（这是他们方法论的骨架）：
+
+| 类别 | 判据（vanilla / champion 的每题通过率） | 用途 |
+| --- | --- | --- |
+| FIXABLE | vanilla ≤1/8 且 champion ≥3/4 | **训练集**：baseline 差、但记忆确实能修 |
+| MIXED / improvable | vanilla 1–2/8 且 champion ≥3/4 | 训练/开发 |
+| ANCHOR | vanilla 8/8 | **dev 哨兵**：防回归 |
+| WALL-SUSPECT | 两边都差 | **剔除**（与我们 `always_failed` 同一条规矩） |
+
+### 两条对我们直接有用的推论
+
+**① 我们的零结果，原因之一就是没做这一步。** 无记忆臂 0.842（17/20 过）——
+我们拿"天花板题"去测记忆，正如 R20 写的；Recuris 的做法是**先用 k=8 量每题基线，再挑有空间的题**。
+
+**② 他们没有按 τ² 官方 split 选。** 他们的 21 题里 **10 题在官方 train、11 题在官方 test**
+（他们自己的 `test: 0`，靠 dev 兼作锚点/哨兵）。所以"用官方 split"和"用他们的 split"是两种设计，
+不能混着说。
+
+### 我们的失败题 vs 他们的"最难" —— 有重合，说明不是随机
+
+把我们的 case_id 映回题号（用 adapter 反查）：
+
+```
+我们 baseline 失败的题：官方 train → 7, 39    官方 test → 18, 32, 44
+Recuris 实测 improvable 的 11 题：8, 11, 14, 18, 19, 20, 22, 30, 32, 40, 42
+                                     ↑                       ↑
+                            重合：18 与 32（我们 3 个 test 失败里的 2 个）
+```
+
+**我们三分之二的留出失败题，正好落在他们实测"记忆能修"的名单上。** 这既解释了为什么我们的
+基线失败不是随机的，也给出一个**现成的、被验证过的候选集**。
+
+### 建议的下一轮（便宜且能回答问题的版本）
+
+**候选集**：Recuris 的 11 题 train + 他们 dev 里 8 个非锚点题（31/35/2/16/21/23/24/33）
+= **19 题有空间的任务**；锚点（0, 9）保留作哨兵，不进主表。
+
+**这不是照搬结论**：他们的 headroom 是用**他们的 champion**量的，我们的方法未必修得动同一批题。
+所以流程是：
+
+1. **先量基线**（k=3，无记忆）在这 19 题上 → 得到**我们自己的**每条题基线率；
+2. **量我们的 champion**（`outcome-lessons` + 全通道）k=3 → 分出我们自己的 FIXABLE / MIXED / ANCHOR / WALL-SUSPECT；
+3. 在**真有空间**的子集上跑 L0 vs L1（训练→冻结→留出），锚点作回归哨兵。
+
+成本估算：19 题 × 3 replicate × 3 臂 × ~2 分钟 ≈ 5.7 小时 ÷ 4 路并行 ≈ **1.5 小时**。
