@@ -50,6 +50,7 @@ def main(task_index: int = 0, domain: str = "mock") -> int:
         api_key=os.environ.get("OPENAI_API_KEY"),
         model=AGENT_LLM,
         max_iterations=int(os.environ.get("TAU2_HERMES_MAX_ITERATIONS", "20")),
+        reasoning_config={"effort": os.environ.get("TAU2_REASONING", "low")},
     )
     user = UserSimulator(
         llm=USER_LLM, instructions=task.user_scenario, tools=environment.get_user_tools()

@@ -39,6 +39,13 @@ from rsimem.hosts.hermes.hermes_tau2_loop import run_episode  # noqa: E402
 AGENT_LLM = os.environ.get("TAU2_AGENT_LLM", "gpt-5.6-terra")
 USER_LLM = os.environ.get("TAU2_USER_LLM", "openai/gpt-5.6-terra")
 
+#: Reasoning effort is part of the measurement, not a detail: tau2's own runs
+#: (``spike_native_reference``) pin it, so a hermes arm measured at a different effort
+#: would differ for a reason the experiment never varied.  Kept in one place and printed
+#: by the summary so a results file always says which setting produced it.
+REASONING_EFFORT = os.environ.get("TAU2_REASONING", "low")
+REASONING_CONFIG = {"effort": REASONING_EFFORT}
+
 
 @dataclass(frozen=True, slots=True)
 class EpisodeRecord:
@@ -92,6 +99,7 @@ def run_one(domain: str, task_index: int, arm: str, *, max_steps: int, max_itera
         api_key=os.environ.get("OPENAI_API_KEY"),
         model=AGENT_LLM,
         max_iterations=max_iterations,
+        reasoning_config=dict(REASONING_CONFIG),
     )
     user = UserSimulator(
         llm=USER_LLM, instructions=task.user_scenario, tools=environment.get_user_tools()
@@ -196,8 +204,9 @@ def main() -> int:
 
     rewards = [r.reward for r in scored if r.harness_error is None and r.reward is not None]
     harness = [r for r in scored if r.harness_error is not None]
+    print(f"\nagent={AGENT_LLM} reasoning_effort={REASONING_EFFORT} user={USER_LLM}")
     print(
-        f"\narm={args.arm} episodes={len(scored)} scored={len(rewards)} "
+        f"arm={args.arm} episodes={len(scored)} scored={len(rewards)} "
         f"harness_failures={len(harness)} "
         f"mean_reward={sum(rewards) / len(rewards) if rewards else float('nan'):.3f} "
         f"total_wall={sum(r.wall_seconds for r in scored) / 60:.1f}min"
