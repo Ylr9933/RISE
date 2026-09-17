@@ -184,15 +184,19 @@ def hermes_turn_to_tau2(
             continue
         if role == "assistant":
             raw_calls = entry.get("tool_calls") or []
+            # Whitespace is nothing.  tau2's ``has_text_content`` strips before deciding
+            # whether a message says anything, so a reply of ``" "`` is an empty message to
+            # tau2 while looking non-empty to a truthiness test -- and the assertion it then
+            # trips fires inside the *user simulator's* next call, where it reads as a tau2
+            # bug.  That is how a telecom episode died at 103 seconds after the first version
+            # of this guard had already been written for exactly this failure.
             content = entry.get("content") or None
+            speaks = bool(content and content.strip())
             if not raw_calls:
-                # An assistant message with neither text nor tool calls is not a tau2 message:
-                # ``validate_message_history`` asserts on it, and on telecom that assertion
-                # fired *later*, inside the user simulator's next call, as an AssertionError
-                # that reads like a tau2 bug rather than like an empty reply from the agent.
+                # An assistant message with neither text nor tool calls is not a tau2 message.
                 # Dropping it loses nothing -- there is nothing in it to record -- and a turn
                 # that was *only* empty is still caught below as "no message for this turn".
-                if content:
+                if speaks:
                     produced.append(factory.assistant(content=content))
                 continue
             calls = []
@@ -208,7 +212,9 @@ def hermes_turn_to_tau2(
                         arguments=_parse_arguments(function.get("arguments"), tool_name=name),
                     )
                 )
-            produced.append(factory.assistant(content=content, tool_calls=calls))
+            produced.append(
+                factory.assistant(content=content if speaks else None, tool_calls=calls)
+            )
             for call in calls:
                 if consumed < len(log) and _is_same_call(log[consumed], call):
                     response = log[consumed].response

@@ -795,3 +795,30 @@ def test_a_user_who_acts_twice_has_both_batches_executed() -> None:
     assert [call.name for call in environment.calls] == ["act_one", "act_two"]
     assert [message.id for message in result.messages if message.role == "tool"] == ["u1", "u2"]
     assert result.termination_reason == "user_stop"
+
+
+def test_a_whitespace_only_reply_is_empty_too() -> None:
+    """tau2 strips before deciding whether a message says anything; truthiness does not.
+
+    The first version of this guard tested ``if content``, so a reply of ``" "`` became an
+    AssistantMessage that tau2's own validation rejects -- and a telecom episode died at 103
+    seconds with the assertion surfacing inside the user simulator, nowhere near the cause.
+    """
+
+    class _Executed(list):
+        pass
+
+    produced = hermes_turn_to_tau2(
+        [
+            {"role": "assistant", "content": "   \n "},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "c1", "function": {"name": "noop", "arguments": "{}"}}
+            ]},
+        ],
+        factory=FakeFactory(),
+        executed=_Executed(),
+    )
+    # One assistant message plus the errored tool result for the call that never reached tau2:
+    # what matters is that the whitespace reply is not the first of them.
+    assert [message.role for message in produced] == ["assistant", "tool"]
+    assert produced[0].tool_calls and produced[0].content is None
