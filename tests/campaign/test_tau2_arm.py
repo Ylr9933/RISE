@@ -219,3 +219,61 @@ def test_an_arm_with_nothing_measured_reports_no_number() -> None:
     summary = summarize("test", records)
     assert summary.mean_reward is None and summary.reward_min is None
     assert summary.harness_failures == 1
+
+
+# -- a broken apparatus must stop the run, not consume it -------------------------------
+
+
+def test_a_repeating_failure_before_any_tool_call_stops_the_arm() -> None:
+    """Thirty copies of one error cost an hour and say the same thing as three."""
+
+    cases = [FakeCase(f"c{i}", fails=True) for i in range(10)]
+    _, records = _run(cases)
+    assert len(records) == tau2_arm.SYSTEMIC_FAILURE_STREAK
+    assert all(r.harness_error for r in records)
+
+
+def test_a_recurring_failure_after_real_work_does_not_stop_the_arm() -> None:
+    """An episode that got as far as calling a tool was a run, not a broken apparatus."""
+
+    class WorkingThenFailing(FakeBenchmark):
+        def run(self, case, *, agent_turn, executed, max_steps, options=None):
+            agent_turn("hello", ())
+            if case.fails:
+                return FakeResult(
+                    termination_reason=FakeTermination("agent_error"),
+                    harness_error="HTTP 429 from the provider",
+                )
+            return FakeResult(termination_reason=FakeTermination("user_stop"))
+
+    benchmark = WorkingThenFailing([FakeCase(f"c{i}", fails=True) for i in range(6)])
+    records = run_arm(
+        arm="t", benchmark=benchmark, cases=benchmark.cases, host=fake_host([]),
+        method=no_memory_arm(), state_dir=Path(".scratch/x"), split="train",
+        strategy={}, max_steps=5, options={"user_llm": "x"},
+    )
+    assert len(records) == 6  # the streak that would have stopped it: different reason
+
+
+def test_different_failures_do_not_accumulate_into_a_streak(monkeypatch) -> None:
+    """Only the *same* failure three times is systemic; three unrelated ones are not."""
+
+    messages = iter(["boom one", "boom two", "boom three", "boom four"])
+
+    class VariedFailures(FakeBenchmark):
+        def run(self, case, *, agent_turn, executed, max_steps, options=None):
+            raise RuntimeError(next(messages))
+
+    cases = [FakeCase(f"c{i}") for i in range(4)]
+    records = run_arm(
+        arm="t", benchmark=VariedFailures(cases), cases=cases, host=fake_host([]),
+        method=no_memory_arm(), state_dir=Path(".scratch/x"), split="train",
+        strategy={}, max_steps=5, options={"user_llm": "x"},
+    )
+    assert len(records) == 4
+
+
+def test_the_fingerprint_ignores_what_a_provider_changes_between_calls() -> None:
+    first = "ServiceUnavailableError: no channel (request id: 202609170841056258325690PFeme3kY)"
+    second = "ServiceUnavailableError: no channel (request id: 202609170904366934457350PFeme3kwFx)"
+    assert tau2_arm.failure_fingerprint(first) == tau2_arm.failure_fingerprint(second)

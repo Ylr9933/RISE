@@ -25,6 +25,7 @@ is how the hardest three retail episodes were lost before it existed.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -174,6 +175,25 @@ class ArmSummary:
         return asdict(self)
 
 
+#: How many identical failures, before any tool call, mean the apparatus is broken rather
+#: than unlucky.  Three, because two in a row happens and thirty in a row is a wasted hour.
+SYSTEMIC_FAILURE_STREAK = 3
+
+
+def failure_fingerprint(message: str) -> str:
+    """An error's identity without its volatile parts (request ids, ports, timings).
+
+    Identifiers are dropped first -- anything long that mixes letters and digits is an id,
+    not prose -- and then everything but letters, so request ids, ports, timings and digests
+    all disappear.  A comparison that has to know which parts of a provider's message vary
+    stops working the next time the provider rewords it.
+    """
+
+    without_ids = re.sub(r"\b(?=\w*\d)(?=\w*[a-z])\w{6,}\b", " ", message.lower())
+    collapsed = re.sub(r"[^a-z: ]+", " ", without_ids)
+    return re.sub(r"\s+", " ", collapsed)[:160]
+
+
 def run_arm(
     *,
     arm: str,
@@ -188,9 +208,16 @@ def run_arm(
     options: Mapping[str, Any] | None = None,
     on_record: Callable[[EpisodeRecord], None] | None = None,
 ) -> tuple[EpisodeRecord, ...]:
-    """Run one arm over its cases, one episode at a time."""
+    """Run one arm over its cases, one episode at a time.
+
+    Stops early when the same failure repeats before any tool call, because that is a
+    broken apparatus rather than a result: it returns the episodes it did record, and the
+    caller sees fewer records than cases -- which is the honest way to report it, since a
+    summary of the cases that never ran would be a summary of nothing.
+    """
 
     records: list[EpisodeRecord] = []
+    repeated: dict[str, int] = {}
     for case in cases:
         record = run_case(
             arm=arm,
@@ -207,6 +234,19 @@ def run_arm(
         records.append(record)
         if on_record is not None:
             on_record(record)
+        if record.harness_error and record.tool_calls == 0:
+            key = failure_fingerprint(record.harness_error)
+            repeated[key] = repeated.get(key, 0) + 1
+            if repeated[key] >= SYSTEMIC_FAILURE_STREAK:
+                print(
+                    f"\nstopping after {len(records)} of {len(cases)} cases: the same failure "
+                    f"occurred {repeated[key]} times before any tool call --\n  "
+                    f"{record.harness_error}",
+                    flush=True,
+                )
+                break
+        else:
+            repeated.clear()
     return tuple(records)
 
 
@@ -333,12 +373,14 @@ def summarize(arm: str, records: Sequence[EpisodeRecord]) -> ArmSummary:
 
 __all__ = [
     "SCORE_RETRY_DELAY_SECONDS",
+    "SYSTEMIC_FAILURE_STREAK",
     "ArmSummary",
     "BenchmarkSlot",
     "EpisodeRecord",
     "HostFactory",
     "HostTurn",
     "MethodContribution",
+    "failure_fingerprint",
     "no_memory_arm",
     "run_arm",
     "run_case",
