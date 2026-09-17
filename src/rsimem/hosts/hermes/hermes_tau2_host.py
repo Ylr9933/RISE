@@ -87,7 +87,7 @@ def build_hermes_host(
 
         turn = hermes_agent_turn(agent)
         if method.wrap_turn is not None:
-            turn = method.wrap_turn(turn)
+            turn = method.wrap_turn(turn, case_id)
         return HostTurn(turn=turn, executed=executed)
 
     factory.user_llm = user_llm  # type: ignore[attr-defined]

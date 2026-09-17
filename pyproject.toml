@@ -39,6 +39,7 @@ packages = [
     "rsimem.memory_systems.adamem",
     "rsimem.memory_systems.hermes_native",
     "rsimem.memory_systems.memq",
+    "rsimem.memory_systems.outcome_lessons",
     "rsimem.memory_systems.recuris",
     "rsimem.memory_systems.static_writeback",
     "experiments",

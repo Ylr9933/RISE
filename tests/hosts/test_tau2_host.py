@@ -102,7 +102,9 @@ def test_the_turn_wrapper_is_applied_by_the_host(tmp_path: Path, built) -> None:
 
     calls: list[str] = []
 
-    def wrap(turn):
+    def wrap(turn, case_id):
+        calls.append(f"case={case_id}")
+
         def wrapped(user_message, history):
             calls.append(user_message)
             return turn(user_message, history)
@@ -112,7 +114,7 @@ def test_the_turn_wrapper_is_applied_by_the_host(tmp_path: Path, built) -> None:
     method = MethodContribution(method_id="m", wrap_turn=wrap)
     host_turn = _host()(object(), method=method, state_dir=tmp_path, case_id="case.1")
     host_turn.turn("hello", ())
-    assert calls == ["hello"]
+    assert calls == ["case=case.1", "hello"]
 
 
 def test_the_execution_log_is_the_one_the_benchmark_will_read(tmp_path: Path, built) -> None:

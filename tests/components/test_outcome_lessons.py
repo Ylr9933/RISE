@@ -1,0 +1,378 @@
+"""The lessons method: what it stores, what it injects, and what the updater may see.
+
+The scientific claim this method exists to support is that a memory system's *operator* can
+improve only if the updater is shown its own update history.  Everything here is about
+making that claim measurable rather than rhetorical:
+
+* the channel set is declared and validated, so an ablation varies a configuration;
+* the view is assembled from the channels, so a test can assert that an undeclared channel
+  is genuinely absent rather than merely unused;
+* a starved channel is refused, because an ablation over a channel nobody produces would
+  report the absence of a producer as if it were the absence of information.
+
+The writer is faked throughout -- a real one calls a model, and a test that needs a model
+tests the model.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from rsimem.memory_systems.outcome_lessons import (
+    DEFAULT_CHANNELS,
+    OutcomeLessonMemory,
+    outcome_lesson_contribution,
+)
+from rsimem.memory_systems.outcome_lessons.store import Lesson, LessonStore
+from rsimem.memory_systems.outcome_lessons.updater import (
+    HttpLessonWriter,
+    StarvedChannel,
+    UpdateRecord,
+    UpdaterView,
+    build_prompt,
+    validate_channels,
+)
+
+FAILURE = {
+    "result": "failed",
+    "reward": 0.0,
+    "database_match": False,
+    "termination": "user_stop",
+}
+TRAJECTORY = {"tools": ["get_booking", "cancel_booking"], "steps": 9, "errors": 1}
+
+
+class FakeWriter:
+    """Writes what it is told to, and remembers every view it was shown."""
+
+    def __init__(self, texts: tuple[str, ...] = ("Check the booking before cancelling.",)) -> None:
+        self.texts = texts
+        self.views: list[UpdaterView] = []
+
+    def __call__(self, view, existing):
+        self.views.append(view)
+        return list(self.texts)
+
+
+def _memory(tmp_path: Path, writer=None, **kwargs) -> OutcomeLessonMemory:
+    return OutcomeLessonMemory(
+        state_dir=tmp_path / "state", writer=writer or FakeWriter(), **kwargs
+    )
+
+
+# -- the store -------------------------------------------------------------------------
+
+
+def test_a_lesson_keeps_where_it_came_from() -> None:
+    """A lesson whose source episode is unknown cannot be checked, retracted or credited."""
+
+    lesson = Lesson(text="Check the booking first.", source_case="case.1", outcome="failed")
+    assert lesson.lesson_id.startswith("lesson.")
+    assert lesson.source_case == "case.1"
+    with pytest.raises(ValueError, match="needs the case"):
+        Lesson(text="x", source_case="", outcome="failed")
+    with pytest.raises(ValueError, match="needs text"):
+        Lesson(text="  ", source_case="case.1", outcome="failed")
+
+
+def test_the_same_lesson_written_twice_is_one_lesson(tmp_path: Path) -> None:
+    """A store that grows duplicates is a store whose retrieval silently degrades."""
+
+    store = LessonStore(tmp_path / "lessons.jsonl")
+    lesson = Lesson(text="Check the booking.", source_case="case.1", outcome="failed")
+    assert len(store.append([lesson])) == 1
+    assert len(store.append([lesson])) == 0
+    assert len(store.load()) == 1
+
+
+def test_retrieval_prefers_overlap_and_can_be_turned_off(tmp_path: Path) -> None:
+    store = LessonStore(tmp_path / "lessons.jsonl")
+    store.append([
+        Lesson(text="Escalate refunds to a human.", source_case="a", outcome="failed",
+               tools=("transfer_to_human_agents",)),
+        Lesson(text="Always confirm the passenger name first.", source_case="b", outcome="passed"),
+    ])
+    hits = store.retrieve(query="refund the booking", tools=("transfer_to_human_agents",), limit=1)
+    assert hits and "Escalate" in hits[0].text
+    # limit zero is how "stored but never injected" is expressed
+    assert store.retrieve(query="refund", limit=0) == ()
+
+
+# -- the channel switch ----------------------------------------------------------------
+
+
+def test_an_unknown_channel_is_a_programming_error() -> None:
+    with pytest.raises(ValueError, match="unknown feedback channels"):
+        validate_channels(["terminal_outcome", "vibes"])
+
+
+def test_a_channel_without_a_producer_is_refused_rather_than_ignored() -> None:
+    """Ablating over it would measure the absence of a producer, not of information."""
+
+    with pytest.raises(StarvedChannel, match="no producer"):
+        validate_channels(["counterfactual_replay"])
+
+
+def test_the_view_contains_only_what_its_channels_allow() -> None:
+    """The switch has to be real at the payload, not merely unused by the writer."""
+
+    narrow = UpdaterView(
+        case_id="case.1", channels=frozenset({"terminal_outcome"}),
+        outcome=FAILURE, trajectory=TRAJECTORY, update_history=(),
+    )
+    payload = narrow.as_payload()
+    assert "outcome" in payload
+    assert "trajectory" not in payload and "own_update_history" not in payload
+
+    wide = UpdaterView(
+        case_id="case.1",
+        channels=frozenset({"terminal_outcome", "trajectory", "update_process_memory"}),
+        outcome=FAILURE, trajectory=TRAJECTORY,
+        update_history=(UpdateRecord(0, "case.1", "failed", ("lesson.a",)),),
+    )
+    wide_payload = wide.as_payload()
+    assert "trajectory" in wide_payload
+    assert wide_payload["own_update_history"][0]["written"] == ["lesson.a"]
+
+
+def test_the_prompt_shows_the_artifact_but_only_shows_its_own_history_when_declared() -> None:
+    """Existing lessons are the thing being edited; the update history is the recursion."""
+
+    existing = (Lesson(text="Check the booking.", source_case="a", outcome="failed"),)
+    without = build_prompt(
+        UpdaterView(case_id="c", channels=frozenset({"terminal_outcome"}), outcome=FAILURE),
+        limit=3, existing=existing,
+    )
+    payload = json.loads(without.user)
+    assert payload["current_lessons"] == ["Check the booking."]
+    assert "own_update_history" not in payload
+
+    with_history = build_prompt(
+        UpdaterView(
+            case_id="c",
+            channels=frozenset({"terminal_outcome", "update_process_memory"}),
+            outcome=FAILURE,
+            update_history=(UpdateRecord(0, "prev", "failed", ("lesson.a",), followed_by_reward=0.0),),
+        ),
+        limit=3, existing=existing,
+    )
+    assert json.loads(with_history.user)["own_update_history"][0]["followed_by_reward"] == 0.0
+
+
+# -- the update loop -------------------------------------------------------------------
+
+
+def test_an_update_writes_lessons_and_records_that_it_did(tmp_path: Path) -> None:
+    writer = FakeWriter(("Confirm the passenger name before acting.",))
+    memory = _memory(tmp_path, writer)
+    added = memory.observe(case_id="case.1", outcome=FAILURE, trajectory=TRAJECTORY)
+    assert len(added) == 1
+    assert added[0].source_case == "case.1"
+    assert added[0].tools == ("get_booking", "cancel_booking")
+    history = memory.update_history()
+    assert len(history) == 1 and history[0].written == (added[0].lesson_id,)
+
+
+def test_the_update_history_accumulates_across_episodes(tmp_path: Path) -> None:
+    """It is the input the recursion needs, so it has to survive the process."""
+
+    memory = _memory(tmp_path, FakeWriter(("Lesson one.",)))
+    memory.observe(case_id="case.1", outcome=FAILURE)
+    memory.observe(case_id="case.2", outcome={**FAILURE, "result": "passed", "reward": 1.0})
+    history = memory.update_history()
+    assert [record.case_id for record in history] == ["case.1", "case.2"]
+    assert [record.update_index for record in history] == [0, 1]
+
+
+def test_a_writer_that_says_nothing_records_the_update_anyway(tmp_path: Path) -> None:
+    """An update that wrote nothing is an observation, not an absence of one."""
+
+    memory = _memory(tmp_path, FakeWriter(()))
+    assert memory.observe(case_id="case.1", outcome=FAILURE) == ()
+    assert len(memory.update_history()) == 1
+
+
+def test_the_updater_sees_the_history_only_when_the_channel_is_declared(tmp_path: Path) -> None:
+    """The whole experiment in one assertion."""
+
+    blind = FakeWriter(("Lesson from episode one.",))
+    memory = _memory(tmp_path / "blind", blind, channels=["terminal_outcome"])
+    memory.observe(case_id="case.1", outcome=FAILURE)
+    memory.observe(case_id="case.2", outcome=FAILURE)
+    assert "own_update_history" not in json.loads(
+        build_prompt(blind.views[-1], limit=3, existing=()).user
+    )
+
+    aware = FakeWriter(("Lesson from episode one.",))
+    memory = _memory(
+        tmp_path / "aware", aware,
+        channels=["terminal_outcome", "update_process_memory"],
+    )
+    memory.observe(case_id="case.1", outcome=FAILURE)
+    memory.observe(case_id="case.2", outcome=FAILURE)
+    payload = json.loads(build_prompt(aware.views[-1], limit=3, existing=()).user)
+    assert payload["own_update_history"][0]["case_id"] == "case.1"
+
+
+def test_updates_survive_a_restart(tmp_path: Path) -> None:
+    """An arm's artifact has to outlive the process, or nothing accumulates at all."""
+
+    first = _memory(tmp_path, FakeWriter(("Persisted lesson.",)))
+    first.observe(case_id="case.1", outcome=FAILURE)
+    second = _memory(tmp_path, FakeWriter(("Second lesson.",)))
+    assert [lesson.text for lesson in second.store.load()] == ["Persisted lesson."]
+    assert len(second.update_history()) == 1
+
+
+# -- injection -------------------------------------------------------------------------
+
+
+def test_the_wrapper_injects_a_system_message_before_the_user_turn() -> None:
+    memory = _memory(Path("/tmp/does-not-matter"))
+    memory.store.append([Lesson(text="Check the booking.", source_case="a", outcome="failed")])
+    memory.current_case = "case.2"
+    seen: list[list] = []
+
+    def turn(user_message, history):
+        seen.append(list(history))
+        return []
+
+    memory.wrap_turn(turn)("please cancel my flight", [{"role": "user", "content": "earlier"}])
+    injected = [entry for entry in seen[0] if entry["role"] == "system"]
+    assert len(injected) == 1
+    assert "Check the booking." in injected[0]["content"]
+    # and the history it was given is untouched ahead of it
+    assert seen[0][0] == {"role": "user", "content": "earlier"}
+    assert memory.injections[0].lesson_ids
+
+
+def test_nothing_is_injected_when_the_store_is_empty() -> None:
+    memory = _memory(Path("/tmp/does-not-matter-2"))
+    seen: list[list] = []
+    memory.wrap_turn(lambda message, history: seen.append(list(history)) or [])("hi", [])
+    assert seen[0] == []
+
+
+def test_the_contribution_names_the_channels_it_runs_with() -> None:
+    """A results file must say which ablation an arm was, not merely that it had memory."""
+
+    contribution = outcome_lesson_contribution(
+        state_dir=Path("/tmp/does-not-matter-3"), writer=FakeWriter(),
+        channels=["terminal_outcome", "update_process_memory"],
+    )
+    assert contribution.method_id == "outcome_lessons[terminal_outcome+update_process_memory]"
+    assert callable(contribution.wrap_turn) and callable(contribution.observe)
+
+
+def test_the_default_channels_are_the_blind_end_of_the_axis() -> None:
+    assert DEFAULT_CHANNELS == ("terminal_outcome",)
+
+
+# -- the real writer, without a network -------------------------------------------------
+
+
+def test_the_http_writer_parses_a_reply_and_tolerates_a_fence(monkeypatch) -> None:
+    from rsimem.memory_systems.outcome_lessons import updater as updater_module
+
+    class Response:
+        def __init__(self, body): self._body = body
+        def read(self): return json.dumps(self._body).encode()
+        def __enter__(self): return self
+        def __exit__(self, *exc): return False
+
+    body = {"choices": [{"message": {"content": '```json\n{"lessons": ["One.", "Two."]}\n```'}}]}
+    monkeypatch.setattr(updater_module.urllib.request, "urlopen", lambda *a, **k: Response(body))
+    writer = HttpLessonWriter(base_url="http://x", api_key="k", model="m", limit=2)
+    view = UpdaterView(case_id="c", channels=frozenset({"terminal_outcome"}), outcome=FAILURE)
+    assert writer(view, ()) == ("One.", "Two.")
+    assert writer.last_prompt_digest
+
+
+def test_a_malformed_reply_yields_no_lessons_rather_than_an_exception() -> None:
+    from rsimem.memory_systems.outcome_lessons.updater import _parse_lessons
+
+    assert _parse_lessons("I could not comply.", limit=3) == ()
+    assert _parse_lessons('{"lessons": "not a list"}', limit=3) == ()
+    assert _parse_lessons('{"lessons": ["ok", "", 7]}', limit=3) == ("ok",)
+
+
+# -- credit: what an update was worth ---------------------------------------------------
+
+
+def test_an_update_is_credited_when_its_lesson_reaches_the_next_episode(tmp_path: Path) -> None:
+    """The L1 arm exists to read this: without it the updater only knows what it did,
+    never whether it helped."""
+
+    memory = _memory(tmp_path, FakeWriter(("Check the booking before cancelling.",)),
+                     channels=["terminal_outcome", "update_process_memory"])
+    memory.observe(case_id="case.1", outcome=FAILURE)
+    assert memory.update_history()[0].followed_by_reward is None
+
+    # episode 2 is answered with the lesson from episode 1
+    memory.current_case = "case.2"
+    seen: list = []
+    memory.wrap_turn(lambda message, history: seen.append(list(history)) or [])("cancel my flight", [])
+    memory.observe(case_id="case.2", outcome={**FAILURE, "reward": 0.0})
+
+    history = memory.update_history()
+    assert history[0].followed_by_reward == 0.0
+    assert history[-1].followed_by_reward is None  # its own turn has not come yet
+
+
+def test_an_update_is_not_credited_for_an_episode_it_never_reached(tmp_path: Path) -> None:
+    """Crediting it would teach the updater from a comparison it never ran."""
+
+    memory = _memory(tmp_path, FakeWriter(("Check the booking.",)))
+    memory.observe(case_id="case.1", outcome=FAILURE)
+    memory.observe(case_id="case.2", outcome={**FAILURE, "reward": 1.0})  # nothing injected
+    assert memory.update_history()[0].followed_by_reward is None
+
+
+def test_credit_survives_a_restart_and_is_not_written_twice(tmp_path: Path) -> None:
+    memory = _memory(tmp_path, FakeWriter(("Lesson A.",)))
+    memory.observe(case_id="case.1", outcome=FAILURE)
+    memory.current_case = "case.2"
+    memory.wrap_turn(lambda message, history: [])("x", [])
+    memory.observe(case_id="case.2", outcome={**FAILURE, "reward": 0.0})
+    memory.observe(case_id="case.2", outcome={**FAILURE, "reward": 1.0})
+
+    restarted = _memory(tmp_path, FakeWriter(("Lesson B.",)))
+    credited = [r for r in restarted.update_history() if r.followed_by_reward is not None]
+    assert len(credited) == 1 and credited[0].followed_by_reward == 0.0
+
+
+def test_the_credited_update_is_visible_to_the_updater_only_under_its_channel(tmp_path: Path) -> None:
+    writer = FakeWriter(("Check the booking.",))
+    memory = _memory(tmp_path, writer, channels=["terminal_outcome", "update_process_memory"])
+    memory.observe(case_id="case.1", outcome=FAILURE)
+    memory.current_case = "case.2"
+    memory.wrap_turn(lambda message, history: [])("x", [])
+    memory.observe(case_id="case.2", outcome={**FAILURE, "reward": 0.0})
+
+    payload = json.loads(
+        build_prompt(writer.views[-1], limit=3, existing=memory.store.load()).user
+    )
+    assert payload["own_update_history"][0]["followed_by_reward"] == 0.0
+
+
+def test_lessons_carry_the_tools_the_episode_used() -> None:
+    """Retrieval keys on them; a count cannot tell cancelling from looking up the weather."""
+
+    from rsimem.campaign.tau2_arm import EpisodeRecord
+
+    record = EpisodeRecord(
+        arm="a", method="m", domain="airline", case_id="c", agent_model="x",
+        agent_endpoint="e", user_model="u", user_endpoint="e", judge_model="j",
+        reasoning_effort="low", termination="user_stop", reward=1.0, db_match=True,
+        harness_error=None, score_error=None, step_count=3, num_errors=0, tool_calls=2,
+        tools=("get_booking", "cancel_booking"), messages=6, wall_seconds=1.0,
+    )
+    contribution = outcome_lesson_contribution(
+        state_dir=Path("/tmp/does-not-matter-4"), writer=FakeWriter()
+    )
+    contribution.observe(record)
+    stored = LessonStore(Path("/tmp/does-not-matter-4") / "lessons.jsonl").load()
+    assert stored and stored[0].tools == ("get_booking", "cancel_booking")

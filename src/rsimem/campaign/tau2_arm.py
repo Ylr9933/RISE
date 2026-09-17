@@ -47,18 +47,26 @@ class MethodContribution:
     #: Environment the host should run with -- a persistent home directory, for instance,
     #: which is what makes memory outlive an episode.
     environment: Mapping[str, str] = field(default_factory=dict)
-    #: Optional wrapper around the host's turn, so a method can inject before it and
-    #: observe after it without the host knowing a method exists.  Applied by the host,
-    #: which is the only side that knows the turn's shape.
-    wrap_turn: Callable[[Any], Any] | None = None
+    #: Optional wrapper around the host's turn, so a method can inject before it and read
+    #: it after, without the host knowing a method exists.  Applied by the host, which is
+    #: the only side that knows the turn's shape; it takes the case ID as well as the turn,
+    #: because a method that accumulates has to know which episode it is in.
+    wrap_turn: Callable[[Any, str], Any] | None = None
+    #: Optional: called once per *measured* episode with its record, which is how a method
+    #: receives feedback.  Deliberately after scoring rather than during the episode -- a
+    #: method acting on a partial outcome would be doing something else -- and deliberately
+    #: not called for an unmeasured one, so lessons come from tasks rather than apparatus.
+    observe: Callable[[Any], None] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.method_id, str) or not self.method_id.strip():
             raise ValueError("method ID must be a non-empty string")
         object.__setattr__(self, "toolsets", tuple(self.toolsets))
         object.__setattr__(self, "environment", dict(self.environment))
-        if self.wrap_turn is not None and not callable(self.wrap_turn):
-            raise TypeError("wrap_turn must be callable when present")
+        for name in ("wrap_turn", "observe"):
+            hook = getattr(self, name)
+            if hook is not None and not callable(hook):
+                raise TypeError(f"{name} must be callable when present")
 
 
 def no_memory_arm() -> MethodContribution:
@@ -137,6 +145,9 @@ class EpisodeRecord:
     step_count: int
     num_errors: int
     tool_calls: int
+    #: The tool names, in order.  Kept because a method's retrieval keys on them and a
+    #: count cannot tell "cancelled the booking" from "looked up the weather".
+    tools: tuple[str, ...]
     messages: int
     wall_seconds: float
 
@@ -300,14 +311,14 @@ def run_case(
         return EpisodeRecord(
             **base, termination="harness_crash", reward=None, db_match=None,
             harness_error=f"{type(error).__name__}: {error}", score_error=None,
-            step_count=0, num_errors=0, tool_calls=0, messages=0,
+            step_count=0, num_errors=0, tool_calls=0, tools=(), messages=0,
             wall_seconds=time.perf_counter() - started,
         )
 
     wall = time.perf_counter() - started
     reward_info, score_error = _score_with_retries(benchmark, result, case)
     db = getattr(reward_info, "db_check", None) if reward_info is not None else None
-    return EpisodeRecord(
+    record = EpisodeRecord(
         **base,
         termination=getattr(
             result.termination_reason, "value", str(result.termination_reason)
@@ -319,9 +330,17 @@ def run_case(
         step_count=result.step_count,
         num_errors=result.num_errors,
         tool_calls=len(host_turn.executed or ()),
+        tools=tuple(
+            str(getattr(execution, "name", "")) for execution in (host_turn.executed or ())
+        ),
         messages=len(result.messages),
         wall_seconds=wall,
     )
+    if method.observe is not None and record.measured:
+        # Not for an unmeasured episode: telling the method about a harness failure would
+        # let it write lessons from the apparatus rather than from the task.
+        method.observe(record)
+    return record
 
 
 #: Backoff between scoring attempts.  A module constant rather than a parameter so that a

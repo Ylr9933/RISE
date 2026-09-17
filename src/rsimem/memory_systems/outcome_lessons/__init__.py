@@ -1,0 +1,325 @@
+"""A memory of lessons distilled from task outcomes: the method, and how it is contributed.
+
+The method keeps one artifact -- a list of short lessons -- and does three things with it:
+
+* **injects** the lessons that look relevant into the turn, so a later episode can benefit
+  from an earlier one;
+* **updates** the artifact after an episode, from whatever subset of the feedback channels
+  its run declared;
+* **records its own updates**, so that a later update can be shown what it decided and what
+  that decision was worth.
+
+The third is the point.  An updater that never sees its own history can only accumulate; an
+updater that sees it can change how it updates.  ``channels`` is therefore the method's one
+scientific parameter, and the ablation is a run configuration rather than a code change.
+
+Nothing here imports a host or a benchmark: the method is handed a turn and an episode
+outcome, and hands back a turn.  That is the whole interface, which is what lets it run
+under any host that can produce a turn.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+from .store import Lesson, LessonStore
+from .updater import (
+    LessonWriter,
+    UpdateRecord,
+    UpdaterView,
+    validate_channels,
+)
+
+#: The channels a run gets if it declares none: the outcome, and nothing about how it was
+#: reached.  Chosen as a default because it is the cheapest honest starting point -- it
+#: cannot see its own history, so it is the L0 end of the axis.
+DEFAULT_CHANNELS: tuple[str, ...] = ("terminal_outcome",)
+
+
+@dataclass(frozen=True, slots=True)
+class InjectedMemory:
+    """What was put in front of the model for one turn, so its use can be traced back."""
+
+    case_id: str
+    lesson_ids: tuple[str, ...]
+    chars: int
+
+
+class OutcomeLessonMemory:
+    """The method's state for one arm: the store, the writer, and the update history."""
+
+    def __init__(
+        self,
+        *,
+        state_dir: Path,
+        writer: LessonWriter,
+        channels: Sequence[str] = DEFAULT_CHANNELS,
+        inject_limit: int = 5,
+        lesson_limit: int = 3,
+    ) -> None:
+        self.channels = validate_channels(channels)
+        self.state_dir = Path(state_dir)
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.store = LessonStore(self.state_dir / "lessons.jsonl")
+        self.history_path = self.state_dir / "updates.jsonl"
+        # Credit is appended, never rewritten: an update record says what was decided, and a
+        # credit record says what that decision turned out to be worth.  Rewriting the first
+        # would destroy the very history the L1 arm exists to read.
+        self.credit_path = self.state_dir / "credits.jsonl"
+        self.writer = writer
+        self.inject_limit = int(inject_limit)
+        self.lesson_limit = int(lesson_limit)
+        self.injections: list[InjectedMemory] = []
+        self._pending_index: int | None = None
+
+    # -- reading side ------------------------------------------------------------------
+
+    def injectable(self, *, query: str, tools: Sequence[str] = ()) -> tuple[Lesson, ...]:
+        return self.store.retrieve(query=query, tools=tools, limit=self.inject_limit)
+
+    def render(self, lessons: Sequence[Lesson]) -> str:
+        """The block that reaches the model.  Empty when there is nothing to say."""
+
+        if not lessons:
+            return ""
+        lines = ["<memory>", "Lessons from earlier tasks:"]
+        lines.extend(f"- {lesson.text}" for lesson in lessons)
+        lines.append("</memory>")
+        return "\n".join(lines)
+
+    def wrap_turn(self, turn):
+        """Wrap a host turn: retrieve by the user's message, inject, then pass through.
+
+        The injection goes in as a system message immediately before the user's, which is
+        the position every provider we use accepts and which cannot be mistaken for
+        something the customer said.
+        """
+
+        def wrapped(user_message: str, history: Sequence[Mapping[str, Any]]):
+            lessons = self.injectable(query=user_message or "")
+            block = self.render(lessons)
+            if block:
+                self.injections.append(
+                    InjectedMemory(
+                        case_id=getattr(self, "current_case", ""),
+                        lesson_ids=tuple(lesson.lesson_id for lesson in lessons),
+                        chars=len(block),
+                    )
+                )
+                history = [*history, {"role": "system", "content": block}]
+            return turn(user_message, history)
+
+        return wrapped
+
+    # -- writing side ------------------------------------------------------------------
+
+    def view_for(
+        self,
+        *,
+        case_id: str,
+        outcome: Mapping[str, Any],
+        trajectory: Mapping[str, Any] | None = None,
+        canonical_events: Sequence[str] = (),
+        resource_telemetry: Mapping[str, Any] | None = None,
+    ) -> UpdaterView:
+        """Assemble the updater's view, filling in only the declared channels."""
+
+        return UpdaterView(
+            case_id=case_id,
+            channels=self.channels,
+            outcome=outcome,
+            trajectory=trajectory,
+            canonical_events=tuple(canonical_events),
+            provenance=tuple(
+                {"case_id": item.case_id, "lesson_ids": list(item.lesson_ids), "chars": item.chars}
+                for item in self.injections
+                if item.case_id == case_id
+            ),
+            update_history=self.update_history(),
+            resource_telemetry=resource_telemetry,
+        )
+
+    def _credits(self) -> dict[int, float]:
+        if not self.credit_path.is_file():
+            return {}
+        credited: dict[int, float] = {}
+        for line in self.credit_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                payload = json.loads(line)
+                credited[int(payload["update_index"])] = float(payload["reward"])
+        return credited
+
+    def update_history(self) -> tuple[UpdateRecord, ...]:
+        """Every update, with what it was worth joined in where that is known.
+
+        This is the record ``update_process_memory`` exposes.  Without the join it would say
+        only what the updater did; with it, the updater can see that its last decision was
+        followed by a failure -- which is the difference between a method that accumulates
+        and one whose operator can change.
+        """
+
+        if not self.history_path.is_file():
+            return ()
+        credited = self._credits()
+        return tuple(
+            UpdateRecord(
+                update_index=int(payload["update_index"]),
+                case_id=str(payload["case_id"]),
+                outcome=str(payload["outcome"]),
+                written=tuple(payload.get("written") or ()),
+                followed_by_reward=credited.get(int(payload["update_index"])),
+            )
+            for payload in (
+                json.loads(line)
+                for line in self.history_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            )
+        )
+
+    def _credit_previous_update(self, *, case_id: str, reward: Any) -> int | None:
+        """Record what the last update was worth, if its lessons reached this episode.
+
+        Only when they were actually injected: crediting an update for an episode it never
+        influenced would teach the updater from a comparison it never ran.
+        """
+
+        history = self.update_history()
+        if not history or reward is None:
+            return None
+        injected_here = {
+            lesson_id
+            for item in self.injections
+            if item.case_id == case_id
+            for lesson_id in item.lesson_ids
+        }
+        if not injected_here:
+            return None
+        last = history[-1]
+        if not injected_here & set(last.written):
+            return None
+        if last.followed_by_reward is not None:
+            return None
+        with self.credit_path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(
+                    {"update_index": last.update_index, "case_id": case_id, "reward": float(reward)},
+                    ensure_ascii=True,
+                )
+                + "\n"
+            )
+        return last.update_index
+
+    def observe(
+        self,
+        *,
+        case_id: str,
+        outcome: Mapping[str, Any],
+        trajectory: Mapping[str, Any] | None = None,
+        canonical_events: Sequence[str] = (),
+        resource_telemetry: Mapping[str, Any] | None = None,
+    ) -> tuple[Lesson, ...]:
+        """One update: read the view, ask the writer, store what comes back."""
+
+        self._credit_previous_update(case_id=case_id, reward=outcome.get("reward"))
+        existing = self.store.load()
+        view = self.view_for(
+            case_id=case_id,
+            outcome=outcome,
+            trajectory=trajectory,
+            canonical_events=canonical_events,
+            resource_telemetry=resource_telemetry,
+        )
+        texts = tuple(self.writer(view, existing))
+        lessons = tuple(
+            Lesson(
+                text=text,
+                source_case=case_id,
+                outcome=str(outcome.get("result", "unknown")),
+                tools=tuple(trajectory.get("tools", ()) if trajectory else ()),
+                update_index=len(self.update_history()),
+            )
+            for text in texts
+        )
+        added = self.store.append(lessons)
+        with self.history_path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(
+                    UpdateRecord(
+                        update_index=len(self.update_history()),
+                        case_id=case_id,
+                        outcome=str(outcome.get("result", "unknown")),
+                        written=tuple(lesson.lesson_id for lesson in added),
+                    ).to_json(),
+                    ensure_ascii=True,
+                )
+                + "\n"
+            )
+        return added
+
+
+__all__ = [
+    "DEFAULT_CHANNELS",
+    "InjectedMemory",
+    "OutcomeLessonMemory",
+    "outcome_lesson_contribution",
+]
+
+
+def outcome_lesson_contribution(
+    *,
+    state_dir: Path,
+    writer: LessonWriter,
+    channels: Sequence[str] = DEFAULT_CHANNELS,
+    inject_limit: int = 5,
+    lesson_limit: int = 3,
+):
+    """The method as an arm contribution: a wrapper in, feedback out.
+
+    Returned as a contribution rather than as a method object because that is the seam the
+    run layer composes -- the arm says "this method, these channels", and nothing in either
+    slot has to know this method exists.
+    """
+
+    from rsimem.campaign.tau2_arm import MethodContribution
+
+    memory = OutcomeLessonMemory(
+        state_dir=state_dir,
+        writer=writer,
+        channels=channels,
+        inject_limit=inject_limit,
+        lesson_limit=lesson_limit,
+    )
+
+    def wrap(turn, case_id):
+        memory.current_case = case_id
+        return memory.wrap_turn(turn)
+
+    def observe(record) -> None:
+        memory.observe(
+            case_id=record.case_id,
+            outcome={
+                "result": "passed" if record.reward == 1.0 else "failed",
+                "reward": record.reward,
+                "database_match": record.db_match,
+                "termination": record.termination,
+            },
+            trajectory={
+                "tools": list(getattr(record, "tools", ()) or ()),
+                "steps": record.step_count,
+                "errors": record.num_errors,
+            },
+            resource_telemetry={
+                "wall_seconds": record.wall_seconds,
+                "tool_calls": record.tool_calls,
+                "messages": record.messages,
+            },
+        )
+
+    return MethodContribution(
+        method_id=f"outcome_lessons[{'+'.join(sorted(validate_channels(channels)))}]",
+        wrap_turn=wrap,
+        observe=observe,
+    )

@@ -88,8 +88,15 @@ def parse_tasks(spec: str, total: int) -> list[int]:
     return indices
 
 
-def build_method(name: str, state_dir: Path):
-    """The one place an arm's method is chosen -- by the run layer, not by a slot."""
+def build_method(name: str, state_dir: Path, channels: str):
+    """The one place an arm's method is chosen -- by the run layer, not by a slot.
+
+    ``outcome-lessons`` is the method the L axis is about: it keeps a list of lessons and
+    updates it from the episode outcomes, and ``--channels`` says what its updater is shown
+    while doing so.  Declaring ``update_process_memory`` is the whole experiment: with it
+    the updater sees its own earlier decisions and what they were worth, without it the
+    updater can only accumulate.
+    """
 
     if name == "none":
         return no_memory_arm()
@@ -97,6 +104,20 @@ def build_method(name: str, state_dir: Path):
         from rsimem.hosts.hermes.hermes_tau2_host import memory_contribution
 
         return memory_contribution()
+    if name == "outcome-lessons":
+        from rsimem.memory_systems.outcome_lessons import outcome_lesson_contribution
+        from rsimem.memory_systems.outcome_lessons.updater import HttpLessonWriter
+
+        declared = tuple(part.strip() for part in channels.split(",") if part.strip())
+        return outcome_lesson_contribution(
+            state_dir=state_dir / "lessons",
+            writer=HttpLessonWriter(
+                base_url=AGENT_BASE_URL or "",
+                api_key=AGENT_API_KEY or "",
+                model=AGENT_MODEL,
+            ),
+            channels=declared,
+        )
     raise SystemExit(f"unknown method {name!r}; add it to build_method in the run layer")
 
 
@@ -106,6 +127,12 @@ def main() -> int:
     parser.add_argument("--split", default="train", choices=[s.value for s in BenchmarkSplit] + ["base"])
     parser.add_argument("--arm", default="off")
     parser.add_argument("--method", default="none")
+    parser.add_argument(
+        "--channels",
+        default="terminal_outcome",
+        help="feedback channels the method's updater may see, comma separated "
+             "(the L-axis switch; see rsimem.memory.feedback_channels)",
+    )
     parser.add_argument("--tasks", default="0-9")
     parser.add_argument("--out", required=True)
     parser.add_argument("--state-dir", default=None)
@@ -127,9 +154,10 @@ def main() -> int:
 
     state_dir = Path(args.state_dir or f".scratch/arms/{args.arm}")
     state_dir.mkdir(parents=True, exist_ok=True)
-    method = build_method(args.method, state_dir)
+    method = build_method(args.method, state_dir, args.channels)
 
     strategy = {
+        "method": method.method_id,
         "agent_model": AGENT_MODEL,
         "agent_endpoint": AGENT_BASE_URL or "default",
         "user_model": USER_MODEL,
@@ -153,8 +181,9 @@ def main() -> int:
         f"arm={args.arm} method={method.method_id} domain={args.domain} split={split.value}\n"
         f"  agent={AGENT_MODEL} @ {AGENT_BASE_URL}\n"
         f"  user ={USER_MODEL} @ {USER_BASE_URL}\n"
-        f"  judge={judge}{' (OVERRIDDEN)' if JUDGE_OVERRIDE else ''}   "
-        f"cases={len(cases)}   state={state_dir}",
+        f"  judge={judge}{' (OVERRIDDEN)' if JUDGE_OVERRIDE else ''}\n"
+        f"  method={method.method_id}\n"
+        f"  cases={len(cases)}   state={state_dir}",
         flush=True,
     )
 
