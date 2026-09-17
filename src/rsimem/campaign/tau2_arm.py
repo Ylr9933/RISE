@@ -127,6 +127,10 @@ class EpisodeRecord:
 
     arm: str
     method: str
+    #: Whether the method was allowed to update during this episode.  A row that does not
+    #: say this cannot be placed in a train or a held-out phase after the fact, and the two
+    #: phases differ in exactly this.
+    learning: bool
     domain: str
     case_id: str
     agent_model: str
@@ -216,6 +220,7 @@ def run_arm(
     split: Any,
     strategy: Mapping[str, str],
     max_steps: int,
+    learn: bool = True,
     options: Mapping[str, Any] | None = None,
     on_record: Callable[[EpisodeRecord], None] | None = None,
 ) -> tuple[EpisodeRecord, ...]:
@@ -240,6 +245,7 @@ def run_arm(
             split=split,
             strategy=strategy,
             max_steps=max_steps,
+            learn=learn,
             options=options,
         )
         records.append(record)
@@ -272,6 +278,7 @@ def run_case(
     split: Any,
     strategy: Mapping[str, str],
     max_steps: int,
+    learn: bool = True,
     options: Mapping[str, Any] | None = None,
 ) -> EpisodeRecord:
     """One case: run it, then score it -- and never let the second destroy the first."""
@@ -279,6 +286,7 @@ def run_case(
     base: dict[str, Any] = {
         "arm": arm,
         "method": method.method_id,
+        "learning": learn,
         "domain": getattr(split, "value", str(split)),
         "case_id": str(getattr(case, "case_id", "unknown")),
         **{
@@ -336,9 +344,11 @@ def run_case(
         messages=len(result.messages),
         wall_seconds=wall,
     )
-    if method.observe is not None and record.measured:
-        # Not for an unmeasured episode: telling the method about a harness failure would
-        # let it write lessons from the apparatus rather than from the task.
+    if method.observe is not None and record.measured and learn:
+        # Two conditions, both deliberate.  Not for an unmeasured episode: telling the
+        # method about a harness failure would let it write lessons from the apparatus
+        # rather than from the task.  And not when the run is frozen: a held-out phase that
+        # kept updating would be measuring the artifact it is in the middle of changing.
         method.observe(record)
     return record
 

@@ -16,6 +16,23 @@ either slot.
 judged by ``gpt-4.1-2025-04-14``, which none of our endpoints serves, so a retail arm
 cannot be scored without either an endpoint that has it or this override.  An override is
 printed loudly and recorded on every row, because it changes what the reward means.
+
+A memory arm is measured in two phases, and the point of the split is that the second one
+cannot learn:
+
+    # 1. train: the method updates from every measured episode
+    arm_run.py --split train --tasks 0-29 --method outcome-lessons --state-dir S ...
+    # 2. held-out: the same artifact, frozen, on cases the method has never seen
+    arm_run.py --split final --tasks 0-19 --method outcome-lessons --state-dir S --no-update ...
+
+``--split`` speaks the contract's roles, not tau2's names: ``train`` is tau2's ``train``
+(74 retail / 30 airline cases) and ``final`` is tau2's ``test`` (40 / 20) -- the held-out
+one.  ``validation`` is refused because tau2 ships no such split, and ``base`` is accepted
+only as the training set.
+
+Without the freeze, phase 2 keeps updating from the very cases it is being scored on, so its
+score describes an artifact that is still moving.  Without the split, every score is partly
+in-sample.  Every row records which phase it came from.
 """
 
 from __future__ import annotations
@@ -136,6 +153,12 @@ def main() -> int:
     parser.add_argument("--tasks", default="0-9")
     parser.add_argument("--out", required=True)
     parser.add_argument("--state-dir", default=None)
+    parser.add_argument(
+        "--no-update",
+        action="store_true",
+        help="frozen phase: inject from the artifact, do not update it.  A held-out "
+             "measurement is train with the same --state-dir, then this.",
+    )
     parser.add_argument("--max-steps", type=int, default=60)
     parser.add_argument("--max-iterations", type=int, default=20)
     args = parser.parse_args()
@@ -182,7 +205,8 @@ def main() -> int:
         f"  agent={AGENT_MODEL} @ {AGENT_BASE_URL}\n"
         f"  user ={USER_MODEL} @ {USER_BASE_URL}\n"
         f"  judge={judge}{' (OVERRIDDEN)' if JUDGE_OVERRIDE else ''}\n"
-        f"  method={method.method_id}\n"
+        f"  method={method.method_id}   phase="
+        f"{'frozen (no update)' if args.no_update else 'learning'}\n"
         f"  cases={len(cases)}   state={state_dir}",
         flush=True,
     )
@@ -214,6 +238,7 @@ def main() -> int:
             split=split,
             strategy=strategy,
             max_steps=args.max_steps,
+            learn=not args.no_update,
             options={"user_llm": USER_MODEL, "user_llm_args": {"temperature": 0.0}},
             on_record=record_and_report,
         )

@@ -364,7 +364,7 @@ def test_lessons_carry_the_tools_the_episode_used() -> None:
     from rsimem.campaign.tau2_arm import EpisodeRecord
 
     record = EpisodeRecord(
-        arm="a", method="m", domain="airline", case_id="c", agent_model="x",
+        arm="a", method="m", learning=True, domain="airline", case_id="c", agent_model="x",
         agent_endpoint="e", user_model="u", user_endpoint="e", judge_model="j",
         reasoning_effort="low", termination="user_stop", reward=1.0, db_match=True,
         harness_error=None, score_error=None, step_count=3, num_errors=0, tool_calls=2,

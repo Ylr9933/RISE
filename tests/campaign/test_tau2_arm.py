@@ -95,7 +95,7 @@ def fake_host(seen: list[dict]):
     return factory
 
 
-def _run(cases, *, method=None, host_seen=None, **kwargs):
+def _run(cases, *, method=None, host_seen=None, learn=True, **kwargs):
     benchmark = FakeBenchmark(cases)
     records = run_arm(
         arm="test",
@@ -107,6 +107,7 @@ def _run(cases, *, method=None, host_seen=None, **kwargs):
         split="train",
         strategy={"agent_model": "a", "user_model": "u", "judge_model": "j"},
         max_steps=10,
+        learn=learn,
         options={"user_llm": "openai/x"},
         **kwargs,
     )
@@ -277,3 +278,50 @@ def test_the_fingerprint_ignores_what_a_provider_changes_between_calls() -> None
     first = "ServiceUnavailableError: no channel (request id: 202609170841056258325690PFeme3kY)"
     second = "ServiceUnavailableError: no channel (request id: 202609170904366934457350PFeme3kwFx)"
     assert tau2_arm.failure_fingerprint(first) == tau2_arm.failure_fingerprint(second)
+
+
+# -- frozen phases: use the artifact, do not change it ----------------------------------
+
+
+class _RecordingMethod:
+    def __init__(self) -> None:
+        self.observed: list[str] = []
+
+    def contribution(self) -> MethodContribution:
+        def observe(record) -> None:
+            self.observed.append(record.case_id)
+
+        return MethodContribution(method_id="m", observe=observe)
+
+
+def test_a_frozen_run_does_not_let_the_method_update() -> None:
+    """A held-out phase that kept updating would measure the artifact it is changing."""
+
+    recorder = _RecordingMethod()
+    _, records = _run([FakeCase("case.1")], method=recorder.contribution(), learn=False)
+    assert recorder.observed == []
+    assert records[0].learning is False
+
+
+def test_a_learning_run_does_update() -> None:
+    recorder = _RecordingMethod()
+    _, records = _run([FakeCase("case.1")], method=recorder.contribution(), learn=True)
+    assert recorder.observed == ["case.1"]
+    assert records[0].learning is True
+
+
+def test_an_unmeasured_episode_is_never_fed_back_even_while_learning() -> None:
+    """Otherwise the method writes lessons from the apparatus rather than from the task."""
+
+    recorder = _RecordingMethod()
+    _, records = _run([FakeCase("broke", fails=True)], method=recorder.contribution())
+    assert recorder.observed == []
+
+
+def test_every_row_says_which_phase_it_belongs_to() -> None:
+    """Without it, a train and a held-out file cannot be told apart afterwards."""
+
+    _, train = _run([FakeCase("case.1")], learn=True)
+    _, held_out = _run([FakeCase("case.1")], learn=False)
+    assert train[0].learning is True and held_out[0].learning is False
+    assert train[0].to_json()["learning"] is True
