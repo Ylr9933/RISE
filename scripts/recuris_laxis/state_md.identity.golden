@@ -1,0 +1,23 @@
+# Cross-round memory (driver-maintained ground truth)
+
+## Lessons (distilled from validated outcomes — READ AND OBEY)
+LESSON-ONE
+LESSON-TWO
+
+## Package changelog (what is in the current package and why)
+- round 1: add card
+- round 2: raise top_k
+
+## Cells lost since last round (paired, same seed)
+t1: 1.0 -> 0.0
+
+## Regression suspects (tasks that got WORSE after the last accepted change)
+- suspect.alpha
+- suspect.beta
+
+## Latest validated round review (READ BEFORE PROPOSING CHANGES)
+REVIEW-BODY
+
+## Ledger tail (recent attempts, machine-recorded)
+{"event_id": "round:1:accepted", "round": 1}
+{"event_id": "round:2:accepted", "round": 2}
