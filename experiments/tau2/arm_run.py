@@ -58,6 +58,7 @@ from pathlib import Path
 sys.path.insert(0, "src")
 
 from rsimem.benchmarks.tau2.adapter import Tau2BenchmarkAdapter  # noqa: E402
+from rsimem.campaign.provenance import capture_provenance, write_provenance  # noqa: E402
 from rsimem.campaign.tau2_arm import (  # noqa: E402
     no_memory_arm,
     run_arm,
@@ -253,6 +254,38 @@ def main() -> int:
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
+
+    # Written before the first episode, not after the last: a run that dies halfway still
+    # has to say what it was made of, and the file a reader finds first should be the one
+    # that places the results beside it.
+    provenance = capture_provenance(
+        repo_root=Path.cwd(),
+        tau2_root=root,
+        configuration={
+            "arm": args.arm,
+            "method": method.method_id,
+            "channels": sorted(str(part).strip() for part in args.channels.split(",") if part.strip()),
+            "domain": args.domain,
+            "split": split.value,
+            "cases": [case.case_id for case in cases],
+            "learning": not args.no_update,
+            "agent": {"model": AGENT_MODEL, "endpoint": AGENT_BASE_URL, "reasoning": REASONING_EFFORT},
+            "user": {"model": USER_MODEL, "endpoint": USER_BASE_URL},
+            "updater": {"model": UPDATER_MODEL, "reasoning": UPDATER_REASONING},
+            "judge": {"model": judge, "overridden": bool(JUDGE_OVERRIDE)},
+            "max_steps": args.max_steps,
+            "state_dir": str(state_dir),
+        },
+    )
+    write_provenance(out.with_suffix(out.suffix + ".provenance.json"), provenance)
+    revision = (provenance["git"]["revision"] or "unknown")[:12]
+    print(
+        f"  provenance: revision={revision} "
+        f"clean={provenance['git']['workingTreeClean']} "
+        f"-> {out.name}.provenance.json",
+        flush=True,
+    )
+
     handle = out.open("w", encoding="utf-8")
 
     def record_and_report(record) -> None:

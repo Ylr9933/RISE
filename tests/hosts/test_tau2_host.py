@@ -36,10 +36,13 @@ def built(monkeypatch):
         seen["hermes_home"] = os.environ.get("HERMES_HOME")
         return _FakeAgent()
 
-    def fake_turn(agent):
+    def fake_turn(agent, usage=None):
         seen["agent"] = agent
+        seen["usage"] = usage
 
         def turn(user_message, history):
+            if usage is not None:
+                usage.append({"total_tokens": 10, "api_calls": 1})
             return []
 
         return turn
@@ -146,3 +149,14 @@ def test_memory_contribution_is_only_the_tools() -> None:
     assert contribution.toolsets == ("memory", "skills", "session_search")
     assert contribution.environment == {}
     assert memory_contribution(toolsets=("memory",)).toolsets == ("memory",)
+
+
+def test_the_host_hands_back_a_usage_sink_it_fills_each_turn(tmp_path: Path, built) -> None:
+    """A campaign that cannot cost an episode cannot plan one; the host reports what the
+    model spent rather than discarding it."""
+
+    host_turn = _host()(object(), method=no_memory_arm(), state_dir=tmp_path, case_id="case.1")
+    assert host_turn.usage == []
+    host_turn.turn("hello", ())
+    host_turn.turn("again", ())
+    assert [entry["total_tokens"] for entry in host_turn.usage] == [10, 10]
