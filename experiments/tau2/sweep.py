@@ -92,6 +92,20 @@ def main() -> int:
     parser.add_argument("--root", default=".scratch/sweeps")
     parser.add_argument("--max-steps", type=int, default=60)
     parser.add_argument(
+        "--replicates",
+        type=int,
+        default=1,
+        help="how many times to run each phase.  Replicates are not a luxury here: one flip "
+             "in eighty episodes was measured on airline, and a single disagreement moves a "
+             "ten-case mean by ten points",
+    )
+    parser.add_argument(
+        "--headroom-arm",
+        action="store_true",
+        help="also run the baseline (no method) over the same cases, which is what says "
+             "whether the tasks can distinguish anything at all",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true", help="print the arms and the commands, run nothing"
     )
     args = parser.parse_args()
@@ -141,24 +155,56 @@ def main() -> int:
     }
     write_provenance(root / "sweep.json", manifest)
 
-    for name, subset in arms:
-        state_dir = root / name / "state"
+    jobs = [
+        (name, subset, replicate) for name, subset in arms
+        for replicate in range(args.replicates)
+    ]
+    if args.headroom_arm:
+        jobs.insert(0, ("baseline", frozenset(), 0))
+
+    for name, subset, replicate in jobs:
+        state_dir = root / f"{name}.r{replicate}" / "state"
         for split, tasks in ((args.split_train, args.tasks_train),
                              (args.split_final, args.tasks_final)):
             phase = "train" if split == args.split_train else "final"
+            method = "none" if name == "baseline" else args.method
             code = _run_phase(
-                name=f"{name}/{phase}", arm=f"{args.name}-{name}-{phase}", channels=subset,
-                domain=args.domain, split=split, tasks=tasks, method=args.method,
-                state_dir=state_dir, out=root / f"{name}.{phase}.jsonl",
+                name=f"{name}.r{replicate}/{phase}",
+                arm=f"{args.name}-{name}.r{replicate}-{phase}",
+                channels=subset or frozenset({"terminal_outcome"}),
+                domain=args.domain, split=split, tasks=tasks, method=method,
+                state_dir=state_dir, out=root / f"{name}.r{replicate}.{phase}.jsonl",
                 max_steps=args.max_steps, extra_env=extra_env,
             )
             if code != 0:
-                print(f"\n{name}/{phase} exited {code}; stopping the sweep", flush=True)
+                print(f"\n{name}.r{replicate}/{phase} exited {code}; stopping the sweep",
+                      flush=True)
                 return code
 
+    # Summarised here rather than left to a hand-written command: the two mistakes made
+    # today were both a comparison assembled by hand from the wrong files.
     print(f"\nsweep written to {root}")
-    print("compare the held-out arms with:")
-    print(f"  experiments/tau2/compare_arms.py {root}/base.final.jsonl {root}/<arm>.final.jsonl")
+    summaries: list[tuple[str, float, int]] = []
+    for name, _, _ in jobs:
+        rewards: list[float] = []
+        for replicate in range(args.replicates if name != "baseline" else 1):
+            path = root / f"{name}.r{replicate}.final.jsonl"
+            if not path.is_file():
+                continue
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    row = json.loads(line)
+                    if row.get("reward") is not None:
+                        rewards.append(float(row["reward"]))
+        if rewards:
+            summaries.append((name, sum(rewards) / len(rewards), len(rewards)))
+    if summaries:
+        print(f"\n{'arm':<28}{'held-out mean':>15}{'measured':>10}")
+        for name, mean, count in summaries:
+            print(f"{name:<28}{mean:>15.3f}{count:>10}")
+        print("\nper task, and whether any task can distinguish the arms at all:")
+        print(f"  experiments/tau2/classify_tasks.py --domain {args.domain} "
+              f"--baseline {root}/baseline.r0.final.jsonl --candidate {root}/<arm>.r0.final.jsonl")
     return 0
 
 
