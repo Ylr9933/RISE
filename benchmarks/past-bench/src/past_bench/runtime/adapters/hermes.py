@@ -1106,6 +1106,7 @@ class HermesAdapter(RuntimeAdapter):
             HermesExperimentConfig,
         )
         from rsimem.hosts.hermes.hermes_past_bridge import HermesPastBenchBridge
+        from rsimem.memory_systems.adamem import ADAMEM_BINDING
         from rsimem.memory_systems.registry import HERMES_NATIVE_BINDING
         from rsimem.lifecycle import (
             HermesLifecycleConfig,
@@ -1200,8 +1201,13 @@ class HermesAdapter(RuntimeAdapter):
             HermesExperimentConfig(
                 HermesExecutionMode(mode),
                 # Which memory system this run composes is the run layer's decision; the
-                # host is told, never asked to guess.
-                binding=HERMES_NATIVE_BINDING,
+                # host is told, never asked to guess.  A run carrying a policy artifact is
+                # an AdaMem run, and AdaMem is what knows how to read one.
+                binding=(
+                    ADAMEM_BINDING
+                    if static_writeback_config.adamem_policy_path is not None
+                    else HERMES_NATIVE_BINDING
+                ),
                 adapter_failure_policy=HermesAdapterFailurePolicy(
                     str(rsimem_cfg.get("adapter_failure_policy") or "fail_closed")
                 ),

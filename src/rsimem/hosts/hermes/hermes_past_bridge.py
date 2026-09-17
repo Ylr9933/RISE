@@ -66,7 +66,8 @@ from rsimem.memory.process_signal import (
     build_process_signal_cases,
     build_joined_process_signal_cases,
 )
-from rsimem.memory.live_writeback import (
+from rsimem.memory.live_writeback import (  # CompletionClient is re-exported here
+    CompletionClient,
     ExtractionPromptRuntimeScope,
     StaticSemanticBoundaryResult,
     StaticSemanticWritebackConfig,
@@ -150,7 +151,6 @@ from rsimem.memory.pure_extraction import (
 )
 from rsimem.memory.pure_process import JsonPureProcessEventArchive, PureProcessCorpus
 from rsimem.memory.revocation import JsonRevocationRegistry
-from rsimem.memory_systems.static_writeback import CompletionClient, FrozenUtilityGate
 from rsimem.run_contract import (
     AdapterStatus,
     CanonicalHostEvent,
@@ -462,17 +462,25 @@ class HermesPastBenchBridge:
             extraction_revocation_registry = None
             adamem_binding = None
             if static_writeback_config.adamem_policy_path is not None:
+                # The host owns the file handling -- where the artifact may live, that it is
+                # readable, that it parses -- and the injected binder owns its meaning.  A
+                # method that needs a policy artifact supplies one; a host handed a path but
+                # no binder refuses the run rather than quietly dropping the policy, which
+                # would measure a different method than the run named.
+                binder = config.binding.policy_binder
+                if binder is None:
+                    raise ValueError(
+                        "a policy artifact was configured but the injected memory system "
+                        "cannot read one"
+                    )
                 policy_path = Path(static_writeback_config.adamem_policy_path).expanduser().resolve()
                 capture_root = self.evidence_path.parent.resolve()
                 if not policy_path.is_relative_to(capture_root):
                     raise ValueError("AdaMem policy must stay inside capture artifacts")
                 try:
                     import json
-                    from rsimem.memory_systems.adamem.adapter import AdaMemPolicy, bind_to_static_writeback
 
-                    adamem_binding = bind_to_static_writeback(
-                        AdaMemPolicy.from_payload(json.loads(policy_path.read_text(encoding="utf-8")))
-                    )
+                    adamem_binding = binder(json.loads(policy_path.read_text(encoding="utf-8")))
                 except (OSError, ValueError, json.JSONDecodeError) as exc:
                     raise ValueError("AdaMem policy artifact is invalid") from exc
             if static_writeback_config.adaptive_enabled:
@@ -564,11 +572,10 @@ class HermesPastBenchBridge:
                 ),
                 observer=self.ledger,
                 ingestion_observer=static_ingestion_observer,
-                utility_gate=(
-                    FrozenUtilityGate()
-                    if static_writeback_config.utility_enabled
-                    else None
-                ),
+                # No utility gate: ``utility_enabled`` is true only for the two legacy
+                # utility modes, and ``StaticSemanticWritebackConfig.__post_init__`` rejects
+                # both, so there has never been a gate to build here.
+                utility_gate=None,
                 adaptive_policy_store=adaptive_store,
                 adaptive_parameters=static_writeback_config.adaptive_parameters,
                 require_adaptive_policy=static_writeback_config.adaptive_enabled,

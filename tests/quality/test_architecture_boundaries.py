@@ -203,17 +203,13 @@ def test_benchmarks_never_import_hosts_or_methods() -> None:
     assert offenders == []
 
 
-#: Known host -> method wiring, with the reason.  This is debt, not a design: the host
-#: must not know which methods exist, or every new method needs a host edit -- the
-#: coupling the benchmark x host x method split exists to remove.  The two entries are
-#: both *composition* decisions that belong to the run layer (which memory system does
-#: this arm use?) and are recorded here so the rule bites for anything new while the
-#: refactor is pending.  The size assertion below makes this list a ratchet: it may
-#: shrink, never grow.
-HOST_METHOD_WIRING = {
-    "src/rsimem/hosts/hermes/hermes_past_bridge.py":
-        "the static-writeback/AdaMem run wiring; to move behind an injected factory",
-}
+#: Known host -> method wiring, with the reason.  Empty, and it stays that way: the host
+#: must not know which methods exist, or every new method needs a host edit -- the coupling
+#: the benchmark x host x method split exists to remove.  Which memory system a run
+#: composes is a *composition* decision, so it belongs to the run layer, and the host
+#: receives a ``MemorySystemBinding`` instead of importing one.  The size assertion below
+#: makes this a ratchet: it may shrink, never grow -- and it is now at zero.
+HOST_METHOD_WIRING: dict[str, str] = {}
 
 
 def test_hosts_do_not_import_methods_beyond_registered_wiring() -> None:
@@ -230,7 +226,7 @@ def test_hosts_do_not_import_methods_beyond_registered_wiring() -> None:
     assert offenders == []
     for relative in HOST_METHOD_WIRING:
         assert (ROOT / relative).is_file(), f"stale host-method wiring entry: {relative}"
-    assert len(HOST_METHOD_WIRING) <= 1, (
+    assert len(HOST_METHOD_WIRING) <= 0, (
         "the host -> method wiring ratchet only turns one way: remove an entry by "
         "injecting the dependency from the run layer, never by adding one"
     )

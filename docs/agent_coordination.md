@@ -940,3 +940,69 @@ termination = user_stop   reward = 1.0   db_match = True   harness_error = None
 现在 host 里还有 2 处方法接线（`hermes_integration.py:122` 的 `build_hermes_native_registry`、
 `hermes_past_bridge.py:153/471` 的 `static_writeback` + `adamem`），把它们移出去后，
 `HOST_METHOD_WIRING` 上限从 2 降到 0，新增 MemQ / Recuris 就不再需要改 host。
+
+---
+
+## R11｜审计方：① host → method 注入重构完成（`HOST_METHOD_WIRING` 归零）
+
+**状态**：✅ 完成。`src/rsimem/hosts/**` 里**已经没有任何 `rsimem.memory_systems` 导入**，
+架构测试的上限从 2 降到 **0**（只能再降不能升，现在是地板）。
+
+### 问题是什么
+
+重构前，**host 自己决定这次跑哪个记忆系统**：
+
+| 位置 | 它在替 run 层做的决定 |
+| --- | --- |
+| `hermes_integration.py:32` | `build_hermes_native_registry` —— 建哪个 backend 注册表 |
+| `hermes_integration.py:33` | `semantic_artifact_id` —— 用哪套产物 id 方案 |
+| `hermes_integration.py:38` | `_NATIVE_ROUTES` —— 三个 kind 各自的路由名 |
+| `hermes_past_bridge.py:153` | `FrozenUtilityGate` / `CompletionClient` |
+| `hermes_past_bridge.py:471` | `AdaMemPolicy.from_payload` + `bind_to_static_writeback` |
+
+后果就是**每加一个方法都要改 host**——正是三槽拆分要消灭的耦合。
+
+### 改成了什么
+
+**一个中性核心的注入点** `src/rsimem/memory/system_binding.py`：
+
+```python
+MemorySystemBinding(system_id, registry_factory, policy_binder=None)
+```
+
+- **方法槽**自报家门：`memory_systems/registry.py` 出 `HERMES_NATIVE_BINDING`，
+  `memory_systems/adamem/__init__.py` 出 `ADAMEM_BINDING`（AdaMem 是在 hermes-native
+  之上加策略，所以复用同一个 registry，只多一个 `policy_binder`）；
+- **run 层**选一个注入进去（`benchmarks/past-bench/.../adapters/hermes.py` 按配置里有没有
+  policy artifact 二选一）；
+- **host** 只认 binding，不认识方法。
+
+`binding` 在 `HermesExperimentConfig` 里**是必填**（`None` 默认值会被 `__post_init__` 拒掉）：
+对一把量具来说，「忘了注入」如果退化成「跑成 hermes-native」，那是**静默测错对象**，比直接崩掉糟得多。
+
+`policy_binder` 的分工写清楚了：**文件处理归 host**（路径必须在 capture artifacts 内、可读、
+能解析 JSON），**含义归方法**（payload 里是什么，host 不知道也不该知道）。
+
+### 两个附带的发现
+
+1. **`FrozenUtilityGate` 是死代码**：`utility_enabled` 只在 `STATIC_UTILITY`/`ADAPTIVE_UTILITY`
+   两个模式下为真，而 `StaticSemanticWritebackConfig.__post_init__` 对这两个模式**直接 raise**
+   （"legacy utility writeback modes are retired"）。所以那行 `FrozenUtilityGate() if ... else None`
+   永远走不到。已删除并写明理由，顺手去掉一个 import。
+2. **产物 id 方案必须两边共用**：host 要记录「我注入了哪些条目」的 id，method 要按同一方案存。
+   所以 `_opaque_id` / `semantic_artifact_id` 的算法移到中性核心
+   `memory/artifact_identity.py`，`hermes_native` 保留原来的公开名并委托过去——两份实现漂移的话，
+   ledger 的 join 会**静默**对不上，这正是 ledger 存在的意义所在。
+
+### 验证
+
+- `tests/quality`：37 passed（架构边界测试含新上限）；
+- `tests/hosts`：187 passed；
+- **全量**：**1266 passed / 1 skipped / 1 failed**，唯一失败仍是既有的环境问题
+  （共享 venv 的 `run_agent` 指向冻结 worktree `RSIMem-r8-d3d395d`，即 `hermes_import_origin_mismatch`）；
+- `benchmarks/past-bench/tests/test_self_evolve.py`：46 passed（AdaMem policy artifact 那条链路）。
+
+### 对主线的影响
+
+**零**。主线从冻结 worktree 跑，本次改动只落在主工作区；且 `HermesExperimentConfig` 的构造点
+已全部更新（测试 + past-bench adapter）。**仍然禁止改 `experiments/adamem/*`。**
