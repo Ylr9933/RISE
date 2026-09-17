@@ -105,7 +105,8 @@ def _run(cases, *, method=None, host_seen=None, learn=True, **kwargs):
         method=method or no_memory_arm(),
         state_dir=Path(".scratch/does-not-matter"),
         split="train",
-        strategy={"agent_model": "a", "user_model": "u", "judge_model": "j"},
+        strategy={"agent_model": "a", "user_model": "u", "judge_model": "j",
+                  "updater_model": ""},
         max_steps=10,
         learn=learn,
         options={"user_llm": "openai/x"},
@@ -325,3 +326,26 @@ def test_every_row_says_which_phase_it_belongs_to() -> None:
     _, held_out = _run([FakeCase("case.1")], learn=False)
     assert train[0].learning is True and held_out[0].learning is False
     assert train[0].to_json()["learning"] is True
+
+
+def test_a_failing_updater_is_recorded_without_losing_the_reading() -> None:
+    """An arm whose updater never worked is not the condition it claims to be -- but the
+    episode it failed to learn from is still a measurement."""
+
+    def explode(record) -> None:
+        raise RuntimeError("the updater returned no readable content")
+
+    _, records = _run(
+        [FakeCase("case.1")], method=MethodContribution(method_id="m", observe=explode)
+    )
+    row = records[0]
+    assert row.reward == 1.0 and row.measured is True
+    assert row.method_error and "no readable content" in row.method_error
+    assert summarize("test", records).method_failures == 1
+
+
+def test_a_healthy_arm_reports_no_method_failures() -> None:
+    recorder = _RecordingMethod()
+    _, records = _run([FakeCase("case.1")], method=recorder.contribution())
+    assert records[0].method_error is None
+    assert summarize("test", records).method_failures == 0

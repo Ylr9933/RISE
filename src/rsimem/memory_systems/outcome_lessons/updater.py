@@ -51,6 +51,16 @@ class StarvedChannel(ValueError):
     """A declared channel has no producer here, so an ablation over it would measure nothing."""
 
 
+class LessonWriteError(RuntimeError):
+    """The update could not be read, which is not the same as an update that wrote nothing.
+
+    Kept apart deliberately.  An empty lesson list is a legitimate answer -- the episode
+    taught nothing general -- while an unreadable reply is a broken update.  Collapsing the
+    two is how a run whose updater never worked at all comes to look like a run whose
+    updater had nothing to say, and the ablation then reports the first as the second.
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class UpdateRecord:
     """One thing the updater did, kept so it can later be shown to the updater itself."""
@@ -180,22 +190,30 @@ class HttpLessonWriter:
     limit: int = 3
     timeout: float = 120.0
     temperature: float = 0.0
+    #: DeepSeek's flash model reasons by default, and on a prompt carrying an episode's
+    #: transcript the reasoning consumed the entire completion budget -- finishing with
+    #: ``finish_reason=length`` and *no* content, which is how this method silently wrote
+    #: zero lessons for four episodes.  Summarising an episode is not a reasoning task, so
+    #: the default is off; a run that wants it on can say so and record it.
+    reasoning_effort: str | None = "none"
+    max_tokens: int = 1500
     last_prompt_digest: str | None = field(default=None, compare=False)
 
     def __call__(self, view: UpdaterView, existing: Sequence[Lesson]) -> Sequence[str]:
         prompt = build_prompt(view, limit=self.limit, existing=existing)
         object.__setattr__(self, "last_prompt_digest", prompt.digest())
-        body = json.dumps(
-            {
-                "model": self.model,
-                "temperature": self.temperature,
-                "max_tokens": 700,
-                "messages": [
-                    {"role": "system", "content": prompt.system},
-                    {"role": "user", "content": prompt.user},
-                ],
-            }
-        ).encode("utf-8")
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
+            "messages": [
+                {"role": "system", "content": prompt.system},
+                {"role": "user", "content": prompt.user},
+            ],
+        }
+        if self.reasoning_effort is not None:
+            payload["reasoning_effort"] = self.reasoning_effort
+        body = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(
             f"{self.base_url.rstrip('/')}/chat/completions",
             data=body,
@@ -205,17 +223,27 @@ class HttpLessonWriter:
             },
         )
         with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-        content = (payload["choices"][0]["message"].get("content") or "").strip()
+            reply = json.loads(response.read().decode("utf-8"))
+        choice = reply["choices"][0]
+        message = choice["message"]
+        content = (message.get("content") or "").strip()
+        if not content:
+            raise LessonWriteError(
+                "the updater returned no readable content "
+                f"(finish_reason={choice.get('finish_reason')!r}, "
+                f"reasoning_chars={len(message.get('reasoning_content') or '')}); "
+                "this is a failed update, not an update that wrote nothing"
+            )
         return _parse_lessons(content, limit=self.limit)
 
 
 def _parse_lessons(content: str, *, limit: int) -> tuple[str, ...]:
     """Read the lessons out of a model reply, tolerating a fenced code block.
 
-    A reply that is not the requested JSON yields no lessons rather than an exception: a
-    malformed update must not destroy the episode it came from, and an updater that writes
-    nothing is a legitimate observation.
+    An unreadable reply raises.  Tolerating it here is what let a broken updater look
+    exactly like a silent one: the run recorded "no lessons written" for four episodes and
+    nothing anywhere said the model had never answered.  Callers decide what to do with the
+    failure; this function does not get to hide it.
     """
 
     text = content.strip()
@@ -224,11 +252,15 @@ def _parse_lessons(content: str, *, limit: int) -> tuple[str, ...]:
         text = text.removeprefix("json").strip()
     try:
         payload = json.loads(text)
-    except json.JSONDecodeError:
-        return ()
+    except json.JSONDecodeError as error:
+        raise LessonWriteError(
+            f"the updater reply is not JSON ({error}); first 120 chars: {text[:120]!r}"
+        ) from error
     lessons = payload.get("lessons") if isinstance(payload, Mapping) else None
     if not isinstance(lessons, list):
-        return ()
+        raise LessonWriteError(
+            f"the updater reply has no 'lessons' list; first 120 chars: {text[:120]!r}"
+        )
     cleaned = []
     for item in lessons:
         if isinstance(item, str) and item.strip():
@@ -238,6 +270,7 @@ def _parse_lessons(content: str, *, limit: int) -> tuple[str, ...]:
 
 __all__ = [
     "HttpLessonWriter",
+    "LessonWriteError",
     "LessonWriter",
     "StarvedChannel",
     "UpdateRecord",

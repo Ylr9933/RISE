@@ -61,6 +61,10 @@ USER_MODEL = os.environ.get("TAU2_USER_LLM", "openai/gpt-5.6-terra")
 USER_BASE_URL = os.environ.get("TAU2_USER_BASE_URL") or os.environ.get("OPENAI_BASE_URL")
 USER_API_KEY = os.environ.get("TAU2_USER_API_KEY") or os.environ.get("OPENAI_API_KEY")
 REASONING_EFFORT = os.environ.get("TAU2_REASONING", "low")
+#: Which model a memory method uses to update itself.  The same for every arm of a
+#: comparison, which is why it has to be visible rather than assumed.
+UPDATER_MODEL = os.environ.get("TAU2_UPDATER_LLM", AGENT_MODEL)
+UPDATER_REASONING = os.environ.get("TAU2_UPDATER_REASONING", "none")
 JUDGE_OVERRIDE = os.environ.get("TAU2_JUDGE_LLM") or None
 
 try:
@@ -131,7 +135,8 @@ def build_method(name: str, state_dir: Path, channels: str):
             writer=HttpLessonWriter(
                 base_url=AGENT_BASE_URL or "",
                 api_key=AGENT_API_KEY or "",
-                model=AGENT_MODEL,
+                model=UPDATER_MODEL,
+                reasoning_effort=None if UPDATER_REASONING == "off" else UPDATER_REASONING,
             ),
             channels=declared,
         )
@@ -187,6 +192,7 @@ def main() -> int:
         "user_endpoint": USER_BASE_URL or "default",
         "judge_model": judge,
         "reasoning_effort": REASONING_EFFORT,
+        "updater_model": UPDATER_MODEL,
         # Interpreted by the benchmark, opaque to the run layer.
         "user_llm": USER_MODEL,
     }
@@ -205,6 +211,7 @@ def main() -> int:
         f"  agent={AGENT_MODEL} @ {AGENT_BASE_URL}\n"
         f"  user ={USER_MODEL} @ {USER_BASE_URL}\n"
         f"  judge={judge}{' (OVERRIDDEN)' if JUDGE_OVERRIDE else ''}\n"
+        f"  updater={UPDATER_MODEL} (reasoning={UPDATER_REASONING})\n"
         f"  method={method.method_id}   phase="
         f"{'frozen (no update)' if args.no_update else 'learning'}\n"
         f"  cases={len(cases)}   state={state_dir}",

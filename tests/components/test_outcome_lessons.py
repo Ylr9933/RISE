@@ -291,11 +291,21 @@ def test_the_http_writer_parses_a_reply_and_tolerates_a_fence(monkeypatch) -> No
     assert writer.last_prompt_digest
 
 
-def test_a_malformed_reply_yields_no_lessons_rather_than_an_exception() -> None:
-    from rsimem.memory_systems.outcome_lessons.updater import _parse_lessons
+def test_an_unreadable_reply_raises_rather_than_reading_as_nothing_written() -> None:
+    """This assertion used to be the opposite, and that was the bug.
 
-    assert _parse_lessons("I could not comply.", limit=3) == ()
-    assert _parse_lessons('{"lessons": "not a list"}', limit=3) == ()
+    Tolerating a malformed reply is how a run whose updater never answered at all recorded
+    "no lessons written" for four episodes with nothing anywhere saying so.
+    """
+
+    from rsimem.memory_systems.outcome_lessons.updater import LessonWriteError, _parse_lessons
+
+    with pytest.raises(LessonWriteError, match="not JSON"):
+        _parse_lessons("I could not comply.", limit=3)
+    with pytest.raises(LessonWriteError, match="no 'lessons' list"):
+        _parse_lessons('{"lessons": "not a list"}', limit=3)
+    # a well-formed empty answer is not a failure: the episode taught nothing general
+    assert _parse_lessons('{"lessons": []}', limit=3) == ()
     assert _parse_lessons('{"lessons": ["ok", "", 7]}', limit=3) == ("ok",)
 
 
@@ -366,8 +376,9 @@ def test_lessons_carry_the_tools_the_episode_used() -> None:
     record = EpisodeRecord(
         arm="a", method="m", learning=True, domain="airline", case_id="c", agent_model="x",
         agent_endpoint="e", user_model="u", user_endpoint="e", judge_model="j",
-        reasoning_effort="low", termination="user_stop", reward=1.0, db_match=True,
-        harness_error=None, score_error=None, step_count=3, num_errors=0, tool_calls=2,
+        reasoning_effort="low", updater_model="", termination="user_stop", reward=1.0, db_match=True,
+        harness_error=None, score_error=None, method_error=None, step_count=3,
+        num_errors=0, tool_calls=2,
         tools=("get_booking", "cancel_booking"), messages=6, wall_seconds=1.0,
     )
     contribution = outcome_lesson_contribution(
@@ -510,8 +521,10 @@ def test_the_conversation_never_reaches_the_results_row() -> None:
     record = EpisodeRecord(
         arm="a", method="m", learning=True, domain="airline", case_id="c",
         agent_model="x", agent_endpoint="e", user_model="u", user_endpoint="e",
-        judge_model="j", reasoning_effort="low", termination="user_stop", reward=1.0,
-        db_match=True, harness_error=None, score_error=None, step_count=3, num_errors=0,
+        judge_model="j", reasoning_effort="low", updater_model="", termination="user_stop",
+        reward=1.0,
+        db_match=True, harness_error=None, score_error=None, method_error=None,
+        step_count=3, num_errors=0,
         tool_calls=1, tools=("cancel_reservation",), messages=4, wall_seconds=1.0,
     )
     assert "transcript" not in json.dumps(record.to_json())

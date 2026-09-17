@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
@@ -138,6 +138,10 @@ class EpisodeRecord:
     user_model: str
     user_endpoint: str
     judge_model: str
+    #: The model a method uses to update itself, empty for a method that has no updater.  A
+    #: memory result whose updater is unknown cannot be reproduced, and cannot be compared
+    #: with one that used a different one.
+    updater_model: str
     reasoning_effort: str
     termination: str
     reward: float | None
@@ -146,6 +150,11 @@ class EpisodeRecord:
     harness_error: str | None
     #: The episode ran and could not be scored: the work is real, the number is missing.
     score_error: str | None
+    #: The episode was measured but the *method* failed to learn from it (a broken updater
+    #: reply, a provider error in the writer).  Separate from both of the above because it
+    #: says nothing about the episode and everything about the arm: a run whose updater
+    #: failed every time is not the condition it claims to be.
+    method_error: str | None
     step_count: int
     num_errors: int
     tool_calls: int
@@ -177,6 +186,9 @@ class ArmSummary:
     measured: int
     harness_failures: int
     unscored: int
+    #: Measured episodes whose *update* failed.  A nonzero count here means the arm did not
+    #: run the condition it is named after, however healthy its scores look.
+    method_failures: int
     mean_reward: float | None
     reward_min: float | None
     reward_max: float | None
@@ -293,7 +305,7 @@ def run_case(
             key: strategy.get(key, "")
             for key in (
                 "agent_model", "agent_endpoint", "user_model", "user_endpoint",
-                "judge_model", "reasoning_effort",
+                "judge_model", "reasoning_effort", "updater_model",
             )
         },
     }
@@ -319,6 +331,7 @@ def run_case(
         return EpisodeRecord(
             **base, termination="harness_crash", reward=None, db_match=None,
             harness_error=f"{type(error).__name__}: {error}", score_error=None,
+            method_error=None,
             step_count=0, num_errors=0, tool_calls=0, tools=(), messages=0,
             wall_seconds=time.perf_counter() - started,
         )
@@ -335,6 +348,7 @@ def run_case(
         db_match=getattr(db, "db_match", None),
         harness_error=result.harness_error,
         score_error=score_error,
+        method_error=None,
         step_count=result.step_count,
         num_errors=result.num_errors,
         tool_calls=len(host_turn.executed or ()),
@@ -349,7 +363,15 @@ def run_case(
         # method about a harness failure would let it write lessons from the apparatus
         # rather than from the task.  And not when the run is frozen: a held-out phase that
         # kept updating would be measuring the artifact it is in the middle of changing.
-        method.observe(record)
+        try:
+            method.observe(record)
+        except Exception as error:
+            # The episode is measured and stays in the file; the *update* failed, and that
+            # is what gets recorded.  Letting it propagate would throw away a perfectly good
+            # reading because the method could not learn from it.
+            record = replace(
+                record, method_error=f"{type(error).__name__}: {error}"
+            )
     return record
 
 
@@ -392,6 +414,7 @@ def summarize(arm: str, records: Sequence[EpisodeRecord]) -> ArmSummary:
         measured=len(measured),
         harness_failures=len(failures),
         unscored=len(unscored),
+        method_failures=sum(1 for r in records if r.method_error is not None),
         mean_reward=(sum(rewards) / len(rewards)) if rewards else None,
         reward_min=min(rewards) if rewards else None,
         reward_max=max(rewards) if rewards else None,
