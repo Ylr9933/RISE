@@ -2115,3 +2115,49 @@ DB 操作全做对（`db_match=True`），最后一条消息汇报了升级和�
    - 这恰好是 `canonical_events` 通道要解决的问题：事件流里 `user.say`（要什么）与 `agent.say`（说了什么）
      是**分开的类型**，"用户问了数字而 agent 从没给出数字"在事件层是**可检测的**，
      在原始 transcript 里则要读完整个对话才能发现。→ 这就是新通道的第一条**机制性假设**，可以实测。
+
+---
+
+## R28｜审计方：**事件通道改变了更新算子写什么**（26 集离线复放，不花一集 episode）
+
+### 工具：`experiments/tau2/updater_probe.py`
+
+更新算子是记忆系统里最该被看见、也最容易研究的一步——**它只需要一集，不需要 benchmark**。
+我们已经存下的每一集（`--save-trajectories`）都可以**离线**反复喂给更新器：
+换通道、换更新模型、跑多少次都行，一次几秒而不是几百秒。它写出的 lesson 只落在自己的目录里，
+**不进任何结果文件、不动任何 benchmark 状态**——是诊断，不是臂。
+
+### 对照（同一批 26 集、同一顺序、同一个更新模型 deepseek-flash，只差通道）
+
+| 通道 | 写出的 lesson | 其中提到**具体数字/总价**的 |
+| --- | --- | --- |
+| `terminal_outcome+trajectory` | 64 | **0** |
+| `terminal_outcome+trajectory+canonical_events` | 66 | **11** |
+
+带事件的那一版写出了这样的条目：
+
+> "Before quoting a total cost across multiple reservations, retrieve each reservation's
+> details and sum the costs with the calculate tool rather than estimating."
+
+以及 "confirm the quoted price matches the sum of the actual per-flight fare differences"、
+"When a customer sets a budget cap, compare the full computed cost against it…" 等。
+**只给轨迹的那一版，64 条里一条都没有。**
+
+### 为什么这正是这一通道要证明的事
+
+R27 的机因是"agent 把 DB 做对了，却没说出用户问的那个数字"。
+在原始 transcript 里，"用户问了什么"和"agent 答了什么"是**同一串自然语言**，
+**没有任何标记说'这里少了一句话'**——所以只给轨迹的更新器只能反复写"先核实资格""把政策讲清楚"
+这类它看得见的东西（64 条全是这个味道，见 `.scratch/probe/trajectory.jsonl`）。
+事件流把 `user.say`（要什么）与 `agent.say`（说了什么）变成**两种类型**，
+"用户要一个数字、而整集里没有任何 `agent.say` 给出数字"就成了**可检测的形状**，
+于是更新器开始写关于"报价/求和"的教训。
+
+### 诚实的边界（写清楚，别过度解读）
+
+* n 很小：26 集（其中多集是同一题在不同臂下的重复，还有几集 `reward=None`），**一个更新模型**。
+* "提到数字"是**关键词代理**（`total|sum|figure|amount|cost|price`），不是人工判读；
+  两种条件的 lesson 全文都在 `.scratch/probe/*.jsonl`，可以人工复核。
+* 它证明的是**算子写什么变了**，**不是**"这些 lesson 会让分数变好"。后者要靠
+  **Oracle-2**（已把 3 条沟通类 lesson 加进 store，正在排队跑）。
+* 通道是**有损渲染**（R24 已写）：这里测的是"换一种呈现方式"，不是"多给了信息"。
