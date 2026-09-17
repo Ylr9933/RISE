@@ -35,6 +35,14 @@ Adding a method is a contribution there, never an edit to a slot.
 `--channels` is the independent variable, and `channel_subsets` derives the arms from a base
 so that two arms differ in exactly the declared channel.
 
+Six of the seven channels now have a producer on this stack; only `counterfactual_replay` is
+still refused by `validate_channels`, so the `F0`-`F5` ladder is reachable except for its last
+rung.  `canonical_events` is produced by the run layer
+(`src/rsimem/benchmarks/tau2/events.py`) as a pure function of the recorded episode and carried
+on each results row, so every method declaring it is handed the same stream.  It is a
+*rendering* of the episode -- typed one-line events, no reward, no database match -- so a
+contrast between it and `trajectory` measures presentation and has to be reported that way.
+
 ## The protocol
 
 Two phases per arm, because a held-out score has to describe a frozen artifact:
@@ -56,13 +64,24 @@ arm_run --method outcome-lessons, ... , k reps    -> per-task candidate rate
 classify_tasks.py                                 -> fixable / improvable / anchor / wall_suspect
 ```
 
-Measured so far (airline, our agent and model, no memory):
+Measured so far (our agent and model, no memory):
 
-* Recuris' borrowed 21-task selection: **0 tasks with headroom** -- 18 of 21 pass three times
-  out of three.  Their selection was validated with τ²'s stock `llm_agent` on
+* **airline**, Recuris' borrowed 21-task selection: **0 tasks with headroom** -- 18 of 21 pass
+  three times out of three.  Their selection was validated with τ²'s stock `llm_agent` on
   `gpt-4.1-2025-04-14`, which is not our agent and not a model our endpoints serve.
-* Our own airline headroom: **7 of 50 tasks** -- 7, 32, 44, 39 never passed; 18 and 21 about
-  half the time.  Tasks 32 and 18 are also on Recuris' list, which is the useful intersection.
+* **airline**, our own measurement over the 50-task base split: **7 tasks with headroom** --
+  7, 32, 44, 39 never passed; 18 and 21 about half the time.  Tasks 32 and 18 are also on
+  Recuris' list, which is the useful intersection.  Against those 7, the frozen `L1` artifact
+  repairs **none** -- four are walls, two are unchanged, and one got worse (0/4 against a
+  baseline of 3/4, p≈0.14).  So airline cannot carry the L-axis here for a second reason.
+* **retail**, Recuris' borrowed selection (16 train / 12 dev): **2 failures in 21 measured
+  tasks**, one per phase (task 31 in train, task 63 in dev), i.e. headroom of the same order as
+  airline's -- a two-case difference over 28 tasks, below anything the noise floor can resolve.
+  Judge repeats: five trajectories scored twice gave five identical rewards.
+* **telecom** (τ²'s hardest domain: multi-fault diagnostic tasks against a technical-support
+  manual): measurement running over the first 20 train tasks.  The single smoke episode failed
+  at the step budget, which is why the default budget is now tau2's own (100 steps) rather than
+  the 60 this campaign had been using.
 
 ## Status
 
@@ -74,8 +93,11 @@ Measured so far (airline, our agent and model, no memory):
 | frozen held-out phase, provenance, resume, derived ablations, replicates | done |
 | analysis: paired comparison, noise floor, artifact description, artifact diff | done |
 | first end-to-end L reading, official airline split (30 train / 20 held out) | **flat**, and explained: the baseline is at 0.84 |
-| candidate measurement on our own 7 hard tasks | running |
-| retail headroom measurement | not started |
+| candidate measurement on our own 7 hard tasks | done: **fixes none of them** -- airline cannot carry the L-axis |
+| retail headroom measurement | done: 2 failures in 21 measured tasks; too few to distinguish arms |
+| telecom headroom measurement | running (first 20 train tasks) |
+| `pass^k` and replicate-aware paired comparison | done |
+| all seven channels produced | 6 of 7; `counterfactual_replay` still has no producer |
 
 ## What a null result needs in order to mean something
 
@@ -96,7 +118,8 @@ Three checks, all of which the tooling answers:
 | | per episode | per arm, 20 cases, 1 replicate |
 | --- | --- | --- |
 | airline | 60–200 s | ~40 min |
-| retail | ~400 s | ~2.2 h |
+| retail | 100–400 s (13–31 steps) | ~1.5 h |
+| telecom | 300–600 s (long, many tools) | ~3 h |
 
 Six arms in parallel are comfortable against the DeepSeek endpoint; hermes' tool registry is
 process-global, so parallel arms are separate processes.

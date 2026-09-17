@@ -29,6 +29,7 @@ without running an episode and re-derived when the numbers change.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -142,6 +143,44 @@ def headroom(kinds: Mapping[str, str]) -> tuple[str, ...]:
     )
 
 
+def pass_hat_k(passes: int, runs: int, k: int) -> float | None:
+    """tau2's ``pass^k``: the chance that ``k`` trials of this task, drawn from the measured
+    ones without replacement, all pass.
+
+    ``C(passes, k) / C(runs, k)`` -- the unbiased estimator, not ``(passes/runs)**k``, which
+    would be the answer only if trials were independent draws *with* replacement and would
+    understate a task that has already been seen to pass.
+
+    ``None`` when the task has fewer than ``k`` measured runs, because the quantity is then
+    undefined rather than zero.  Returning zero would put an unmeasured task into the average
+    as a failure -- the same error the classification refuses to make with harness failures.
+    """
+
+    if k < 1:
+        raise ValueError("pass^k is defined for k >= 1")
+    if runs < 0 or passes < 0 or passes > runs:
+        raise ValueError("pass^k needs 0 <= passes <= runs")
+    if runs < k:
+        return None
+    return math.comb(passes, k) / math.comb(runs, k)
+
+
+def mean_pass_hat_k(outcomes: Mapping[str, TaskOutcome], k: int) -> float | None:
+    """``pass^k`` averaged over the tasks that have enough runs to define it.
+
+    ``None`` when no task does -- and the caller is expected to say how many tasks the mean
+    covered, since a mean over three of sixteen tasks is a different claim from one over all
+    sixteen.
+    """
+
+    values = [
+        value
+        for outcome in outcomes.values()
+        if (value := pass_hat_k(outcome.passes, outcome.runs, k)) is not None
+    ]
+    return sum(values) / len(values) if values else None
+
+
 def as_selection(
     *,
     train: Sequence[str],
@@ -185,5 +224,7 @@ __all__ = [
     "classify",
     "counts",
     "headroom",
+    "mean_pass_hat_k",
+    "pass_hat_k",
     "pass_rates",
 ]

@@ -186,7 +186,14 @@ def hermes_turn_to_tau2(
             raw_calls = entry.get("tool_calls") or []
             content = entry.get("content") or None
             if not raw_calls:
-                produced.append(factory.assistant(content=content))
+                # An assistant message with neither text nor tool calls is not a tau2 message:
+                # ``validate_message_history`` asserts on it, and on telecom that assertion
+                # fired *later*, inside the user simulator's next call, as an AssertionError
+                # that reads like a tau2 bug rather than like an empty reply from the agent.
+                # Dropping it loses nothing -- there is nothing in it to record -- and a turn
+                # that was *only* empty is still caught below as "no message for this turn".
+                if content:
+                    produced.append(factory.assistant(content=content))
                 continue
             calls = []
             for raw in raw_calls:

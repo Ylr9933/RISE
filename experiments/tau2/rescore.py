@@ -23,22 +23,37 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, "src")
 
-from rsimem.benchmarks.tau2.adapter import Tau2BenchmarkAdapter  # noqa: E402
+from rsimem.benchmarks.tau2.adapter import (  # noqa: E402
+    Tau2BenchmarkAdapter,
+    load_selection,
+)
+from rsimem.benchmarks.tau2.judge import (  # noqa: E402
+    JudgeModelError,
+    apply_judge_override,
+)
 from rsimem.run_contract import BenchmarkSplit, BenchmarkTaskRequest  # noqa: E402
 
 
-def _request_for(case_id: str, *, domain: str, tool_budget: int = 64, max_turns: int = 100):
-    """A request carrying only what scoring needs: the case identity."""
+def _request_for(
+    case_id: str,
+    *,
+    domain: str,
+    split: BenchmarkSplit = BenchmarkSplit.FINAL,
+    tool_budget: int = 64,
+    max_turns: int = 100,
+):
+    """A request carrying only what scoring needs: the case identity and its phase."""
 
     return BenchmarkTaskRequest(
         case_id=case_id,
-        split=BenchmarkSplit.FINAL,
+        split=split,
         task_template_id="tau2-template.rescore",
         seed="tau2-seed.rescore",
         tool_budget=tool_budget,
@@ -55,10 +70,44 @@ def main() -> int:
     parser.add_argument(
         "--agreement", action="store_true", help="report how often repeats disagreed"
     )
+    parser.add_argument(
+        "--selection",
+        help="the selection file the run was given.  A case is resolved through the split "
+             "that enumerated it, so rescoring a run that used a borrowed selection without "
+             "passing it here fails with 'unknown case' on every task tau2's own split does "
+             "not happen to contain -- which is most of them",
+    )
+    parser.add_argument(
+        "--split", default="final", choices=("train", "final"),
+        help="which phase the stored episodes came from; decides where the case is looked up",
+    )
+    parser.add_argument(
+        "--judge",
+        default=os.environ.get("TAU2_JUDGE_LLM") or None,
+        help="NL-assertion judge; must carry a provider prefix.  Defaults to $TAU2_JUDGE_LLM, "
+             "and without either, tau2's own judge -- which these endpoints do not serve, so "
+             "a rescoring pass that forgets this recovers nothing",
+    )
     args = parser.parse_args()
 
+    # Before anything is scored: a rescoring pass exists to recover episodes the judge could
+    # not score, and running it with an unreachable judge would fail on exactly those.
+    try:
+        judge = apply_judge_override(args.judge, default="tau2's own default")
+    except JudgeModelError as error:
+        print(f"--judge: {error}")
+        return 2
+    print(f"judge = {judge}")
+
     root = Path("benchmarks/tau2-bench")
-    adapter = Tau2BenchmarkAdapter(root, args.domain)
+    selection = None
+    if args.selection:
+        selection = load_selection(
+            Path(args.selection),
+            roles={"train": BenchmarkSplit.TRAIN, "dev": BenchmarkSplit.FINAL},
+        )
+    adapter = Tau2BenchmarkAdapter(root, args.domain, selection=selection)
+    role = BenchmarkSplit(args.split)
     directory = Path(args.trajectories)
     files = sorted(directory.glob("*.json"))
     if not files:
@@ -71,7 +120,7 @@ def main() -> int:
     with out.open("w", encoding="utf-8") as handle:
         for path in files:
             case_id = path.stem
-            request = _request_for(case_id, domain=args.domain)
+            request = _request_for(case_id, domain=args.domain, split=role)
             try:
                 result = adapter.load_episode(path)
             except Exception as error:

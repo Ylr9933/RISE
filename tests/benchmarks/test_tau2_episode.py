@@ -722,3 +722,37 @@ def test_a_failed_turn_with_nothing_executed_adds_nothing() -> None:
     result = _run(lambda user_message, hermes_history: (_ for _ in ()).throw(RuntimeError("boom")))
     assert result.termination_reason == "agent_error"
     assert [message.role for message in result.messages] == ["assistant", "user"]
+
+
+def test_an_assistant_message_with_nothing_in_it_never_enters_the_trajectory() -> None:
+    """tau2 asserts on such a message, and the assertion fires somewhere else entirely.
+
+    On telecom an empty assistant entry -- no text, no tool calls -- reached the user
+    simulator's history and came back as ``AssertionError: Message must have content or tool
+    calls. got AssistantMessage``, from inside tau2, 325 seconds into an episode that had
+    looked like a tau2 bug rather than like an empty reply from the agent.
+    """
+
+    class _Executed(list):
+        pass
+
+    produced = hermes_turn_to_tau2(
+        [
+            {"role": "assistant", "content": ""},
+            {"role": "assistant", "content": "here is your answer"},
+        ],
+        factory=FakeFactory(),
+        executed=_Executed(),
+    )
+    assert [message.content for message in produced] == ["here is your answer"]
+
+
+def test_a_turn_that_was_only_empty_is_still_no_message_at_all() -> None:
+    """Dropping the empty entry must not turn "the agent said nothing" into "it answered"."""
+
+    def agent_turn(user_message, history):
+        return [{"role": "assistant", "content": ""}]
+
+    result = _run(agent_turn)
+    assert result.termination_reason == "agent_error"
+    assert result.harness_error == "the agent produced no message for this turn"

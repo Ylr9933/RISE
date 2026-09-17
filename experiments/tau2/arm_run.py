@@ -65,6 +65,10 @@ from pathlib import Path
 sys.path.insert(0, "src")
 
 from rsimem.benchmarks.tau2.adapter import Tau2BenchmarkAdapter  # noqa: E402
+from rsimem.benchmarks.tau2.judge import (  # noqa: E402
+    JudgeModelError,
+    apply_judge_override as apply_judge_override_model,
+)
 from rsimem.campaign.provenance import capture_provenance, write_provenance  # noqa: E402
 from rsimem.campaign.tau2_arm import (  # noqa: E402
     completed_case_ids,
@@ -100,27 +104,12 @@ except Exception:  # tau2 lives in its own venv
 
 
 def apply_judge_override() -> str:
-    """Point tau2's NL-assertion judge elsewhere, loudly, or leave it alone.
+    """Point tau2's judge at ``TAU2_JUDGE_LLM``, or leave tau2's own default in place."""
 
-    The evaluator imports the constant at module import time and takes no model argument,
-    so both bindings have to be replaced; there is no supported parameter.
-    """
-
-    if JUDGE_OVERRIDE is None:
-        return TAU2_JUDGE_MODEL
-    import tau2.config as tau2_config
-    import tau2.evaluator.evaluator_nl_assertions as nl_assertions
-
-    tau2_config.DEFAULT_LLM_NL_ASSERTIONS = JUDGE_OVERRIDE
-    nl_assertions.DEFAULT_LLM_NL_ASSERTIONS = JUDGE_OVERRIDE
-    print(
-        f"\n*** judge override: NL assertions scored by {JUDGE_OVERRIDE!r} instead of "
-        f"tau2's {TAU2_JUDGE_MODEL!r}.\n"
-        "*** Rewards stay comparable between the arms of this run and are NOT comparable\n"
-        "*** to published tau2 numbers, which use tau2's own judge.\n",
-        flush=True,
-    )
-    return JUDGE_OVERRIDE
+    try:
+        return apply_judge_override_model(JUDGE_OVERRIDE, default=TAU2_JUDGE_MODEL)
+    except JudgeModelError as error:
+        raise SystemExit(f"TAU2_JUDGE_LLM: {error}") from error
 
 
 def parse_tasks(spec: str, total: int) -> list[int]:
@@ -246,7 +235,17 @@ def main() -> int:
         help="frozen phase: inject from the artifact, do not update it.  A held-out "
              "measurement is train with the same --state-dir, then this.",
     )
-    parser.add_argument("--max-steps", type=int, default=60)
+    parser.add_argument(
+        "--max-steps",
+        type=int,
+        # tau2's own runner defaults to 100.  A lower cap is an apparatus-imposed failure:
+        # the telecom smoke episode ended as ``max_steps`` with reward 0.0 at 60, which would
+        # have entered a headroom table as "the agent cannot do this task" when what it
+        # actually ran out of was budget we chose.  Retail episodes end by themselves at
+        # 13-31 steps, so this changes nothing there.
+        default=100,
+        help="step budget for one episode; tau2's own default is 100",
+    )
     parser.add_argument("--max-iterations", type=int, default=20)
     args = parser.parse_args()
 

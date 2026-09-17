@@ -18,6 +18,8 @@ from rsimem.campaign.task_selection import (
     WALL_SUSPECT,
     TaskOutcome,
     as_selection,
+    mean_pass_hat_k,
+    pass_hat_k,
     classify,
     counts,
     headroom,
@@ -152,3 +154,45 @@ def test_a_selection_that_reuses_a_task_for_both_phases_is_refused() -> None:
         as_selection(train=[], dev=["3"], comment="x")
     with pytest.raises(ValueError, match="at least one measured task"):
         as_selection(train=["3"], dev=[], comment="x")
+
+
+# -- pass^k: tau2's own metric, and the one place a "no data" answer must stay visible -----
+
+
+def test_pass_hat_k_is_the_without_replacement_estimate() -> None:
+    """``C(passes, k) / C(runs, k)``, not ``rate ** k``.
+
+    The two agree only when every trial passed; where they differ, the binomial form
+    understates a task that has already been seen to pass, and tau2 reports this one.
+    """
+
+    assert pass_hat_k(passes=3, runs=4, k=2) == pytest.approx(0.5)
+    assert pass_hat_k(passes=2, runs=4, k=2) == pytest.approx(1 / 6)
+    assert pass_hat_k(passes=4, runs=4, k=4) == pytest.approx(1.0)
+    # k=1 is the pass rate itself, which is what makes the two tables comparable.
+    assert pass_hat_k(passes=3, runs=4, k=1) == pytest.approx(0.75)
+    # One failure anywhere makes every k>1 zero -- correctly, and not by way of the rate.
+    assert pass_hat_k(passes=3, runs=4, k=3) == pytest.approx(0.25)
+
+
+def test_pass_hat_k_is_undefined_rather_than_zero_when_there_are_too_few_runs() -> None:
+    """A task with two trials says nothing about pass^4, and saying 0 would be a claim."""
+
+    assert pass_hat_k(passes=2, runs=2, k=4) is None
+    assert mean_pass_hat_k({"a": TaskOutcome("a", runs=2, passes=2)}, k=4) is None
+
+
+def test_the_pass_hat_k_mean_covers_only_the_tasks_that_define_it() -> None:
+    outcomes = {
+        "enough": TaskOutcome("enough", runs=4, passes=4),
+        "also": TaskOutcome("also", runs=4, passes=2),
+        "short": TaskOutcome("short", runs=1, passes=1),
+    }
+    assert mean_pass_hat_k(outcomes, k=3) == pytest.approx((1.0 + 0.0) / 2)
+
+
+def test_pass_hat_k_refuses_a_nonsense_k() -> None:
+    with pytest.raises(ValueError, match="k >= 1"):
+        pass_hat_k(passes=1, runs=1, k=0)
+    with pytest.raises(ValueError, match="0 <= passes <= runs"):
+        pass_hat_k(passes=3, runs=2, k=1)
