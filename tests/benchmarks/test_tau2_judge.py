@@ -41,3 +41,16 @@ def test_a_prefixed_judge_is_installed_in_both_places_tau2_reads() -> None:
     finally:
         tau2_config.DEFAULT_LLM_NL_ASSERTIONS = original
         nl_assertions.DEFAULT_LLM_NL_ASSERTIONS = original
+
+
+def test_the_judge_gets_an_abandonment_deadline() -> None:
+    """A hung judge is not a loud failure: the episode simply goes unscored after the work."""
+
+    tau2_config = pytest.importorskip("tau2.config")
+
+    original = tau2_config.DEFAULT_LLM_NL_ASSERTIONS_ARGS
+    try:
+        apply_judge_override("openai/judge-x", default="tau2's own", announce=lambda _: None)
+        assert tau2_config.DEFAULT_LLM_NL_ASSERTIONS_ARGS["timeout"] > 0
+    finally:
+        tau2_config.DEFAULT_LLM_NL_ASSERTIONS_ARGS = original

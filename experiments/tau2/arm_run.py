@@ -89,7 +89,16 @@ USER_API_KEY = os.environ.get("TAU2_USER_API_KEY") or os.environ.get("OPENAI_API
 #: retail one reply came back `finish_reason=length` with no content at all -- which tau2
 #: refuses as a message, so a 264-second episode ended as an apparatus failure.
 USER_MAX_TOKENS = int(os.environ.get("TAU2_USER_MAX_TOKENS", "4096"))
-USER_LLM_ARGS = {"temperature": 0.0, "max_tokens": USER_MAX_TOKENS}
+#: Seconds before one user-model request is abandoned.  litellm's own default is 600, and a
+#: single hung request then blocks an arm for ten minutes with nothing in the log to say why
+#: -- an L0/L1 arm sat at four turns for seven minutes while ten processes shared the endpoint.
+#: A timeout turns that into a retry, which is what litellm already does well.
+USER_TIMEOUT = float(os.environ.get("TAU2_USER_TIMEOUT", "180"))
+USER_LLM_ARGS = {
+    "temperature": 0.0,
+    "max_tokens": USER_MAX_TOKENS,
+    "timeout": USER_TIMEOUT,
+}
 REASONING_EFFORT = os.environ.get("TAU2_REASONING", "low")
 #: Which model a memory method uses to update itself.  The same for every arm of a
 #: comparison, which is why it has to be visible rather than assumed.

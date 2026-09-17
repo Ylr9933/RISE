@@ -51,6 +51,13 @@ def apply_judge_override(
 
     tau2_config.DEFAULT_LLM_NL_ASSERTIONS = model
     nl_assertions.DEFAULT_LLM_NL_ASSERTIONS = model
+    # The judge gets the same abandonment deadline as every other model call here.  A hung
+    # judge does not fail loudly; it leaves the episode unscored after the work is spent.
+    for module in (tau2_config, nl_assertions):
+        args = dict(getattr(module, "DEFAULT_LLM_NL_ASSERTIONS_ARGS", {}) or {})
+        args.setdefault("timeout", float(__import__("os").environ.get("TAU2_JUDGE_TIMEOUT", "180")))
+        if hasattr(module, "DEFAULT_LLM_NL_ASSERTIONS_ARGS"):
+            module.DEFAULT_LLM_NL_ASSERTIONS_ARGS = args
     announce(
         f"\n*** judge override: NL assertions scored by {model!r} instead of tau2's "
         f"{default!r}.\n"
