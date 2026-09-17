@@ -239,3 +239,4 @@ _mempro_extract/
 *_paper.txt
 *txt_extract/
 .scratch/
+benchmarks/tau2-bench/data/
