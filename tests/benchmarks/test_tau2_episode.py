@@ -756,3 +756,42 @@ def test_a_turn_that_was_only_empty_is_still_no_message_at_all() -> None:
     result = _run(agent_turn)
     assert result.termination_reason == "agent_error"
     assert result.harness_error == "the agent produced no message for this turn"
+
+
+def test_a_user_who_acts_twice_has_both_batches_executed() -> None:
+    """tau2 returns to the user after *every* batch of tool results, not just the first.
+
+    One round only was handled here, so the user's second batch stayed unanswered inside the
+    simulator's own history and the user's next turn died at the provider with
+    ``No tool output found for function call fc_...`` -- two telecom episodes lost at 112 and
+    267 seconds in, recorded as apparatus failures with no hint of what was wrong.
+    """
+
+    class TwoBatchUser(FakeUser):
+        def __init__(self) -> None:
+            super().__init__(replies=())
+            self.rounds = 0
+
+        def generate_next_message(self, message, state):
+            self.rounds += 1
+            self.sent.append(getattr(message, "content", None) or "")
+            if self.rounds == 1:
+                return FakeMessage(
+                    role="user", tool_calls=[FakeToolCall(id="u1", name="act_one", arguments={})]
+                ), state
+            if self.rounds == 2:
+                return FakeMessage(
+                    role="user", tool_calls=[FakeToolCall(id="u2", name="act_two", arguments={})]
+                ), state
+            return FakeMessage(role="user", content=f"done. {AGENT_STOP_TOKEN}"), state
+
+    environment = FakeEnvironment()
+    result = run_episode(
+        domain="telecom", task=FakeTask(), environment=environment,
+        user_simulator=TwoBatchUser(), agent_turn=lambda *_: _turn(_plain_assistant("ok")),
+        factory=FakeFactory(), terminations=FakeTerminations(),
+    )
+
+    assert [call.name for call in environment.calls] == ["act_one", "act_two"]
+    assert [message.id for message in result.messages if message.role == "tool"] == ["u1", "u2"]
+    assert result.termination_reason == "user_stop"

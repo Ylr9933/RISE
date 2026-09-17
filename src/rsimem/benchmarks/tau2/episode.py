@@ -594,28 +594,39 @@ def run_episode(
             termination_reason = TerminationReason.USER_STOP
             break
         if _tool_calls_of(user_message):
-            # The user simulator has its own tools in the retail and airline domains; tau2
-            # asks the environment for their results and sends them back to the user.
-            results = [environment.get_response(call) for call in _tool_calls_of(user_message)]
-            for result in results:
-                if getattr(result, "error", False):
-                    num_errors += 1
-                messages.append(_stamp(result, messages))
-            step_count += 1
-            try:
-                user_message, user_state, retries = _ask_user(
-                    user_simulator, factory.tool_results(results), user_state
-                )
-            except EmptyUserTurn as error:
-                user_retries += error.attempts - 1
-                harness_error = str(error)
-                termination_reason = TerminationReason.USER_ERROR
-                break
-            user_retries += retries
-            messages.append(_stamp(user_message, messages))
-            step_count += 1
-            if _user_stop(user_simulator, user_message):
-                termination_reason = TerminationReason.USER_STOP
+            # The user simulator has its own tools in the retail, airline and telecom domains:
+            # the customer acts on their own phone or account, tau2 asks the environment for
+            # the result and hands it back.  It is a *loop*, not one round -- after seeing a
+            # result the user may act again -- and tau2's own state machine returns to the user
+            # after every batch.  Handling a single round left the second batch's calls
+            # unanswered inside the simulator's own history, and the user's *next* turn then
+            # died at the provider with ``No tool output found for function call fc_...``:
+            # two telecom episodes lost that way, at 112 and 267 seconds in.
+            while _tool_calls_of(user_message) and not check_budget():
+                results = [
+                    environment.get_response(call) for call in _tool_calls_of(user_message)
+                ]
+                for result in results:
+                    if getattr(result, "error", False):
+                        num_errors += 1
+                    messages.append(_stamp(result, messages))
+                step_count += 1
+                try:
+                    user_message, user_state, retries = _ask_user(
+                        user_simulator, factory.tool_results(results), user_state
+                    )
+                except EmptyUserTurn as error:
+                    user_retries += error.attempts - 1
+                    harness_error = str(error)
+                    termination_reason = TerminationReason.USER_ERROR
+                    break
+                user_retries += retries
+                messages.append(_stamp(user_message, messages))
+                step_count += 1
+                if _user_stop(user_simulator, user_message):
+                    termination_reason = TerminationReason.USER_STOP
+                    break
+            if termination_reason == TerminationReason.USER_STOP or harness_error:
                 break
         if check_budget():
             break
