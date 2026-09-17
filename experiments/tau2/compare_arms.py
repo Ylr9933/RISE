@@ -60,6 +60,7 @@ def main(argv: list[str]) -> int:
     left_path, right_path = (Path(a) for a in argv)
     left, right = load(left_path), load(right_path)
     left_name, right_name = left_path.stem, right_path.stem
+    width = max(len(left_name), len(right_name), 12)
 
     for name, rows in ((left_name, left), (right_name, right)):
         broken = [r for r in rows.values() if r["reward"] is None]
@@ -93,9 +94,9 @@ def main(argv: list[str]) -> int:
 
     print(f"\npaired cases = {len(shared)}   ties = {ties}   disagreements = {len(moved)}")
     if moved:
-        print(f"\n{'case':<10}{left_name[-12:]:>14}{right_name[-12:]:>14}")
+        print(f"\n{'case':<10}{left_name:>{width + 2}}{right_name:>{width + 2}}")
         for case, a, b in sorted(moved, key=lambda item: item[0][-8:]):
-            print(f"{case[-8:]:<10}{a:>14.1f}{b:>14.1f}")
+            print(f"{case[-8:]:<10}{a:>{width + 2}.1f}{b:>{width + 2}.1f}")
 
     for name, rows in ((left_name, left), (right_name, right)):
         rewards = [r["reward"] for r in rows.values() if r["reward"] is not None]
