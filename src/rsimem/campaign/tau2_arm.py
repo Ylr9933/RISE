@@ -32,6 +32,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
+from rsimem.benchmarks.tau2.adapter import criterion_summary
 from rsimem.benchmarks.tau2.events import canonical_events
 
 
@@ -282,6 +283,11 @@ class EpisodeRecord:
     #: on the row because "the user model truncated twice here" is invisible in a score and
     #: would otherwise be rediscovered as an unexplained difference between arms.
     user_retries: int = 0
+    #: Which of tau2's reward criteria the episode met, as ``{"DB": "1/1"}``.  tau2's reward is
+    #: their product, so a zero is otherwise indistinguishable between "the agent did the wrong
+    #: thing" and "the agent did the right thing and did not say so" -- and the two call for
+    #: different fixes from a memory system.  Empty for a benchmark without such criteria.
+    criteria: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def measured(self) -> bool:
@@ -496,6 +502,7 @@ def run_case(
         # the episode payload rather than from the protocol object so that the stream a run
         # recorded can be reproduced from the episode file alone.
         canonical_events=canonical_events(result.to_json()),
+        criteria=criterion_summary(reward_info) if reward_info is not None else {},
         user_retries=int(getattr(result, "user_retries", 0) or 0),
         wall_seconds=wall,
     )

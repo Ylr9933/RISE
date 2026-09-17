@@ -19,6 +19,7 @@ import pytest
 from rsimem.benchmarks.tau2.adapter import (
     Tau2AdapterError,
     Tau2BenchmarkAdapter,
+    criterion_summary,
     score_digest,
 )
 from rsimem.run_contract import AdapterStatus, BenchmarkSplit
@@ -243,3 +244,51 @@ def test_identity_does_not_depend_on_the_role_at_all() -> None:
     assert adapter.case_id_for(BenchmarkSplit.TRAIN, "5") == adapter.case_id_for(
         BenchmarkSplit.FINAL, "5"
     )
+
+
+# -- the product's factors, kept apart --------------------------------------------------
+
+
+def _fake_reward_info(**checks):
+    return type("RewardInfo", (), checks)()
+
+
+def test_a_criterion_tau2_did_not_apply_is_absent_rather_than_met() -> None:
+    """Reporting an unapplied criterion as met would invent a pass out of nothing."""
+
+    assert criterion_summary(_fake_reward_info()) == {}
+
+
+def test_the_criteria_are_reported_one_by_one_because_the_reward_is_their_product() -> None:
+    """Task 7 reached a correct database in 17 of 31 episodes and scored zero in all 31.
+
+    ``reward = 0.0`` cannot distinguish "the agent did the wrong thing" from "the agent did
+    the right thing and never said the figure the user asked for", and those two call for
+    different fixes.  This is the field that separates them.
+    """
+
+    summary = criterion_summary(
+        _fake_reward_info(
+            db_check=type("DBCheck", (), {"db_match": True})(),
+            communicate_checks=[
+                type("Check", (), {"met": False}),
+                type("Check", (), {"met": True}),
+            ],
+            nl_assertions=[type("Check", (), {"met": True})],
+        )
+    )
+    assert summary == {"DB": "1/1", "COMMUNICATE": "1/2", "NL_ASSERTION": "1/1"}
+
+
+def test_action_checks_use_their_own_field_name() -> None:
+    """tau2 spells the same idea three ways; reading the wrong attribute would say "0/2"."""
+
+    summary = criterion_summary(
+        _fake_reward_info(
+            action_checks=[
+                type("Check", (), {"action_match": True, "met": False}),
+                type("Check", (), {"action_match": True, "met": False}),
+            ]
+        )
+    )
+    assert summary == {"ACTION": "2/2"}

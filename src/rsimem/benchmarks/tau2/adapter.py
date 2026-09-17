@@ -467,10 +467,60 @@ def score_digest(reward: float, *, passed: bool | None = None) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+#: tau2's reward is the *product* of its criteria, so one unmet criterion takes the whole
+#: number to zero and the score alone cannot say which.  These are the four it can apply,
+#: named as its own ``RewardType`` values are.
+_CRITERIA = {
+    "DB": lambda info: [_db(info)] if _db(info) is not None else [],
+    "COMMUNICATE": lambda info: list(getattr(info, "communicate_checks", None) or ()),
+    "NL_ASSERTION": lambda info: list(getattr(info, "nl_assertions", None) or ()),
+    "ACTION": lambda info: list(getattr(info, "action_checks", None) or ()),
+    "ENV_ASSERTION": lambda info: list(getattr(info, "env_assertions", None) or ()),
+}
+
+
+def _db(info: Any) -> Any:
+    return getattr(info, "db_check", None)
+
+
+def criterion_summary(reward_info: Any) -> dict[str, str]:
+    """How much of each criterion the episode met: ``{"DB": "1/1", "COMMUNICATE": "0/1"}``.
+
+    Kept because the product hides its factors.  A task whose database ends correct and whose
+    reward is nonetheless zero is a *different* finding from one where the agent never acted
+    correctly -- different for the method that is supposed to fix it, and different for the
+    claim the benchmark is being used to support.  Measured on the airline hard set: task 7
+    reached a correct database in 17 of 31 episodes and scored zero in all 31, because the
+    natural-language criterion wanted a figure the agent never stated.
+
+    A criterion tau2 did not apply is absent from the result rather than reported as met.
+    """
+
+    summary: dict[str, str] = {}
+    for name, getter in _CRITERIA.items():
+        try:
+            checks = getter(reward_info)
+        except Exception:
+            continue
+        if not checks:
+            continue
+        met = 0
+        for check in checks:
+            if name == "DB":
+                met += 1 if getattr(check, "db_match", False) else 0
+            elif name == "ACTION":
+                met += 1 if getattr(check, "action_match", False) else 0
+            else:
+                met += 1 if getattr(check, "met", False) else 0
+        summary[name] = f"{met}/{len(checks)}"
+    return summary
+
+
 __all__ = [
     "Tau2AdapterError",
     "Tau2BenchmarkAdapter",
     "Tau2Case",
+    "criterion_summary",
     "load_selection",
     "score_digest",
 ]
