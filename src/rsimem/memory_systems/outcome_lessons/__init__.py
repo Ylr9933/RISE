@@ -579,6 +579,10 @@ def outcome_lesson_contribution(
                 "steps": record.step_count,
                 "errors": record.num_errors,
             },
+            # The run layer's rendering of the episode, passed through untouched.  A channel
+            # the method could rewrite would measure the method's rendering choices rather
+            # than the information it was handed.
+            canonical_events=tuple(getattr(record, "canonical_events", ()) or ()),
             resource_telemetry={
                 "wall_seconds": record.wall_seconds,
                 "tool_calls": record.tool_calls,

@@ -81,6 +81,11 @@ AGENT_API_KEY = os.environ.get("TAU2_AGENT_API_KEY") or os.environ.get("OPENAI_A
 USER_MODEL = os.environ.get("TAU2_USER_LLM", "openai/gpt-5.6-terra")
 USER_BASE_URL = os.environ.get("TAU2_USER_BASE_URL") or os.environ.get("OPENAI_BASE_URL")
 USER_API_KEY = os.environ.get("TAU2_USER_API_KEY") or os.environ.get("OPENAI_API_KEY")
+#: Room for the user simulator to answer.  Without it the provider default applied, and on
+#: retail one reply came back `finish_reason=length` with no content at all -- which tau2
+#: refuses as a message, so a 264-second episode ended as an apparatus failure.
+USER_MAX_TOKENS = int(os.environ.get("TAU2_USER_MAX_TOKENS", "4096"))
+USER_LLM_ARGS = {"temperature": 0.0, "max_tokens": USER_MAX_TOKENS}
 REASONING_EFFORT = os.environ.get("TAU2_REASONING", "low")
 #: Which model a memory method uses to update itself.  The same for every arm of a
 #: comparison, which is why it has to be visible rather than assumed.
@@ -357,7 +362,7 @@ def main() -> int:
             "cases": [case.case_id for case in all_cases],
             "learning": not args.no_update,
             "agent": {"model": AGENT_MODEL, "endpoint": AGENT_BASE_URL, "reasoning": REASONING_EFFORT},
-            "user": {"model": USER_MODEL, "endpoint": USER_BASE_URL},
+            "user": {"model": USER_MODEL, "endpoint": USER_BASE_URL, "llm_args": dict(USER_LLM_ARGS)},
             "updater": {"model": UPDATER_MODEL, "reasoning": UPDATER_REASONING},
             "judge": {"model": judge, "overridden": bool(JUDGE_OVERRIDE)},
             "selection": (
@@ -409,7 +414,10 @@ def main() -> int:
             f"[{record.case_id.split('.')[-1][:8]}] {record.termination:<14} "
             f"reward={record.reward} db={record.db_match} tools={record.tool_calls:>2} "
             f"{record.wall_seconds:>6.1f}s {flag}"
-            + (f"  {record.harness_error or record.score_error}" if not record.measured else ""),
+            + (f"  {record.harness_error or record.score_error}" if not record.measured else "")
+            # Loud only when it happened: a retried user turn is apparatus telemetry, and a
+            # silent one is how a benchmark's flakiness becomes an unexplained arm difference.
+            + (f"  user_retries={record.user_retries}" if record.user_retries else ""),
             flush=True,
         )
 
@@ -425,7 +433,7 @@ def main() -> int:
             strategy=strategy,
             max_steps=args.max_steps,
             learn=not args.no_update,
-            options={"user_llm": USER_MODEL, "user_llm_args": {"temperature": 0.0}},
+            options={"user_llm": USER_MODEL, "user_llm_args": dict(USER_LLM_ARGS)},
             trajectory_dir=(state_dir / "trajectories") if args.save_trajectories else None,
             on_record=record_and_report,
         )

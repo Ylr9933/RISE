@@ -87,6 +87,7 @@ class FakeTerminations:
     USER_STOP: str = "user_stop"
     MAX_STEPS: str = "max_steps"
     TOO_MANY_ERRORS: str = "too_many_errors"
+    USER_ERROR: str = "user_error"
     TIMEOUT: str = "timeout"
     AGENT_ERROR: str = "agent_error"
     USER_ERROR: str = "user_error"
@@ -309,13 +310,13 @@ def test_history_conversion_preserves_the_call_and_result_ids() -> None:
 # -- the episode -----------------------------------------------------------------------
 
 
-def _run(agent_turn, user_replies=("I need help",), **kwargs) -> EpisodeResult:
+def _run(agent_turn, user_replies=("I need help",), user_simulator=None, **kwargs) -> EpisodeResult:
     environment = FakeEnvironment()
     return run_episode(
         domain="mock",
         task=FakeTask(),
         environment=environment,
-        user_simulator=FakeUser(user_replies),
+        user_simulator=user_simulator or FakeUser(user_replies),
         agent_turn=agent_turn,
         factory=FakeFactory(),
         terminations=FakeTerminations(),
@@ -397,6 +398,55 @@ def test_the_step_budget_ends_the_episode_as_max_steps() -> None:
 
     result = _run(agent_turn, user_replies=("a", "b", "c"), max_steps=2)
     assert result.termination_reason == "max_steps"
+
+
+class _TruncatingUser(FakeUser):
+    """A user simulator whose model ran out of tokens: no content, no tool calls."""
+
+    def __init__(self, empties: int, replies: Sequence[str] = ()) -> None:
+        super().__init__(replies)
+        self.empties = empties
+
+    def generate_next_message(self, message, state):
+        if self.empties > 0:
+            self.empties -= 1
+            self.sent.append(getattr(message, "content", None) or "")
+            return FakeMessage(role="user", content=None), state
+        return super().generate_next_message(message, state)
+
+
+def test_a_truncated_user_turn_is_asked_for_again_instead_of_ending_the_episode() -> None:
+    """A ``finish_reason=length`` reply is not an API error, so tau2's retries never see it.
+
+    On retail it surfaced as a ``UserMessage`` with neither text nor tool calls, tau2's own
+    ``validate`` refused it, and the episode -- 264 seconds of work already spent -- was
+    recorded as a harness failure indistinguishable from a broken host.
+    """
+
+    def agent_turn(user_message, history):
+        return _turn(_plain_assistant(f"done. {AGENT_STOP_TOKEN}"))
+
+    environment = FakeEnvironment()
+    result = run_episode(
+        domain="mock", task=FakeTask(), environment=environment,
+        user_simulator=_TruncatingUser(empties=1, replies=("carry on",)),
+        agent_turn=agent_turn, factory=FakeFactory(), terminations=FakeTerminations(),
+    )
+    assert result.termination_reason == "agent_stop"
+    assert result.user_retries == 1
+    assert [m.role for m in result.messages][:2] == ["assistant", "user"]
+
+
+def test_a_user_simulator_that_never_answers_is_a_harness_error_not_a_score() -> None:
+    """Asked again is not asked forever: an unusable half of the conversation is unmeasured."""
+
+    def agent_turn(user_message, history):
+        return _turn(_plain_assistant("still here"))
+
+    result = _run(agent_turn, user_simulator=_TruncatingUser(empties=99))
+    assert result.termination_reason == "user_error"
+    assert result.harness_error and "no usable turn" in result.harness_error
+    assert result.user_retries == 2  # two asks that never produced a turn
 
 
 def test_errored_tool_results_are_counted_towards_the_error_budget() -> None:

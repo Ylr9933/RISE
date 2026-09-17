@@ -36,10 +36,15 @@ from .store import Lesson
 _PRODUCED: Mapping[str, bool] = {
     "terminal_outcome": True,      # pass/fail, reward, database match
     "trajectory": True,            # the tool sequence and the agent's final message
-    # No producer yet: nothing in a tau2 arm emits host-side canonical events, so a run
-    # declaring this would receive an empty list and measure the absence of a producer
-    # while claiming to measure the absence of information.  Refused until one exists.
-    "canonical_events": False,
+    # Produced by the run layer (``rsimem.benchmarks.tau2.events``) for every scored episode
+    # and carried on the episode record, so any method declaring it is handed the same
+    # stream.  It is a *rendering* of the trajectory, not extra information: a campaign
+    # contrasting the two measures presentation, and must say so.
+    # Caveat, deliberate and worth keeping visible: this table is per method, not per run
+    # stack.  It is true of the tau2 arm, which produces the channel unconditionally.  A
+    # different arm whose host cannot emit a canonical stream must not inherit this yes --
+    # it has to refuse the channel for its own runs rather than receive an empty list.
+    "canonical_events": True,
     "provenance_joins": True,      # which lessons were injected, and whether they were used
     "counterfactual_replay": False,  # nothing produces this yet
     "update_process_memory": True,  # the updater's own prior decisions and their outcomes

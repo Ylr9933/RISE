@@ -32,6 +32,8 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
+from rsimem.benchmarks.tau2.events import canonical_events
+
 
 @dataclass(frozen=True, slots=True)
 class MethodContribution:
@@ -175,6 +177,23 @@ class HostFactory(Protocol):  # pragma: no cover - structural typing only
     ) -> HostTurn: ...
 
 
+class ScoredEpisode(Protocol):  # pragma: no cover - structural typing only
+    """What a benchmark's ``run`` must return: something scorable *and* renderable.
+
+    ``to_json`` is not bookkeeping.  The ``canonical_events`` channel is a pure function of the
+    episode payload, so a benchmark whose episode cannot render itself cannot produce that
+    channel; requiring the method here is what keeps the run layer from handing a declaring
+    method an empty stream and calling it the absence of information.
+    """
+
+    termination_reason: Any
+    step_count: int
+    num_errors: int
+    harness_error: str | None
+
+    def to_json(self) -> Mapping[str, Any]: ...
+
+
 class BenchmarkSlot(Protocol):  # pragma: no cover - structural typing only
     """The three things the run layer needs from a benchmark, and nothing else."""
 
@@ -253,6 +272,16 @@ class EpisodeRecord:
     tools: tuple[str, ...]
     messages: int
     wall_seconds: float
+    #: The episode as the ``canonical_events`` channel renders it.  Produced by the run layer
+    #: rather than by the method, so that any method declaring the channel is handed the same
+    #: stream.  Stored on the row because "what did the updater actually see" is not answerable
+    #: afterwards from a score, and because the rendering is a pure function of the episode --
+    #: keeping it here is what lets a later analysis check that claim.
+    canonical_events: tuple[str, ...] = ()
+    #: User turns the simulator had to be asked for more than once.  Apparatus telemetry, kept
+    #: on the row because "the user model truncated twice here" is invisible in a score and
+    #: would otherwise be rediscovered as an unexplained difference between arms.
+    user_retries: int = 0
 
     @property
     def measured(self) -> bool:
@@ -463,6 +492,11 @@ def run_case(
             str(getattr(execution, "name", "")) for execution in (host_turn.executed or ())
         ),
         messages=len(result.messages),
+        # The run layer produces the channel, once, for whoever declares it.  Computed from
+        # the episode payload rather than from the protocol object so that the stream a run
+        # recorded can be reproduced from the episode file alone.
+        canonical_events=canonical_events(result.to_json()),
+        user_retries=int(getattr(result, "user_retries", 0) or 0),
         wall_seconds=wall,
     )
     if method.observe is not None and record.measured and learn:

@@ -51,6 +51,34 @@ class FakeResult:
     num_errors: int = 0
     messages: tuple = ("m",)
 
+    def to_json(self) -> dict:
+        """The episode as the run layer can re-read it.
+
+        Not decoration: the ``canonical_events`` channel is a pure function of this payload, so
+        a result that cannot render itself cannot produce the channel -- and the real
+        ``EpisodeResult`` can, which is the shape a fake has to keep in step with.
+        """
+
+        return {
+            "domain": "retail",
+            "task_id": "t1",
+            "termination_reason": self.termination_reason.value,
+            "step_count": self.step_count,
+            "num_errors": self.num_errors,
+            "harness_error": self.harness_error,
+            "messages": [
+                {"role": "user", "content": "hello"},
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {"id": "c1", "name": "get_order", "arguments": {}, "requestor": "assistant"}
+                    ],
+                },
+                {"id": "c1", "role": "tool", "content": "ok", "requestor": "assistant", "error": False},
+            ],
+        }
+
 
 @dataclass
 class FakeCase:
@@ -310,6 +338,27 @@ def test_a_learning_run_does_update() -> None:
     _, records = _run([FakeCase("case.1")], method=recorder.contribution(), learn=True)
     assert recorder.observed == ["case.1"]
     assert records[0].learning is True
+
+
+def test_the_run_layer_renders_the_event_channel_for_whoever_declares_it() -> None:
+    """The channel is produced once, by the run, and carried on the record.
+
+    Produced by the run layer rather than by the method on purpose: two arms declaring the same
+    channel must receive the same stream, or a contrast between them measures their renderings
+    instead of the information.  An unmeasured episode gets one too -- the apparatus describes
+    the episode it has, and refusing to render it would leave the reading unexplained.
+    """
+
+    _, records = _run([FakeCase("case.1")], method=no_memory_arm(), learn=False)
+    events = records[0].canonical_events
+    assert events == (
+        "start domain=retail task=t1",
+        'user.say text="hello"',
+        'agent.call tool=get_order args={}',
+        'tool.result tool=get_order by=assistant ok=true chars=2 text="ok"',
+        "end termination=user_stop steps=3 errors=0",
+    )
+    assert "canonical_events" in records[0].to_json()
 
 
 def test_an_unmeasured_episode_is_never_fed_back_even_while_learning() -> None:

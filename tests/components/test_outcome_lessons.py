@@ -390,22 +390,63 @@ def test_lessons_carry_the_tools_the_episode_used() -> None:
     assert stored and stored[0].tools == ("get_booking", "cancel_booking")
 
 
-def test_a_channel_this_method_cannot_fill_is_refused_not_silently_empty() -> None:
-    """`canonical_events` was declared produced before anything produced it.
+def test_the_event_channel_reaches_the_updater_and_is_the_runs_rendering(tmp_path: Path) -> None:
+    """`canonical_events` was long refused here because nothing produced it.
 
-    A run declaring it would have received an empty list and reported the absence of a
-    producer as if it were the absence of information -- the exact failure the starved-channel
-    check exists to prevent, and it was in the check's own table.
+    A producer now exists (``rsimem.benchmarks.tau2.events``), so the refusal is lifted -- and
+    the claim it was refused for has to be shown instead of asserted: what the run recorded on
+    the episode must arrive in the updater's prompt, unedited.  A method that could rewrite the
+    stream would be measuring its own rendering rather than the information it was handed.
     """
 
-    with pytest.raises(StarvedChannel, match="canonical_events"):
-        validate_channels(["terminal_outcome", "canonical_events"])
+    from rsimem.campaign.tau2_arm import EpisodeRecord
+
+    events = (
+        "start domain=airline task=7",
+        'agent.call tool=get_booking args={"booking_id": "B1"}',
+        "end termination=agent_stop steps=4 errors=0",
+    )
+    record = EpisodeRecord(
+        arm="a", method="m", learning=True, domain="airline", case_id="c", agent_model="x",
+        agent_endpoint="e", user_model="u", user_endpoint="e", judge_model="j",
+        reasoning_effort="low", updater_model="", termination="agent_stop", reward=0.0,
+        db_match=False, harness_error=None, score_error=None, method_error=None,
+        agent_tokens=None, agent_cost_usd=None, api_calls=0,
+        step_count=4, num_errors=0, tool_calls=1, tools=("get_booking",), messages=4,
+        wall_seconds=1.0, canonical_events=events,
+    )
+    state_dir = tmp_path / "events"
+    writer = FakeWriter()
+    contribution = outcome_lesson_contribution(
+        state_dir=state_dir, writer=writer,
+        channels=["terminal_outcome", "canonical_events"],
+    )
+    contribution.observe(record)
+
+    payload = json.loads(build_prompt(writer.views[-1], limit=3, existing=()).user)
+    assert payload["canonical_events"] == list(events)
+    # ...and only because the channel was declared: the switch has to be real both ways.
+    silent = FakeWriter()
+    outcome_lesson_contribution(
+        state_dir=tmp_path / "silent", writer=silent,
+        channels=["terminal_outcome"],
+    ).observe(record)
+    assert "canonical_events" not in json.loads(
+        build_prompt(silent.views[-1], limit=3, existing=()).user
+    )
+
+
+def test_a_channel_nobody_produces_is_still_refused() -> None:
+    """The refusal is a real check, not a comment: it still fires where no producer exists."""
+
+    with pytest.raises(StarvedChannel, match="counterfactual_replay"):
+        validate_channels(["terminal_outcome", "canonical_events", "counterfactual_replay"])
 
 
 def test_the_channels_that_are_produced_are_the_ones_an_arm_can_fill() -> None:
     """One test per claim, so the table cannot drift from the code again."""
 
-    for channel in ("terminal_outcome", "trajectory", "provenance_joins",
+    for channel in ("terminal_outcome", "trajectory", "canonical_events", "provenance_joins",
                     "update_process_memory", "resource_telemetry"):
         assert validate_channels([channel]) == frozenset({channel})
 

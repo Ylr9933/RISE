@@ -320,6 +320,11 @@ class EpisodeResult:
     #: is how a campaign tells the two apart instead of averaging a broken run into a
     #: condition's score.
     harness_error: str | None = None
+    #: User turns the simulator had to be asked for more than once, summed over the episode.
+    #: Zero on a healthy run; a run where it is not zero is still a valid reading -- the
+    #: retried turn is the turn the simulator would have produced -- but the rate belongs in
+    #: the record rather than in nobody's memory.
+    user_retries: int = 0
 
     def to_json(self) -> dict[str, Any]:
         """The episode, serialisable, so it can be scored again later.
@@ -338,6 +343,7 @@ class EpisodeResult:
             "step_count": self.step_count,
             "num_errors": self.num_errors,
             "harness_error": self.harness_error,
+            "user_retries": self.user_retries,
             "messages": [message.model_dump() for message in self.messages],
         }
 
@@ -375,6 +381,7 @@ class EpisodeResult:
             step_count=int(payload.get("step_count") or 0),
             num_errors=int(payload.get("num_errors") or 0),
             harness_error=payload.get("harness_error"),
+            user_retries=int(payload.get("user_retries") or 0),
         )
 
     def to_simulation_run(self, *, simulation_id: str | None = None, trial: int = 0) -> Any:
@@ -430,6 +437,58 @@ def _user_stop(user_simulator: UserSimulatorLike, message: Any) -> bool:
         return any(token in (getattr(message, "content", None) or "") for token in USER_STOP_TOKENS)
 
 
+#: How many times one user turn is asked for again when the simulator hands back a message tau2
+#: refuses to accept.
+USER_TURN_ATTEMPTS = 3
+
+
+class EmptyUserTurn(Tau2LoopError):
+    """The user simulator would not produce a turn, so the episode cannot continue."""
+
+    def __init__(self, message: str, *, attempts: int) -> None:
+        super().__init__(message)
+        #: How many times the simulator was asked.  Carried because the episode ends here and
+        #: the retry count is the only trace of how hard the apparatus tried before giving up.
+        self.attempts = attempts
+
+
+def _ask_user(
+    user_simulator: UserSimulatorLike,
+    message: Any,
+    state: Any,
+    *,
+    attempts: int = USER_TURN_ATTEMPTS,
+) -> tuple[Any, Any, int]:
+    """One user turn, retried while the simulator returns a message tau2 rejects.
+
+    A truncated generation is not an API error, so tau2's own retries never see it: the model
+    comes back with ``finish_reason=length`` and no content, the simulator wraps that in a
+    ``UserMessage`` with neither text nor tool calls, and ``validate()`` refuses it.  That
+    ended a retail episode as a harness failure after 264 seconds of work -- the whole episode
+    spent, no reading, and the cause indistinguishable in the results file from a broken host.
+
+    Retrying asks for the turn that was never produced, with the same state and the same
+    history: it adds no information to the simulator and changes nothing about the task.  The
+    count is returned rather than swallowed, because a benchmark whose user model truncates
+    often is a fact about the measurement.
+    """
+
+    last: Exception | None = None
+    for attempt in range(1, attempts + 1):
+        candidate, new_state = user_simulator.generate_next_message(message, state)
+        try:
+            candidate.validate()
+        except Exception as error:  # tau2's own check, kept as the definition of "a turn"
+            last = error
+            continue
+        return candidate, new_state, attempt - 1
+    raise EmptyUserTurn(
+        f"the user simulator produced no usable turn in {attempts} attempts "
+        f"({type(last).__name__}: {last})",
+        attempts=attempts,
+    )
+
+
 def run_episode(
     *,
     domain: str,
@@ -475,6 +534,11 @@ def run_episode(
     step_count = 0
     termination_reason = TerminationReason.MAX_STEPS
     harness_error: str | None = None
+    #: How many times the user simulator had to be asked again for a turn it could produce.
+    #: Counted because a benchmark whose user model truncates often is a fact about the
+    #: measurement, and because a silent retry is the kind of apparatus detail that later
+    #: looks like a difference between arms.
+    user_retries = 0
 
     # tau2's orchestrator opens with that greeting only when the task carries no history of
     # its own; with one, it continues the conversation the task describes and lets the user
@@ -506,8 +570,17 @@ def run_episode(
 
     while True:
         # -- the user's turn: reply to the last agent message -------------------------
-        user_message, user_state = user_simulator.generate_next_message(messages[-1], user_state)
-        user_message.validate()
+        try:
+            user_message, user_state, retries = _ask_user(user_simulator, messages[-1], user_state)
+        except EmptyUserTurn as error:
+            # The apparatus could not produce the other half of the conversation.  Recorded as
+            # a harness failure, which is what it is: the episode is unmeasured, not scored
+            # zero, so it never becomes evidence about the agent or the method.
+            user_retries += error.attempts - 1
+            harness_error = str(error)
+            termination_reason = TerminationReason.USER_ERROR
+            break
+        user_retries += retries
         messages.append(_stamp(user_message, messages))
         step_count += 1
         if _user_stop(user_simulator, user_message):
@@ -522,10 +595,16 @@ def run_episode(
                     num_errors += 1
                 messages.append(_stamp(result, messages))
             step_count += 1
-            user_message, user_state = user_simulator.generate_next_message(
-                factory.tool_results(results), user_state
-            )
-            user_message.validate()
+            try:
+                user_message, user_state, retries = _ask_user(
+                    user_simulator, factory.tool_results(results), user_state
+                )
+            except EmptyUserTurn as error:
+                user_retries += error.attempts - 1
+                harness_error = str(error)
+                termination_reason = TerminationReason.USER_ERROR
+                break
+            user_retries += retries
             messages.append(_stamp(user_message, messages))
             step_count += 1
             if _user_stop(user_simulator, user_message):
@@ -598,6 +677,7 @@ def run_episode(
         num_errors=num_errors,
         duration=clock() - started,
         harness_error=harness_error,
+        user_retries=user_retries,
     )
 
 
