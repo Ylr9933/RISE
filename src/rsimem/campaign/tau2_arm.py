@@ -69,6 +69,50 @@ class MethodContribution:
                 raise TypeError(f"{name} must be callable when present")
 
 
+def channel_subsets(
+    *, base: Sequence[str], vary: Sequence[str] = (), mode: str = "add-one"
+) -> tuple[frozenset[str], ...]:
+    """The arms of a channel ablation, derived rather than assembled by hand.
+
+    Each returned subset differs from ``base`` in exactly one declared channel, which is the
+    whole point: the independent variable has to be the only difference between two arms, and
+    two runs today were launched with a hand-written pair that differed in two -- one of them
+    accidentally, leaving both arms without the trajectory at all.
+
+    ``add-one`` answers "what does adding this channel buy?", ``leave-one-out`` answers "what
+    breaks without it?", and the base subset is always first so a sweep has something to
+    compare against.
+    """
+
+    base_set = frozenset(str(channel) for channel in base)
+    varying = tuple(str(channel) for channel in vary)
+    if mode not in {"add-one", "leave-one-out"}:
+        raise ValueError(f"unknown ablation mode {mode!r}")
+    if not base_set:
+        raise ValueError("an ablation needs a base channel set")
+    if not varying:
+        raise ValueError("an ablation needs at least one channel to vary")
+    if len(set(varying)) != len(varying):
+        raise ValueError("the varied channels must be unique")
+    if mode == "add-one" and base_set & set(varying):
+        raise ValueError(
+            "add-one must vary channels the base does not already declare: "
+            + ", ".join(sorted(base_set & set(varying)))
+        )
+    if mode == "leave-one-out" and not set(varying) <= base_set:
+        raise ValueError(
+            "leave-one-out must vary channels the base declares: "
+            + ", ".join(sorted(set(varying) - base_set))
+        )
+
+    subsets = [base_set]
+    for channel in varying:
+        subsets.append(
+            base_set | {channel} if mode == "add-one" else base_set - {channel}
+        )
+    return tuple(subsets)
+
+
 def no_memory_arm() -> MethodContribution:
     """The baseline: the host's own tools and nothing else.
 
@@ -471,6 +515,7 @@ __all__ = [
     "HostFactory",
     "HostTurn",
     "MethodContribution",
+    "channel_subsets",
     "failure_fingerprint",
     "no_memory_arm",
     "run_arm",

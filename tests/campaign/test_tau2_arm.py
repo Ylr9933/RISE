@@ -397,3 +397,56 @@ def test_a_host_that_reports_nothing_says_none_rather_than_zero() -> None:
     )
     assert records[0].agent_tokens is None
     assert summarize("t", records).tokens is None
+
+
+# -- an ablation derives its arms, so the only difference is the channel -----------------
+
+
+def test_add_one_varies_exactly_one_channel_from_the_base() -> None:
+    subsets = tau2_arm.channel_subsets(
+        base=["terminal_outcome", "trajectory"],
+        vary=["update_process_memory", "provenance_joins"],
+        mode="add-one",
+    )
+    assert subsets[0] == frozenset({"terminal_outcome", "trajectory"})
+    assert subsets[1] == frozenset({"terminal_outcome", "trajectory", "update_process_memory"})
+    assert subsets[2] == frozenset({"terminal_outcome", "trajectory", "provenance_joins"})
+    for subset in subsets[1:]:
+        assert len(subset ^ subsets[0]) == 1
+
+
+def test_leave_one_out_removes_exactly_one_channel() -> None:
+    subsets = tau2_arm.channel_subsets(
+        base=["terminal_outcome", "trajectory", "update_process_memory"],
+        vary=["trajectory", "update_process_memory"],
+        mode="leave-one-out",
+    )
+    assert subsets[0] == frozenset(
+        {"terminal_outcome", "trajectory", "update_process_memory"}
+    )
+    assert subsets[1] == frozenset({"terminal_outcome", "update_process_memory"})
+    assert subsets[2] == frozenset({"terminal_outcome", "trajectory"})
+
+
+def test_an_ablation_that_would_differ_in_more_than_the_channel_is_refused() -> None:
+    """This is the mistake it exists to prevent: two arms differing in two things."""
+
+    with pytest.raises(ValueError, match="does not already declare"):
+        tau2_arm.channel_subsets(
+            base=["terminal_outcome", "trajectory"], vary=["trajectory"], mode="add-one"
+        )
+    with pytest.raises(ValueError, match="must vary channels the base declares"):
+        tau2_arm.channel_subsets(
+            base=["terminal_outcome"], vary=["provenance_joins"], mode="leave-one-out"
+        )
+
+
+@pytest.mark.parametrize("kwargs, match", [
+    ({"base": [], "vary": ["x"]}, "needs a base"),
+    ({"base": ["a"], "vary": []}, "at least one channel"),
+    ({"base": ["a"], "vary": ["b", "b"]}, "must be unique"),
+    ({"base": ["a"], "vary": ["b"], "mode": "sideways"}, "unknown ablation mode"),
+])
+def test_a_malformed_ablation_is_refused(kwargs, match) -> None:
+    with pytest.raises(ValueError, match=match):
+        tau2_arm.channel_subsets(**kwargs)
