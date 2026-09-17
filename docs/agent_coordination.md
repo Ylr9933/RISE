@@ -2197,3 +2197,25 @@ R27 的机因是"agent 把 DB 做对了，却没说出用户问的那个数字"�
    它比 OpenAI 兼容层严格，会拒绝 tau2 用户侧那种消息形状——而那已经修好了，
    **值得用修复后的代码再试一次**）。
 4. 之后才是论文叙事：仪器 + 三域头寸 + "乘积型 reward 掩盖了哪一条判据" + 事件通道改变算子行为。
+
+### R29 附录：**`db_match` 并不总是 reward 的一部分**（跨域比较前必须知道）
+
+刚发现的一条，会影响所有跨域读数：
+
+| 域 | `reward_basis` 分布 |
+| --- | --- |
+| airline | `['DB','COMMUNICATE']` × 50（**全部**） |
+| retail | `['DB','NL_ASSERTION']` × 112，`['DB']` × 2 |
+| telecom | `['ENV_ASSERTION']` × 2253，`['ENV_ASSERTION','ACTION']` × 32 |
+
+⇒ **telecom 的 reward 完全不含 DB**：一集可以 `reward=1.0` 而 `db_match=False`（已实测到），
+因为 `db_check` 只是被算出来记录，不进乘积。
+所以 R27 那张"DB 对但没分"的表**只对 airline/retail 成立**，跨域汇总时不能把 `db_match` 当分母。
+
+这也是为什么 `criteria` 必须逐条记录（`criterion_summary`）：**每个域的判据集合不同**，
+"分数为什么是 0"在每个域里是不同的问题。
+
+另一件：**DeepSeek 现在可以当用户模拟器了**（`TAU2_USER_LLM=deepseek/deepseek-flash` +
+`DEEPSEEK_API_KEY`）。之前失败是因为用户工具只跑一轮这个缺陷（已修）；
+修完后 telecom 一集从 600–3600 s 降到 **94 s**。已在同一批 20 题上并行跑 DeepSeek 用户的基线，
+与正在跑的 gpt-5.6-terra 用户基线**逐题对照**——用户模型是一阶实验变量，换它必须成对比较，不能只换一边。
