@@ -76,7 +76,29 @@ The arms are *derived*, one per varied channel, each differing from the base in 
 channel -- because two runs were once launched by hand with a pair that differed in two.
 `--dry-run` prints them without running anything.
 
-## 4. Reading the results
+## 4. Choosing the tasks
+
+A comparison needs tasks that can distinguish the arms: hard for the baseline, fixed by the
+candidate.  Measure first, then classify:
+
+```bash
+# baseline only, to see which tasks are saturated
+$PY experiments/tau2/arm_run.py --domain airline --split final --method none \
+    --selection experiments/tau2/splits/airline_from0_v3.json --no-update \
+    --arm hr-r1 --out .scratch/pilots/hr-r1.jsonl        # ... and r2, r3
+
+$PY experiments/tau2/classify_tasks.py --domain airline \
+    --selection experiments/tau2/splits/airline_from0_v3.json \
+    --baseline .scratch/pilots/hr-r*.jsonl
+```
+
+It sorts every task into `fixable` / `improvable` / `anchor` / `wall_suspect` and says how
+many have headroom.  With `--candidate` as well it writes a selection file of the same shape
+as the borrowed ones, which `--selection` accepts directly.  `experiments/tau2/splits/`
+explains the borrowed selections and why a task on one of them is not necessarily one *our*
+method can fix.
+
+## 5. Reading the results
 
 ```bash
 $PY experiments/tau2/compare_arms.py  <base>.final.jsonl <arm>.final.jsonl  # paired + McNemar
@@ -92,7 +114,7 @@ model, which is what separates "the memory changed nothing" from "the memory was
 `noise_report` measures how much one arm moves on its own, which is the band a difference has
 to clear; on airline it is roughly one flip in eighty episodes.
 
-## 5. What a row means
+## 6. What a row means
 
 Every episode writes one content-free line: the configuration that produced it, the reward and
 database match, and three *different* failure fields.
@@ -108,7 +130,7 @@ the fact rather than by remembering which command produced which.  Unmeasured ro
 excluded from every mean; an arm whose updater failed every time is not the condition it
 claims to be, which is what `method_failures` in the summary is for.
 
-## 6. Invariants worth not breaking
+## 7. Invariants worth not breaking
 
 * **The agent's credentials never go through the environment.**  hermes is given its own;
   the customer simulator and tau2's judge reach theirs through litellm, which reads

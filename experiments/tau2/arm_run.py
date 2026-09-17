@@ -119,6 +119,15 @@ def apply_judge_override() -> str:
 
 
 def parse_tasks(spec: str, total: int) -> list[int]:
+    """``"all"``, ``"0-9"``, ``"3"`` or ``"0,2,4"``.
+
+    ``all`` exists because a borrowed selection decides its own size -- eleven tasks in
+    one role and ten in another -- and writing a range that happens to cover it is a
+    silent way to run a subset of an experiment.
+    """
+
+    if spec.strip().lower() == "all":
+        return list(range(total))
     if "-" in spec:
         start, end = spec.split("-", 1)
         indices = list(range(int(start), int(end) + 1))
@@ -205,7 +214,7 @@ def main() -> int:
         help="feedback channels the method's updater may see, comma separated "
              "(the L-axis switch; see rsimem.memory.feedback_channels)",
     )
-    parser.add_argument("--tasks", default="0-9")
+    parser.add_argument("--tasks", default="all", help="'all', '0-9', '3' or '0,2,4'")
     parser.add_argument("--out", required=True)
     parser.add_argument("--state-dir", default=None)
     parser.add_argument(
