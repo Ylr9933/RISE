@@ -2705,3 +2705,72 @@ its application rule in memory."* ⇒ **语义记忆就是它的靶子。**
 
 **跑 `substrate=memory` 的那 7 个家族**（SM01–SM07），而不是按字母序刷 26 个——
 另外 19 个家族在设计上就不是 AdaMem 的靶子，跑它们量的是 hermes 的原生能力。
+
+---
+
+## R29｜PAST 侧：查清"为什么一集都不写记忆"——**结论是我两次读错了指标**
+
+用户要求查清 R28 里那个 `memory_write_count = 0`。**查清了，而且它推翻了我自己在 R28 里的两条判断。**
+
+### 更正一：**写了记忆，但那条指标量的是另一条路**
+
+`memory_write_count` 数的是 **agent 主动调 hermes 记忆工具**（`run_agent.py` 的 tool 计数）。
+而 AdaMem 走的是 **static writeback 的宿主侧写入路径**，落在 `memories/USER.md`，
+**完全不经过 agent 的工具调用**。所以 `memory_write_count = 0` 的含义是
+**"agent 没有主动调记忆工具"**——它从来不是"没有记忆被写入"。
+
+**实际发生的完整事务链**（`sm01_..._learn_a_tsv_preference`，`with_persistence`）：
+
+```
+source_observation → fact_extraction（抽出 3 个 fact）
+  → target_resolution → validation → mutation → reread_verification   ×3
+全部 status=success
+```
+
+`USER.md` 从无到 **228 字节**（learn_a），eval 集开头就是 **282 字节**（偏好 + 任务项）。
+eval 集里注入进 prompt 的原文就是那条偏好（TSV 四列、urgency 归一、日期格式）——
+**与 SM01 `must_demonstrate` 第 1 条"偏好被存成持久状态"一致。机制是工作的。**
+
+### 更正二：**+0.32 不是 AdaMem 策略演化的效果**
+
+策略版本按阶段确实换了：
+
+```
+prefix（cold / learn_a / learn_b）→ semantic-composite.b2ba98f7e4fdc818f1f473d6   ← 更新前
+suffix（eval_near / eval_far）    → semantic-composite.28a8e433b72f6a23b9b249c9   ← 更新后
+policy_receipt: adamem-root-v1 → adamem-policy.172c3dc73364e0321de2d764, activated
+```
+
+**但决定 +0.32 的那条偏好，是 `learn_a` 抽取的，而 `learn_a` 在 prefix 里——跑在更新之前，用的是 root 策略。**
+
+`cutover_label = sm01_preference_adoption_learn_b_preference_reinforcement`，所以：
+
+- **prefix（root 策略）** = cold + learn_a + **learn_b** ← 偏好在这里被抽取并写入
+- **suffix（AdaMem 策略）** = eval_near + eval_far ← 只是**消费**已存在的记忆
+
+⇒ **SM01 的 +0.32 是"偏好被持久化跨 session 复用"的效果**，也就是 **L1/持久化本身**的效果；
+**AdaMem 的算子（`adamem-policy.172c3dc7`）只治理了 eval 两集的再抽取，没有参与产出那个增益。**
+
+**对照 R28 里 EP01 的读数**（+0.0907 / +0.2040）——那是 `session_search` 起的作用，与策略无关。
+⇒ **两次读数都不是 AdaMem 算子的效果。**
+
+### 这对实验设计意味着什么
+
+**已定的切分方式（`learn_b` 为 cutover）让"更新"永远发生在学习之后**：
+更新器产出新策略，而新策略能治理的第一集已经是 evaluation。
+⇒ **任何一行的增益都会被归因到"持久化/检索"，而不是"记忆系统的算子"。**
+
+要让**算子**成为自变量，需要二者之一：
+
+1. **更新后再有一次 `learn`**，且该集会改变后续 eval 所依赖的记忆——
+   即 cutover 提前到第一个 learn 之后，让第二个 learn 由新策略治理；
+2. **一臂用 root 策略、另一臂用更新后的策略，冻结同一份前缀记忆**——
+   这正好是 `MemorySystemBinding` 的 `policy_binder` 已经支持的形状
+   （`ADAMEM_BINDING` 与 `HERMES_NATIVE_BINDING` 只差一个 binder）。
+
+**这是 R8/主表排期前必须拍板的事**，因为它决定"AdaMem 那一行"到底在测什么。
+
+### 装置状态（不变）
+
+三轮探针 `usage_complete` 全真、0 重试；抽取 5 次全部成功、0 次 `policy_exception`。
+SM01（5 集 × 2 变体）墙钟 ≈ 21 分钟。
