@@ -44,3 +44,34 @@ made the situation worse, which a mean over improvable tasks alone would hide.
 `train` and eleven are in its official `test`, because the tasks were chosen by measured
 improvability rather than by the partition.  A run on this selection must say so; it cannot
 also claim to use tau2's held-out set.
+
+---
+
+# `banking_from0_v1.json`: the one selection that is ours
+
+The three files above are borrowed.  This one cannot be: **tau2 ships no split for
+`banking_knowledge`** (`split_tasks.json` is absent, and our adapter refuses the `final` role
+for a domain with no official split).  Ninety-seven tasks exist and none of them is held out
+from anything, so a held-out set has to be authored and then left alone.
+
+| file | sha256 | train | dev | test | authored |
+| --- | --- | --- | --- | --- | --- |
+| `banking_from0_v1.json` | `589a1409…e9` | 40 | 20 | 0 | here |
+
+**The rule, fixed before any memory arm ran:**
+
+* **held-out (`dev`) = the first twenty tasks in file order** (`task_001` … `task_020`).  They
+  had already been measured at `bm25` with no method at all (10/18) and at `golden_retrieval`
+  (17/19), so the held-out baseline and the ceiling both existed before the memory arm did --
+  which is the only reason a later difference on them means anything.
+* **`train` = the next forty** (`task_021` … `task_060`).
+
+**Why the domain at all** (measured, not assumed): every failure at `bm25` was *retrieval*-bound
+-- the agent failed while having read on average 22% of the documents the task requires, and
+passed while having read 61%.  At the ceiling it scores 89%, so the gap is information, not
+capability.  `experiments/tau2/knowledge_report.py` reproduces both readings.
+
+**What the memory may carry**: procedure and document classes ("for this kind of request, check
+these kinds of documents first"), learned from episodes it has already seen.  It may **not**
+carry task-specific facts or documents, and `golden_retrieval` is a control arm, never a source
+for the artifact.  A run whose lessons quote a task's own answer is not a memory result.

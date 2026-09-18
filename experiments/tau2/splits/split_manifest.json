@@ -27,6 +27,17 @@
       "dev": 12,
       "test": 0,
       "k": 4
+    },
+    "banking_from0_v1.json": {
+      "sha256": "589a1409558235e964e71eb7ba9f2f4bede7ff06d125bb28f030d8e31669d4f7",
+      "domain": "banking_knowledge",
+      "train": 40,
+      "dev": 20,
+      "test": 0,
+      "k": null,
+      "authored_here": true,
+      "why": "tau2 ships no split for this domain, so this one is ours: held-out = the first twenty tasks in file order (already measured at bm25 without a method), train = the next forty, frozen before any memory arm ran",
+      "retrieval_config": "bm25"
     }
   }
 }
