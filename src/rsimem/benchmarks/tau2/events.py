@@ -109,11 +109,19 @@ def _render_arguments(arguments: Any) -> str:
 
 def _tool_result(message: Mapping[str, Any], names: Mapping[str, str], events: list[str]) -> None:
     name = names.get(str(message.get("id") or ""), "?")
+    # The flag is not the whole story: ``banking_knowledge`` answers ``Error: Tool ... has not
+    # been unlocked`` with ``error=False``, and a stream that called that ``ok=true`` would
+    # describe a clean episode whose every action was refused.  The rule lives with the episode
+    # protocol so the event channel and the error budget cannot disagree about it.
+    from .episode import tool_result_errored
+
     # ``requestor`` is which side called the tool.  A user-side tool's *call* never appears in
     # the agent's message list -- the user simulator runs it internally -- so its name is
     # genuinely unknown here and is rendered as ``?`` rather than guessed.
     requestor = _bare(message.get("requestor") or "assistant")
-    ok = not bool(message.get("error"))
+    ok = not tool_result_errored(
+        error=message.get("error", False), content=message.get("content")
+    )
     content = _collapse(message.get("content") or "")
     events.append(
         f"tool.result tool={_bare(name)} by={requestor} ok={'true' if ok else 'false'}"

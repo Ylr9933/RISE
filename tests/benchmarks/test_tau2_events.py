@@ -184,3 +184,48 @@ def test_the_producer_is_total_so_a_derailed_episode_still_yields_a_stream() -> 
 
 def test_an_unreadable_episode_says_so_rather_than_looking_empty() -> None:
     assert canonical_events(None) == ("unreadable episode of type NoneType",)  # type: ignore[arg-type]
+
+
+def test_a_tool_that_refused_without_raising_is_recorded_as_a_failure() -> None:
+    """`banking_knowledge` answers `Error: Tool ... has not been unlocked` with error=False.
+
+    Recuris' postmortem on the same domain calls such a receipt one "that must never ground a
+    DONE".  Here the consequence would be quieter: the error budget would not count it and this
+    stream would say `ok=true`, so a run whose every action was refused would read as clean.
+    """
+
+    episode = _episode(
+        [
+            _call("c1", "search_knowledge_base", {"query": "rewards"}),
+            {
+                "id": "c1",
+                "role": "tool",
+                "content": "Error: Unknown agent tool 'search_knowledge_base'.",
+                "requestor": "assistant",
+                "error": False,
+            },
+        ]
+    )
+
+    line = [one for one in canonical_events(episode) if one.startswith("tool.result")][0]
+    assert "ok=false" in line
+
+
+def test_a_result_that_merely_mentions_an_error_is_not_a_failure() -> None:
+    """The rule is the prefix, not the word: a document about errors is not an error."""
+
+    episode = _episode(
+        [
+            _call("c1", "KB_search", {"query": "disputes"}),
+            {
+                "id": "c1",
+                "role": "tool",
+                "content": "You have the right to dispute any Error on your account.",
+                "requestor": "assistant",
+                "error": False,
+            },
+        ]
+    )
+
+    line = [one for one in canonical_events(episode) if one.startswith("tool.result")][0]
+    assert "ok=true" in line

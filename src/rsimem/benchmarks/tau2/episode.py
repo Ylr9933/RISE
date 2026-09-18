@@ -224,7 +224,10 @@ def hermes_turn_to_tau2(
                             id=call.id,
                             content=getattr(response, "content", None),
                             requestor="assistant",
-                            error=bool(getattr(response, "error", False)),
+                            error=tool_result_errored(
+                                error=getattr(response, "error", False),
+                                content=getattr(response, "content", None),
+                            ),
                         )
                     )
                 else:
@@ -613,7 +616,10 @@ def run_episode(
                     environment.get_response(call) for call in _tool_calls_of(user_message)
                 ]
                 for result in results:
-                    if getattr(result, "error", False):
+                    if tool_result_errored(
+                        error=getattr(result, "error", False),
+                        content=getattr(result, "content", None),
+                    ):
                         num_errors += 1
                     messages.append(_stamp(result, messages))
                 step_count += 1
@@ -679,7 +685,10 @@ def run_episode(
         for message in produced:
             messages.append(_stamp(message, messages))
             step_count += 1
-            if getattr(message, "role", None) == "tool" and getattr(message, "error", False):
+            if getattr(message, "role", None) == "tool" and tool_result_errored(
+                error=getattr(message, "error", False),
+                content=getattr(message, "content", None),
+            ):
                 num_errors += 1
         if _stop_tokens_hit(getattr(messages[-1], "content", None)):
             termination_reason = TerminationReason.AGENT_STOP
@@ -703,6 +712,27 @@ def run_episode(
         harness_error=harness_error,
         user_retries=user_retries,
     )
+
+
+#: What a tool result looks like when the tool refused the call.  tau2's own environment raises
+#: and sets the flag; a domain is free to answer with a string instead.
+_ERROR_PREFIX = "Error:"
+
+
+def tool_result_errored(*, error: Any = False, content: Any = None) -> bool:
+    """Whether one tool result represents a failure, flag and content together.
+
+    The flag alone is not enough, and the gap is not hypothetical: on ``banking_knowledge`` the
+    discoverable-tool wrapper answers ``Error: Tool ... has not been unlocked`` while raising
+    nothing, so the message carries ``error=False``.  Recuris' own postmortem records what that
+    costs -- "a receipt that must never ground a DONE" -- and on this side the same gap would
+    count a refused call as a success in the error budget and render it as ``ok=true`` in the
+    event channel: a run reporting a clean episode whose every action was refused.
+    """
+
+    if bool(error):
+        return True
+    return isinstance(content, str) and content.lstrip().startswith(_ERROR_PREFIX)
 
 
 def _is_same_call(execution: ToolExecution, call: Any) -> bool:
@@ -765,7 +795,10 @@ def _recover_executions(
                     id=call_id,
                     content=getattr(entry.response, "content", None),
                     requestor="assistant",
-                    error=bool(getattr(entry.response, "error", False)),
+                    error=tool_result_errored(
+                        error=getattr(entry.response, "error", False),
+                        content=getattr(entry.response, "content", None),
+                    ),
                 ),
                 list(messages) + recovered,
             )

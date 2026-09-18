@@ -398,18 +398,28 @@ class Tau2BenchmarkAdapter:
         return EpisodeResult.from_json(payload)
 
     def score(self, result: Any, request: BenchmarkTaskRequest):
-        """tau2's own evaluation of one finished episode."""
+        """tau2's own evaluation of one finished episode.
+
+        The evaluator rebuilds an environment to replay the trajectory against, so it is handed
+        the same retrieval variant the episode ran under.  Without that it falls back to tau2's
+        default -- which for ``banking_knowledge`` needs a dense-embedding endpoint this
+        campaign does not have, so every knowledge-domain episode would run to completion and
+        then be recorded as unscored, for a reason that looks like an infrastructure blip and
+        is really a missing argument.
+        """
 
         from tau2.evaluator.evaluator import EvaluationType, evaluate_simulation
 
+        case = self.materialize(request)
         return evaluate_simulation(
             simulation=result.to_simulation_run(
                 simulation_id=f"tau2-{request.case_id}"
             ),
-            task=self.materialize(request).task,
+            task=case.task,
             evaluation_type=EvaluationType.ALL,
             solo_mode=False,
             domain=self.domain,
+            env_kwargs=environment_kwargs(retrieval_variant=self.retrieval_variant, task=case.task),
         )
 
     def evaluate_final(self, request: BenchmarkTaskRequest) -> FinalEvaluationRecord:
