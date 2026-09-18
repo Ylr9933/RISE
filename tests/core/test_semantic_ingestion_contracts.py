@@ -673,7 +673,9 @@ def test_request_rejects_missing_versions_noncanonical_identity_and_stale_source
             RuntimeError("SENTINEL_PRIVATE_EXCEPTION"),
             MemoryIngestStatus.FAILED,
             MemoryIngestOutcome.FAILED,
-            "policy_exception",
+            # The type is named so the evidence identifies the defect; the message is
+            # not, because it can be application, source or prompt text.
+            "policy_exception_runtime_error",
         ),
     ),
 )
@@ -895,3 +897,46 @@ def test_ingestion_success_and_failure_usage_enter_content_free_ledger(tmp_path)
     restarted.record_ingestion(request, result)
     restarted.record_ingestion(failed_request, failed)
     assert len(restarted.events) == 2
+
+
+def test_a_policy_failure_names_the_exception_type_but_not_its_message() -> None:
+    """The diagnosability half of the rule above.
+
+    A bare ``policy_exception`` made a real defect indistinguishable from a dozen other
+    causes: recovering from one meant reading the policy by hand to find out what could
+    throw.  The type identifies the defect and is not content, so it travels; the message
+    can be application, source or prompt text, so it never does.
+    """
+
+    def fail(request, candidates):
+        raise KeyError("SENTINEL_PRIVATE_MESSAGE")
+
+    policy = BoundSemanticPolicy(_descriptor(), fail)
+    result = _coordinator(policy).ingest(_request(), _Candidates())
+
+    assert result is not None
+    assert result.reason_codes == ("policy_exception_key_error",)
+    evidence = repr(result.observer_evidence())
+    assert "key_error" in evidence
+    assert "SENTINEL" not in evidence
+
+
+@pytest.mark.parametrize(
+    ("exception", "expected"),
+    (
+        (ValueError("x"), "policy_exception_value_error"),
+        (KeyError("x"), "policy_exception_key_error"),
+        (AssertionError("x"), "policy_exception_assertion_error"),
+        (IndexError("x"), "policy_exception_index_error"),
+    ),
+)
+def test_the_exception_type_folds_into_a_reason_code(exception: BaseException, expected: str) -> None:
+    """Reason codes are matched against ``^[a-z][a-z0-9_]{0,63}$``, so a CamelCase type
+    name has to be folded rather than pasted."""
+
+    from rsimem.memory.ingestion import _REASON_CODE, _exception_reason_code
+
+    code = _exception_reason_code(exception)
+
+    assert code == expected
+    assert _REASON_CODE.fullmatch(code) is not None

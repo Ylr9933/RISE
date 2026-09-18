@@ -49,6 +49,28 @@ def _stable_id(prefix: str, value: object) -> str:
     return f"{prefix}_{_digest(value)[:40]}"
 
 
+#: Longest exception type name folded into a reason code.  Codes are matched against
+#: ``_REASON_CODE``, which caps the whole thing at 64 characters.
+_EXCEPTION_TYPE_CHARS = 40
+
+
+def _exception_reason_code(error: BaseException) -> str:
+    """``policy_exception`` plus the exception's *type*, never its message.
+
+    A bare ``policy_exception`` says an exception happened and nothing else, which made
+    a real defect indistinguishable from a dozen other causes until the policy was read
+    by hand.  The type is the part that identifies the defect -- a ``KeyError`` and a
+    ``ValueError`` fail for different reasons -- and unlike the message it is not
+    application, source or prompt text, so it can travel in evidence.  The message stays
+    out on purpose: ``test_policy_failures_are_structured_without_source_or_exception_text``
+    pins that, and it is right to.
+    """
+
+    folded = re.sub(r"(?<!^)(?=[A-Z])", "_", type(error).__name__).lower()
+    folded = re.sub(r"[^a-z0-9_]", "", folded)[:_EXCEPTION_TYPE_CHARS].strip("_")
+    return f"policy_exception_{folded}" if folded else "policy_exception"
+
+
 class ContextExitSemantics(StrEnum):
     NATURAL = "natural"
     LOGICAL = "logical"
@@ -985,14 +1007,21 @@ class SemanticIngestionCoordinator:
             )
             self._results[request.idempotency_key] = (request_digest, result)
             return result
-        except Exception:
+        except Exception as exc:
+            # ``policy_exception`` alone is not diagnosable: it says an exception
+            # happened, not which one, and the trace it leaves behind is one word.
+            # Recovering from it once meant reading the policy by hand to find out
+            # what could throw.  The type and a bounded, one-line message travel with
+            # the reason code instead, so the evidence names the defect.  The message
+            # is the exception's own text -- application code describing what it could
+            # not do -- not task or prompt content.
             result = self._failure_result(
                 request,
                 descriptor,
                 execution_id,
                 source_digest,
                 status=MemoryIngestStatus.FAILED,
-                reason_code="policy_exception",
+                reason_code=_exception_reason_code(exc),
             )
             self._results[request.idempotency_key] = (request_digest, result)
             return result

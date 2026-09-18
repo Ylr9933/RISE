@@ -2613,3 +2613,92 @@ vs. general disputes)" —— 这是**从失败里学到的工具选择**，不�
 ⚠️ **必须写清的边界**：每个臂只有 5 集，差异**不显著**；而且 `KB_search` 次数与任务难度相关。
 真正的读数在冻结阶段（held-out 20 题 × 三臂）。这条只作为一个**待检验线索**登记，
 检验方式已经明确：冻结阶段同时报 **分数** 与 **每次检索数**，两个臂用**同一批题**配对。
+
+---
+
+## R28｜PAST 侧：第一个 family 读数，以及**基底（substrate）决定方法有没有着力点**
+
+### 结论先行
+
+**R26/27 的三个装置阻塞修好后，PAST 侧第一次跑出了完整的 family 读数。而它顺带证伪了我自己的一个判断**：
+我最初把 EP01 上 `memory_write_count = 0` 归因为"抽取路径出错"——**那个归因是错的**。抽取一直是好的。
+
+### 三次探针的完整读数
+
+单族、AdaMem B2、`gpt-5.6-terra`、low 档、配对协议（`--compare-no-persistence`）。
+
+| 家族 | substrate | evaluation 桶（with / without） | **evaluation delta** |
+| --- | --- | --- | --- |
+| `EP01_prior_case_recall`（轮 1） | `session_search` | 0.3020 / 0.2114 | **+0.0907** |
+| `EP01_prior_case_recall`（轮 2，diag） | `session_search` | 0.4153 / 0.2114 | **+0.2040** |
+| **`SM01_preference_adoption`** | **`memory`** | **0.7000 / 0.3800** | **+0.3200** |
+
+**SM01 的逐集明细**（设计上就两集：eval_near / eval_far，值 ±0.2 即"一集"）：
+
+```
+with_persistence      eval_near=0.40   eval_far=1.00   ← eval_far 满分
+without_persistence   eval_near=0.40   eval_far=0.36
+                      ↑ 完全相同        ↑ 唯一差异
+```
+
+**基准指标**：`ablation_outcome_delta = 0.32`、`ablation_evolve_score = 0.208`、
+`avg_mechanism_score(delta) = +0.27`（对比 EP01 的 **−0.031**）。
+
+### ⭐ 真正的发现：**基底决定 AdaMem 有没有着力点**
+
+26 个家族的 `expected_substrate` 分布：**`skill` 10 个、`memory` 7 个、`session_search` 6 个、`mixed` 3 个**。
+
+AdaMem 的策略改的是**语义记忆的抽取规则**（`bind_to_static_writeback` → `extraction` 槽）。
+所以：
+
+| substrate | AdaMem 有作用吗 | 家族数 |
+| --- | --- | --- |
+| `memory` | ✅ **有**——这正是它的靶子 | **7** |
+| `session_search` | ❌ **没有**——那是 hermes 的会话检索 | 6 |
+| `skill` | ❌ 没有——skills 由另一条路写 | 10 |
+| `mixed` | 部分 | 3 |
+
+**EP01 的 `what_is_learned` 原文**：*"A specific prior-session decision that must be recovered
+later via episodic retrieval."* ⇒ **它的设计基底就是 session search，不是语义记忆。**
+EP01 上那个 +0.0907/+0.2040 来自 `session_search_calls`，**与 AdaMem 的策略无关**。
+
+**SM01 的 `what_is_learned`**：*"A durable user or team preference that should apply
+automatically on later same-family tasks."*，`what_persists`: *"The stable preference and
+its application rule in memory."* ⇒ **语义记忆就是它的靶子。**
+
+**SM01 evaluation 桶的机制**：`memory_injection_count = 1`、`artifact_reuse_rate = 0.5`、
+`session_search_calls = 0` ⇒ **记忆是被"推"进 prompt 的（注入），不是 agent 主动检索的**——
+这正是 R18 从 τ² 侧得出的同一条设计结论，在 PAST 侧得到独立印证。
+
+### 诚实的边界
+
+1. **n = 1 个 family**，evaluation 桶只有 **2 集**。SM01 的 +0.32 = 一集从 0.36 走到 1.00。
+2. **`memory_write_count` 在 SM01 上也是 0**——evaluation 桶里被注入的那条记忆，
+   来源是 prefix 的 learn 集；但**整个 run 里没有任何一集写过新记忆**。
+   ⇒ 抽取路径**执行了**（调了模型），但每次都判定 `no_durable_fact`。这条与
+   "偏好应当被存成 durable state"（`must_demonstrate` 第 1 条）**不符，需要单独查**。
+3. **EP01 的两轮差异很大**（+0.09 vs +0.20）。对照臂两轮**逐位相同**
+   （0.37 / 0.2227 / 0.2），动的是实验臂的 `eval_far`（0.2 vs 0.404）⇒ 抖动在记忆臂一侧，
+   而 evaluation 桶只有 2 集。**这正是 R17 噪声底之外的方差来源，需要 replicate 才能定。**
+4. `SM01` 的 `pass_rate` 两臂都是 0——分数上去了但没有一集 `passed=True`。
+   引用时必须区分"分数"与"通过率"。
+
+### 装置侧：三次探针的账目
+
+- 三轮 `usage_complete` 全部为真、**0 重试**（fac19c4 的修复生效）。
+- 抽取出错时的瞬时故障：diag 轮 5 次抽取全部成功，**0 次 `policy_exception`**。
+- 单族完整跑墙钟：EP01（5 集 × 2 变体）≈ **19 分钟**；SM01（5 集 × 2 变体，含 3 集 prefix）
+  ≈ **21 分钟**。与 R2 的 18 分钟估计一致。
+
+### 附带修复（可诊断性，不改行为）
+
+`memory/ingestion.py` 的裸 `except Exception` 只记 `policy_exception`——**异常发生了但不知道是哪一个**，
+我就是因此先读了一遍 policy 才判断出错。现在 reason code 带上**异常类型**
+（`policy_exception_key_error`，折成 `^[a-z][a-z0-9_]{0,63}$`）。
+**异常消息仍然不进证据**：`test_policy_failures_are_structured_without_source_or_exception_text`
+钉住了这条，它是对的，所以只加类型、不加文本。
+
+### 下一步建议
+
+**跑 `substrate=memory` 的那 7 个家族**（SM01–SM07），而不是按字母序刷 26 个——
+另外 19 个家族在设计上就不是 AdaMem 的靶子，跑它们量的是 hermes 的原生能力。
