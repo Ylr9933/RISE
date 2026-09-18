@@ -3028,3 +3028,63 @@ R38 的结论是"方法不行"。要验证这是不是**记忆形态**的问题�
 
 `bank-route`：前 20 题学习（与 L0/L1 同预算），然后冻结在同 20 道 held-out 上，
 读数与 R38 完全一致（分数 / 召回 / 检索次数 / 跟随度）。
+
+---
+
+## R32｜PAST 侧：记忆持久通道查清了——**它由 suffix 自己产生，而两个策略在这一点上直接分道扬镳**
+
+R31 留了一个缺口：借用源的 `hermes_home/prefix/memories/` 是空的，而 `iso_updated` 却拿到了
+记忆，`iso_root` 一条都没有。**查清了，而且它把 R31 的归因链补完整。**
+
+### 记忆的实际路径
+
+1. **写入落点**：`StaticSemanticWritebackRuntime` 的 `hermes_home` 是**每集自己的
+   `runtime-state/<phase>/home`**（`self_evolve.py:812-816`：`home_dir = state_root / "home"`），
+   而不是我先前以为的 `hermes_home/prefix`。**所以 `hermes_home/prefix/memories/` 一直是空的**
+   ——那是 agent 侧的 home，不是 RSIMem 静态写回用的那个。R31 里我把它当成持久容器是个误读。
+2. **每集的状态在执行后被清理**，只在 `artifacts/memories/USER.md` 留一份快照。
+3. **跨集持久化确实存在**：`iso_updated` 的 `eval_far` 注入的 4 条，
+   **全部能在本次 run 的 `USER.md` 里按 content id 找到**
+   （`hermes-semantic:` 前缀 + 内容哈希前 24 位），而 `eval_far` 自己**没有任何 mutation**
+   ⇒ 它们来自更早的集。
+
+### ⭐ 决定性差异：两个策略在 `eval_near` 就分开了
+
+```
+iso_updated  eval_near:  fact_extraction = success          → 4 个 fact
+                         target_resolution/validation/mutation/reread ×4 全部 success
+iso_root     eval_near:  fact_extraction = none/no_durable_fact
+                         mutation = none/no_memory_change   → 0 次写入
+```
+
+⇒ **不是"检索不到"，也不是"继承不到"**——两臂都从**空的语义记忆**开始
+（借用源的 `memories/` 为空），而 **`updated` 的抽取策略从同样的前缀会话里抽出了 4 条持久事实，
+`root` 的抽取策略什么都没抽到**。
+
+于是 `updated` 的 `eval_far` 有东西可注入（1 条），`root` 没有（0 条），
+分数 **1.00 vs 0.40**。
+
+### 这条修正了什么、没修正什么
+
+**修正**：R31 说"因果链完整"当时的理由（借用携带了前缀记忆）**是错的**。
+记忆不是被借来的，是 **suffix 自己产出的**。
+
+**没修正**：**+0.30 的方向与机制仍然成立，而且现在更清楚**——
+两臂在同一份会话历史、同一序列、同一批集上，**唯一差异是抽取策略**，
+而它在第一集就产生了"写出 4 条记忆"与"写出 0 条记忆"的差别。
+这正是"记忆系统的算子"该有的效果形态。
+
+### 由此得到一个更简洁的实验形状
+
+既然记忆由 suffix 自己的第一集产生，**就不需要借用前缀记忆**——
+**两个 suffix 臂本来就都从空的语义记忆开始**。
+借用仍然有用（它固定了会话历史这一路），但它不是这个效应的通道。
+
+### 诚实的边界（更新）
+
+1. `iso_updated` 的 `eval_near` 写了 4 条而 `iso_root` 写 0 条，**这本身是一次 LLM 抽取的差异**
+   （`fact_extraction` 是模型调用）。**必须 replicate** 才知道"updated 策略更常抽出持久事实"
+   是不是稳定的。
+2. **n = 1 个 family、2 个 evaluation 集**；`eval_far` 从 0.40 到 1.00 是单次观测。
+3. 两臂 `pass_rate` 均为 0——引用时必须区分分数与通过率。
+4. `hermes_home/prefix/memories/` 为空是**正常的**，不是缺陷；R31 把它当成异常是误判。
