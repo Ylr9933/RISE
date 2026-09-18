@@ -3321,3 +3321,69 @@ r3-root       0.400       0     0.0
 在这两个事实同时成立的情况下，继续换记忆的写法不会有新信息；
 要动的是**它的瞄准机制**（如何把"这一类请求"映射到"那一篇文档"），
 或者**换一个失败形态真正是信息型的任务集**。
+
+---
+
+## R34｜PAST 侧：**换成 native 面后效应消失（甚至为负）——原因是 agent 根本不用记忆工具**
+
+R33 的 replicate 跑在 **static-writeback** 面上（`binding_source=adamem`），而正式 L3 行走的是
+**hermes-native** 面（`hermes_native_formal_launcher` 硬编码 `native_hermes=True`）。
+用户定调要对齐，于是给 launcher 补了 `--native-hermes` 开关并重跑 3 replicate × 2 臂。
+
+### 身份已对齐（逐条核对通过）
+
+```
+run_manifest:  method_id=hermes-native      mem0_backend=hermes-native-semantic-v1
+binding:       updated → hermes-native-adamem        applied=True
+               root    → static-writeback-root-declared  applied=False
+```
+
+### 读数：效应消失
+
+```
+rep   updated     root      差
+n1     +0.0000   -0.0200   +0.0200
+n2     +0.0000   +0.0000    0.0000
+n3     -0.1520   +0.0000   -0.1520
+──────────────────────────────────
+均值 -0.0440   范围 [-0.152, +0.020]
+```
+
+对照 static 面的 R33：**+0.1333，3/3 为正**。**两个面的结论方向相反。**
+
+### ⭐ 原因：native 面上**没有东西被写**
+
+```
+6 条 run 的 with_persistence evaluation 目录：
+  n1-updated  无 MEMORY.md     n1-root  无
+  n2-updated  无 MEMORY.md     n2-root  无
+  n3-updated  MEMORY.md=152B   n3-root  无
+```
+
+**只有 1/6 写了记忆。** 而且 native 路径上**根本没有 `rsimem_semantic_operations.jsonl`**
+（那是 static 写回运行时的产物）——native 的记忆由 **hermes 自己的记忆工具**写，
+**也就是"拉"：要 agent 主动调用**。
+
+⇒ 这正好复现了 R18 在 τ² 侧独立得到的结论：
+
+> **给 agent 一个可选工具，它不会去用；记忆必须被"推"进 prompt，不能指望 agent 去"拉"。**
+
+**native 面是"拉"面**（agent 调记忆工具），**static 面是"推"面**（宿主侧抽取并注入）。
+**所以 native 面上没有可测量的效应，不是因为策略无效，而是因为那条写入路径在多数 run 里根本没被触发。**
+
+### 这对主表意味着什么（重要）
+
+- 正式 L3 行（`HermesNative + AdaMem`）走 native 面，**它的写入依赖 agent 调用记忆工具**。
+  按本轮 1/6 的触发率，**那一行的大多数 run 里 AdaMem 的策略没有作用对象**。
+- 这不是本轮的装置缺陷，是**基准设计的后果**：native 路由把写入交给 agent 的工具选择。
+- **两个面的数字不可互换**，也不能合并聚合——它们是两个不同的写入机制。
+
+### 诚实的边界
+
+1. n=3、每集分辨率 0.2。
+2. n3-updated 的 **`-0.1520` 是 `without_persistence` 臂偶然拿到 0.704** 造成的，
+   不是 updated 变差；但它说明这个两集桶里**噪声可以超过 0.15**，因此
+   **n=3 不足以区分 +0.13 与 0.00**。
+3. native 面上**没有任何抽取/写入证据可查**（无 `semantic_operations`），
+   只能靠 `MEMORY.md`/`USER.md` 是否存在来判断"有没有写"——**这是一个可观测性缺口，
+   值得补一条证据平面**。

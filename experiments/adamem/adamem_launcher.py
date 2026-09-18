@@ -789,6 +789,16 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--native-hermes",
+        action="store_true",
+        help=(
+            "Bind the policy to hermes' own background memory review and its memory "
+            "tool instead of the static-writeback extraction slot.  The formal L3 suite "
+            "runs this surface, so a run meant to compare against that row needs it; the "
+            "two surfaces render different prompts and are not interchangeable."
+        ),
+    )
+    parser.add_argument(
         "--prefix-only",
         action="store_true",
         help=(
@@ -820,6 +830,7 @@ def main(argv: list[str] | None = None) -> int:
         suffix_policy=args.suffix_policy,
         borrow_trajectory=args.borrow_trajectory,
         prefix_only=args.prefix_only,
+        native_hermes=args.native_hermes,
     )
     receipt = run_trajectory(condition=condition, **common)
     print(json.dumps(receipt.payload(), ensure_ascii=True, sort_keys=True))
