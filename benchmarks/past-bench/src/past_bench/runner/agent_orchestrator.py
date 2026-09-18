@@ -41,6 +41,39 @@ def _complete_usage_sum(records: list[ModelCallRecord], field: str) -> int | Non
     return sum(values)
 
 
+def _token_accounting_calls(
+    records: list[ModelCallRecord],
+) -> tuple[list[ModelCallRecord], bool, str | None]:
+    """Split the physical calls into the ones that can carry a token total.
+
+    A failed attempt has no response and therefore no usage, so requiring usage
+    from every attempt makes a single retry mark a whole episode unaccounted --
+    and the phase gate is per episode, so one provider hiccup discards a family
+    that ran to completion.  That is not a stricter measurement, it is a
+    measurement that never happens: the retry rate observed on the cheap route is
+    high enough that most families cannot pass.
+
+    Token accounting is over the calls that actually consumed tokens.  This loses
+    nothing: a failed attempt reports zero tokens because it produced none, which
+    is checked rather than assumed -- an attempt marked failed that *did* report
+    usage would mean the provider billed a request past the failure, and that case
+    is refused rather than silently dropped.  Retries stay visible as
+    ``model_request_count`` and ``model_retry_count``: they are a real cost, but
+    they answer "how many requests did this take", which is a different question
+    from "is the token total complete".
+    """
+
+    completed = [record for record in records if record.status == "success"]
+    billed_failure = any(
+        record.usage_available for record in records if record.status != "success"
+    )
+    if billed_failure:
+        return records, False, "a failed attempt reported usage"
+    if not completed:
+        return [], False, None
+    return completed, all(record.usage_available for record in completed), None
+
+
 def _runtime_metadata(
     trace_id: str,
     supplied: dict[str, Any] | None,
@@ -731,6 +764,13 @@ def run_task_via_agent(
             output_tok = total_usage.output_tokens
             total_tok = input_tok + output_tok
             other_time_s = max(0.0, wall_time - model_time_s - tool_time_s)
+            (
+                accounted_calls,
+                usage_accounted,
+                accounting_refusal,
+            ) = _token_accounting_calls(model_calls)
+            if accounting_refusal is not None:
+                _log(f"[usage] {accounting_refusal}; token total stays incomplete")
             writer.write_event(TraceEnd(
                 trace_id=trace_id,
                 total_turns=turn_count,
@@ -739,18 +779,15 @@ def run_task_via_agent(
                 input_tokens=input_tok,
                 output_tokens=output_tok,
                 total_tokens=total_tok,
-                cache_read_tokens=_complete_usage_sum(model_calls, "cache_read_tokens"),
-                cache_write_tokens=_complete_usage_sum(model_calls, "cache_write_tokens"),
-                reasoning_tokens=_complete_usage_sum(model_calls, "reasoning_tokens"),
+                cache_read_tokens=_complete_usage_sum(accounted_calls, "cache_read_tokens"),
+                cache_write_tokens=_complete_usage_sum(accounted_calls, "cache_write_tokens"),
+                reasoning_tokens=_complete_usage_sum(accounted_calls, "reasoning_tokens"),
                 model_request_count=len(model_calls) if model_calls else None,
                 model_retry_count=(
                     sum(1 for record in model_calls if record.attempt > 1)
                     if model_calls else None
                 ),
-                model_usage_complete=(
-                    bool(model_calls)
-                    and all(record.usage_available for record in model_calls)
-                ),
+                model_usage_complete=usage_accounted,
                 model_time_s=round(model_time_s, 2),
                 tool_time_s=round(tool_time_s, 2),
                 other_time_s=round(other_time_s, 2),

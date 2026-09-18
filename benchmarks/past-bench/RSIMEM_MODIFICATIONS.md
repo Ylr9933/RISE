@@ -78,3 +78,56 @@ hidden-reasoning explanation is wrong and the upstream-latency hypothesis
 returns.
 
 Only the default changed; an explicit `reasoning_effort` in a sequence still wins.
+
+## 2026-09-18 — token accounting is over the calls that could report usage
+
+**Files:** `src/past_bench/runtime/adapters/hermes.py` (`_token_accounting_calls`,
+`usage` construction), `src/past_bench/runner/agent_orchestrator.py`
+(`_token_accounting_calls`, `TraceEnd` construction)
+**Tests:** `tests/test_model_call_usage.py` (six cases, including that both adapters share
+the rule)
+
+**What was wrong.** `usage_complete` / `model_usage_complete` required usage from *every*
+physical call:
+
+```python
+model_usage_complete = bool(model_calls) and all(record.usage_available for record in model_calls)
+```
+
+A failed attempt has no response (`run_agent.py:1274`), so `usage_available` is `False` for
+it — by construction, not by accident. One retry therefore marked the whole episode
+unaccounted, and `require_complete_phase` gates a whole *phase*, so a single provider
+hiccup discarded a family that had run to completion. Measured on two independent probe
+runs of one family (8 episodes): **3 of 3 retried episodes incomplete against 0 of 5
+unretried**. Since the replicate batch allows one retry
+(`run_replicate_batch(..., attempt_index in {0, 1})`), the 234-run sweep could not
+complete. The defect was masked until 2026-09-18 because the phase gate itself was
+unreachable (see the note in `docs/agent_coordination.md` R26).
+
+**What changed.** Token totals are now computed over the calls that actually consumed
+tokens, i.e. the successful ones. This loses nothing: a failed attempt reports zero tokens
+because it produced none — verified across every trace in the probe runs (`status=error`
+records all carry `in=0 out=0`; every `status=success` record carries usage). Two
+properties are enforced rather than assumed:
+
+* an attempt that failed **and** reported usage is refused, not dropped — that would mean
+  the provider billed past the failure, and dropping it would publish a total omitting a
+  real charge;
+* a successful call without usage still makes the episode unaccounted, which is the
+  original rule and is unchanged.
+
+Retries remain visible as `model_request_count` and `model_retry_count`, and keep counting
+*physical* attempts. That is deliberate: "how many requests did this take" is a real cost
+question, and it is not the same question as "is the token total complete". The two were
+previously answered by one expression, which is what made a retry look like an accounting
+failure.
+
+**Scope.** This changes only how the usage evidence is aggregated. No task definition,
+answer key, grading criterion, reward, or persistence-control semantic is touched, and no
+score changes. It does **not** relax the "incomplete usage must not enter the main table"
+rule (R2/R7): the rule is preserved and now applies to the calls that can actually report.
+
+**Disclosure consequence.** Family and benchmark token totals change for any episode that
+retried: previously such an episode was reported usage-incomplete with the retry excluded
+from nothing, and now it reports a complete total over its successful calls. Rows produced
+before this date must not be aggregated together with rows produced after it.

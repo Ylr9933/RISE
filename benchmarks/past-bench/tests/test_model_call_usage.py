@@ -192,3 +192,107 @@ def test_auxiliary_calls_use_context_local_recorders(monkeypatch) -> None:
 
         assert sync_evidence[0]["purpose"] == "compression"
         assert async_evidence[0]["purpose"] == "web_extract"
+
+
+# -- token accounting is over the calls that could report usage -----------------------------
+#
+# A failed attempt has no response and therefore no usage.  Requiring usage from every
+# attempt made one retry mark a whole episode unaccounted, and the phase gate is per
+# episode -- so one provider hiccup discarded a family that ran to completion.  These pin
+# the split between "was this episode's token total complete" and "how many requests did
+# it take", which are different questions and used to share one `all(...)`.
+
+
+def _call(
+    sequence: int,
+    *,
+    status: str,
+    attempt: int = 1,
+    usage_available: bool,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+) -> ModelCallRecord:
+    return ModelCallRecord(
+        call_id=f"call-{sequence}-{attempt}",
+        sequence=sequence,
+        status=status,  # type: ignore[arg-type]
+        attempt=attempt,
+        usage=TokenUsage(input_tokens=input_tokens, output_tokens=output_tokens),
+        usage_available=usage_available,
+    )
+
+
+def test_a_retry_no_longer_makes_an_episode_unaccounted() -> None:
+    """The regression: a failed attempt reports no usage because it produced none."""
+
+    calls = [
+        _call(1, status="success", usage_available=True, input_tokens=1722, output_tokens=98),
+        _call(2, status="error", usage_available=False),
+        _call(2, status="success", attempt=2, usage_available=True, input_tokens=6358, output_tokens=68),
+    ]
+
+    accounted, complete = HermesAdapter._token_accounting_calls(calls)
+
+    assert complete is True
+    assert [call.status for call in accounted] == ["success", "success"]
+    assert sum(call.usage.input_tokens for call in accounted) == 8080
+
+
+def test_a_billed_failure_is_refused_rather_than_dropped() -> None:
+    """An attempt that failed *and* reported usage means the provider billed past the
+    failure.  Dropping it would publish a total that silently omits a real charge, so the
+    episode stays unaccounted and the records are kept for the audit to see."""
+
+    calls = [
+        _call(1, status="success", usage_available=True, input_tokens=100),
+        _call(2, status="error", usage_available=True, input_tokens=250),
+    ]
+
+    accounted, complete = HermesAdapter._token_accounting_calls(calls)
+
+    assert complete is False
+    assert accounted == calls
+
+
+def test_a_success_without_usage_is_still_refused() -> None:
+    """Narrowing to successful calls must not weaken the original rule."""
+
+    calls = [
+        _call(1, status="success", usage_available=True, input_tokens=100),
+        _call(2, status="success", usage_available=False),
+    ]
+
+    _, complete = HermesAdapter._token_accounting_calls(calls)
+
+    assert complete is False
+
+
+def test_only_failures_leaves_nothing_to_account() -> None:
+    calls = [_call(1, status="error", usage_available=False)]
+
+    accounted, complete = HermesAdapter._token_accounting_calls(calls)
+
+    assert accounted == []
+    assert complete is False
+
+
+def test_no_calls_is_not_a_complete_total() -> None:
+    accounted, complete = HermesAdapter._token_accounting_calls([])
+
+    assert accounted == []
+    assert complete is False
+
+
+def test_the_orchestrator_shares_the_rule() -> None:
+    """Both adapters must answer the same question the same way, or a row's meaning
+    depends on which adapter produced it."""
+
+    from past_bench.runner.agent_orchestrator import _token_accounting_calls as orchestrator_rule
+
+    calls = [
+        _call(1, status="success", usage_available=True, input_tokens=10),
+        _call(2, status="invalid_response", usage_available=False),
+        _call(2, status="success", attempt=2, usage_available=True, input_tokens=20),
+    ]
+
+    assert orchestrator_rule(calls)[:2] == HermesAdapter._token_accounting_calls(calls)

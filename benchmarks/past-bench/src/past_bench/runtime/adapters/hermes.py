@@ -881,6 +881,7 @@ class HermesAdapter(RuntimeAdapter):
             ModelCallRecord.model_validate(record)
             for record in collected_model_calls
         ]
+        accounted_calls, usage_accounted = self._token_accounting_calls(model_calls)
 
         self._capture_hermes_artifacts(
             hermes_cfg,
@@ -903,25 +904,21 @@ class HermesAdapter(RuntimeAdapter):
                 input_tokens = usage_data.get("input_tokens", usage_data.get("prompt_tokens", 0))
             if output_tokens is None:
                 output_tokens = usage_data.get("output_tokens", usage_data.get("completion_tokens", 0))
-        if model_calls:
-            input_tokens = sum(record.usage.input_tokens for record in model_calls)
-            output_tokens = sum(record.usage.output_tokens for record in model_calls)
+        if accounted_calls:
+            input_tokens = sum(record.usage.input_tokens for record in accounted_calls)
+            output_tokens = sum(record.usage.output_tokens for record in accounted_calls)
         usage = TokenUsage(
             input_tokens=int(input_tokens or 0),
             output_tokens=int(output_tokens or 0),
-            cache_read_tokens=self._complete_model_call_sum(model_calls, "cache_read_tokens"),
-            cache_write_tokens=self._complete_model_call_sum(model_calls, "cache_write_tokens"),
-            reasoning_tokens=self._complete_model_call_sum(model_calls, "reasoning_tokens"),
+            cache_read_tokens=self._complete_model_call_sum(accounted_calls, "cache_read_tokens"),
+            cache_write_tokens=self._complete_model_call_sum(accounted_calls, "cache_write_tokens"),
+            reasoning_tokens=self._complete_model_call_sum(accounted_calls, "reasoning_tokens"),
             request_count=len(model_calls) if model_calls else None,
             retry_count=(
                 sum(1 for record in model_calls if record.attempt > 1)
                 if model_calls else None
             ),
-            usage_complete=(
-                bool(model_calls)
-                and all(record.usage_available for record in model_calls)
-                and background_usage_complete
-            ),
+            usage_complete=usage_accounted and background_usage_complete,
         )
 
         assistant = Message(role="assistant", content=[TextBlock(text=final_text or "(no response)")])
@@ -999,6 +996,32 @@ class HermesAdapter(RuntimeAdapter):
         if any(value is None for value in values):
             return None
         return sum(values)
+
+    @staticmethod
+    def _token_accounting_calls(
+        model_calls: list[ModelCallRecord],
+    ) -> tuple[list[ModelCallRecord], bool]:
+        """The calls a token total may be computed over, and whether it is complete.
+
+        Only successful calls can report usage: a failed attempt has no response.
+        Requiring usage from every attempt therefore makes one retry mark the whole
+        episode incomplete, and the phase gate is per episode -- so a provider
+        hiccup discards a family that ran to completion.  Failed attempts report
+        zero tokens because they produced none, so excluding them costs no token
+        accounting; an attempt that failed *and* reported usage would mean the
+        provider billed past the failure, and that is refused rather than dropped.
+        """
+
+        completed = [record for record in model_calls if record.status == "success"]
+        if any(
+            record.usage_available
+            for record in model_calls
+            if record.status != "success"
+        ):
+            return model_calls, False
+        if not completed:
+            return [], False
+        return completed, all(record.usage_available for record in completed)
 
     def close(self, reason: str = "") -> None:
         try:
