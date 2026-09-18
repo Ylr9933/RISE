@@ -157,6 +157,99 @@ def compare_run_manifests(left_path: Path, right_path: Path) -> dict[str, tuple[
     return differences
 
 
+#: How many times the updater call is sent before the run is allowed to fail.  Each
+#: attempt is a fresh request, so a retry costs only the time it takes to fail.
+UPDATER_ATTEMPTS = 4
+
+#: Statuses a second identical request can plausibly satisfy.  A gateway 400 is
+#: included because it was measured to be transient on this route: the exact request
+#: that returned 400 answered 200 when resent unchanged, and no body differed.
+_TRANSIENT_UPDATER_STATUS = frozenset({400, 408, 409, 425, 429, 500, 502, 503, 504})
+
+
+def _is_transient_updater_failure(error: BaseException) -> bool:
+    """Whether resending the same updater request could succeed.
+
+    Deliberately not "retry everything": a 401, a wrong model name, or a malformed
+    response are deterministic, and retrying them turns a clear configuration error
+    into a slow one.  The split is between "the request was rejected" (retry) and
+    "this request is not acceptable" (do not).
+    """
+
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in _TRANSIENT_UPDATER_STATUS
+    # Timeouts, DNS failures and resets raise URLError or OSError without an HTTP
+    # status; none of them says the request itself was wrong.
+    return isinstance(error, (urllib.error.URLError, TimeoutError, OSError))
+
+
+def _updater_failure_detail(error: urllib.error.HTTPError) -> str:
+    """The provider's own words, which the status line alone does not carry.
+
+    Without this the run recorded ``HTTP Error 400: Bad Request`` and nothing else,
+    which is why a transient gateway rejection and a genuinely malformed request
+    looked identical -- and why establishing which one it was needed a manual replay.
+    """
+
+    try:
+        body = error.read().decode("utf-8", errors="replace").strip()
+    except Exception:  # pragma: no cover - a body that cannot be read is not fatal
+        return ""
+    return body[:400]
+
+
+def _post_updater_request(
+    body: Mapping[str, object], *, api_key: str, base_url: str, model: str,
+) -> dict[str, object]:
+    """Send the updater request, retrying only failures a resend could fix."""
+
+    endpoint = base_url.rstrip("/") + "/chat/completions"
+    encoded = json.dumps(body, ensure_ascii=True).encode("utf-8")
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    last_error: BaseException | None = None
+    for attempt in range(1, UPDATER_ATTEMPTS + 1):
+        transport = urllib.request.Request(
+            endpoint, data=encoded, headers=headers, method="POST",
+        )
+        try:
+            with urllib.request.urlopen(transport, timeout=90) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as error:
+            if not _is_transient_updater_failure(error):
+                raise
+            last_error = error
+            detail = _updater_failure_detail(error)
+            print(
+                f"[updater] attempt {attempt}/{UPDATER_ATTEMPTS} rejected with "
+                f"HTTP {error.code}"
+                + (f": {detail}" if detail else "")
+                + ("; retrying" if attempt < UPDATER_ATTEMPTS else "; giving up"),
+                flush=True,
+            )
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            if not _is_transient_updater_failure(error):
+                raise
+            last_error = error
+            print(
+                f"[updater] attempt {attempt}/{UPDATER_ATTEMPTS} failed: "
+                f"{type(error).__name__}: {error}"
+                + ("; retrying" if attempt < UPDATER_ATTEMPTS else "; giving up"),
+                flush=True,
+            )
+        else:
+            if attempt > 1:
+                print(f"[updater] attempt {attempt} succeeded", flush=True)
+            if not isinstance(payload, dict):
+                raise ValueError("AdaMem reflection response is not an object")
+            return payload
+        # The failure is cheap; the paid prefix it would otherwise discard is not.
+        time.sleep(min(2 ** (attempt - 1), 8))
+    raise RuntimeError(
+        f"AdaMem updater failed after {UPDATER_ATTEMPTS} attempts: "
+        f"{type(last_error).__name__}: {last_error}"
+    ) from last_error
+
+
 def _reflect_via_openai(
     request: Mapping[str, object], *, api_key: str, base_url: str, model: str,
     max_tokens: int, temperature: float,
@@ -178,15 +271,9 @@ def _reflect_via_openai(
             {"role": "user", "content": json.dumps(request, ensure_ascii=True, sort_keys=True)},
         ],
     }
-    endpoint = base_url.rstrip("/") + "/chat/completions"
-    transport = urllib.request.Request(
-        endpoint,
-        data=json.dumps(body, ensure_ascii=True).encode("utf-8"),
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        method="POST",
+    payload = _post_updater_request(
+        body, api_key=api_key, base_url=base_url, model=model,
     )
-    with urllib.request.urlopen(transport, timeout=90) as response:
-        payload = json.loads(response.read().decode("utf-8"))
     choices = payload.get("choices") if isinstance(payload, dict) else None
     if not isinstance(choices, list) or len(choices) != 1:
         raise ValueError("AdaMem reflection response has no unique choice")
