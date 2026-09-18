@@ -2437,3 +2437,50 @@ airline 4 道墙 + 7/50 有失败；retail 24 集 2 败；telecom 前 20 题 16/
 **仪器补齐了第 6 条通道、修掉了 6 个会伪装成读数的装置缺陷、把三域的头寸量了出来
 （airline 4 道墙 / retail 24 集 2 败 / telecom 前 20 题仅预算性失败）、
 用 oracle 上界证明了墙是能力墙，并在过程层拿到了第一个显著差异。**
+
+---
+
+## R27｜PAST 侧：R26 的三条阻塞已处置两条，并新增一条**安全**待办
+
+### ✅ 已修（各自独立 commit，均带披露）
+
+1. **验收检查读错层级**（`fac19c4` 之前的一次修复，见 R26 溯源段）：
+   `require_complete_phase` 现在接受 flat 与配对变体两种布局，且**配对时两个臂都校验**。
+   新增 `tests/core/test_acceptance.py`（9 用例）。
+
+2. **token 账只算能报 usage 的调用**（`fac19c4`）：
+   `agent_orchestrator.py` 与 `hermes.py` 都改为按"实际消耗 token 的调用"（即成功的）
+   计算总量。三条语义被强制而非假设：失败尝试贡献 0 token（实测全仓库样本：失败记录
+   一律 `in=0 out=0`）；**失败却报了 usage 的尝试被拒绝而非丢弃**（那意味着 provider
+   越过失败计费）；**成功却无 usage 仍然算不完整**（原规则不变）。重试仍以
+   `model_request_count`/`model_retry_count` 记录，因为那是真实成本，与"token 账是否完整"
+   是两个问题——此前它们共用一个 `all(...)`，这正是"一次重试看起来像一次记账失败"的根源。
+   披露见 `RSIMEM_MODIFICATIONS.md`。**副作用**：重试过的集其 token 总量会变，
+   该日期前后的行不得合并聚合。
+
+3. **static 策略按变体作用域化**（`2060122`）：
+   同一要求此前只给了 hermes-native 一个 flag，static 那个漏了，于是跑 static 路径的
+   AdaMem B2 在 suffix 的 `without_persistence` 变体上死于
+   `AdaMem policy requires enabled static semantic writeback`——**在 prefix 跑完、更新已付费之后**。
+   现在 static 与 native 走同样的三个触点（保存 / 冷启动前清空 / 按变体作用域），
+   并有源码守卫测试断言三个触点齐全。
+
+### 实测进展（探针 3，单族 `EP01_prior_case_recall`）
+
+**这是本仓库第一次跑完 prefix 并成功更新策略**：4 集全部 `usage_complete=True`，
+`policy_receipt.json` 报 `outcome=updated` / `activation=activated`，
+updater 用量 12032 in / 410 out / 65.4 秒。prefix 墙钟约 **12 分 43 秒**。
+
+### ⚠️ 新增待办（安全）：`api-key` 会随异常回溯进入日志
+
+`admem_launcher.py` 的四处 `subprocess.run(..., check=True)`（`:538` 等）把
+`_past_command()` 的完整 argv 传给子进程，而 `--api-key` 就在 argv 里。子进程失败时，
+Python 的 `CalledProcessError` **会把整个 argv 打进回溯**——实测一次 suffix 失败就把
+明文 key 打了出来。
+
+**已确认未泄漏到仓库**：该 key 在 git 全历史中零命中，`outputs/` 由 `.gitignore:194` 覆盖，
+且 `run_manifest.json` 不含 `sk-`。
+
+**建议修法（未做）**：argv 里不放 key（走环境变量），或对异常日志做遮蔽。
+注意 `secret_scan` 现在只扫**产物文件**，不扫**异常日志**——这是它的一条真实盲区。
+**用户已被告知并会轮换该 key。**
