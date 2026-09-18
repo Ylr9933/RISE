@@ -69,6 +69,27 @@ GENERAL_CLASS = re.compile(r"\(general\)$")
 SHOWN_PER_CARD = 3
 
 
+def centrality_rank(counts: Mapping[str, int], classes: Sequence[str]) -> tuple[str, ...]:
+    """Classes ordered by how many *distinct searches* returned them, specific ones first.
+
+    The smoke run made the case: leading with first-seen order put
+    ``doc_credit_cards_credit_card_account_logistics`` at the top of every card, because it is
+    the kind of class a lot of queries touch -- which is exactly the kind an agent does not need
+    to be told about.  A class several different searches agreed on is the centre of the region;
+    a class one search happened to return is a coincidence.
+
+    The class that answered the question is not knowable from retrieval alone, so this is a
+    centrality proxy and is labelled as one rather than dressed up as relevance.
+    """
+
+    specific = [name for name in classes if not GENERAL_CLASS.search(name)]
+    general = [name for name in classes if GENERAL_CLASS.search(name)]
+    ordered = sorted(specific, key=lambda name: -int(counts.get(name, 0))) + sorted(
+        general, key=lambda name: -int(counts.get(name, 0))
+    )
+    return tuple(ordered)
+
+
 def specificity_rank(classes: Sequence[str]) -> tuple[str, ...]:
     """Specific classes first, catch-alls last, order otherwise preserved.
 
@@ -232,6 +253,7 @@ __all__ = [
     "RouteStore",
     "classes_in",
     "specificity_rank",
+    "centrality_rank",
     "document_class",
     "STOPWORDS",
     "request_terms",

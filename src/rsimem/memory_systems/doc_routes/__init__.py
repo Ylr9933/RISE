@@ -29,7 +29,21 @@ from typing import Any, Mapping, Sequence
 
 from rsimem.memory.contracts import MemoryEvent, MemoryEventKind, MemoryKind, MemoryObserver
 
-from .store import RouteCard, RouteStore, classes_in, request_terms, specificity_rank
+from .store import (
+    SHOWN_PER_CARD,
+    RouteCard,
+    RouteStore,
+    centrality_rank,
+    classes_in,
+    request_terms,
+    specificity_rank,
+)
+
+
+def shown_classes(card: RouteCard) -> tuple[str, ...]:
+    """The classes from one card that reach the model."""
+
+    return card.classes[:SHOWN_PER_CARD]
 
 #: Search tools whose queries are worth remembering.  Named rather than sniffed: a query that
 #: found documents is evidence, and a query that found nothing is noise.
@@ -103,14 +117,15 @@ class DocRouteMemory:
 
         if not cards:
             return ""
-        lines = ["<memory>", "Where earlier requests like this one had to look:"]
+        lines = ["<memory>", "How earlier requests like this one were answered:"]
         for card in cards:
-            # Three, and the specific ones: a class that ends in "(general)" collects whatever
-            # did not fit anywhere else, so naming it narrows nothing.
-            classes = ", ".join(specificity_rank(card.classes)[:3])
-            lines.append(f"- for a request like {card.terms[0]!r}: search for {classes}")
-            if card.queries:
-                lines.append(f"  (a search that surfaced them: {card.queries[0]!r})")
+            # The searches first.  They are the agent's own past actions in the query language
+            # the tool takes, so they can be run as they stand, while a class name is only a
+            # hint about vocabulary.  Classes follow, three of them, the central ones first.
+            lines.append(f"- a request like {' '.join(card.terms[:4])!r} was served by searching:")
+            for query in card.queries[:3]:
+                lines.append(f"    {query!r}")
+            lines.append(f"  (those reached {', '.join(shown_classes(card))})")
         lines.append(
             "These are places to look, not answers: read the documents and apply what they say."
         )
@@ -129,7 +144,7 @@ class DocRouteMemory:
         def wrapped(user_message: str, history: Sequence[Mapping[str, Any]]):
             case = self.current_case
             capture = self.captured.setdefault(
-                case, {"request": "", "queries": [], "classes": [], "turns": 0}
+                case, {"request": "", "queries": [], "classes": [], "class_hits": {}, "turns": 0}
             )
             if not capture["request"] and user_message:
                 capture["request"] = str(user_message)
@@ -184,9 +199,14 @@ class DocRouteMemory:
                     capture["queries"].append(query)
             if entry.get("role") != "tool":
                 continue
-            for name in classes_in(str(entry.get("content") or "")):
+            found = classes_in(str(entry.get("content") or ""))
+            for name in found:
                 if name not in capture["classes"]:
                     capture["classes"].append(name)
+            # One hit per tool result, so a class several searches agreed on outranks one that a
+            # single result happened to mention.
+            for name in found:
+                capture["class_hits"][name] = capture["class_hits"].get(name, 0) + 1
 
     def observe(self, *, case_id: str, reward: float | None) -> RouteCard | None:
         """One update: turn what the episode showed into a card, if it showed anything."""
@@ -199,7 +219,7 @@ class DocRouteMemory:
             return None
         card = RouteCard(
             terms=request_terms(capture["request"]),
-            classes=specificity_rank(tuple(capture["classes"])),
+            classes=centrality_rank(capture.get("class_hits") or {}, tuple(capture["classes"])),
             queries=tuple(capture["queries"]),
             outcome="passed" if reward == 1.0 else "failed",
             source_case=case_id,

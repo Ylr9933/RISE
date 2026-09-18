@@ -233,3 +233,33 @@ def test_matching_is_keyed_on_content_words_only() -> None:
         "card",
     )
     assert request_terms("What about my gold rewards card?") == ("gold", "rewards", "card")
+
+
+def test_the_injection_leads_with_searches_the_agent_can_run(tmp_path: Path) -> None:
+    """A query is in the language the tool takes; a class name is only a hint about vocabulary.
+
+    The first version led with class names ordered by first sight, which put the broadest class
+    on top of every card -- observed on four real banking episodes, where
+    `doc_credit_cards_credit_card_account_logistics` headed all of them.
+    """
+
+    memory = DocRouteMemory(state_dir=tmp_path)
+    memory.current_case = "case.1"
+    memory.wrap_turn(_search_turn("gold rewards card"))("best card for groceries", [])
+    memory.observe(case_id="case.1", reward=1.0)
+
+    block = memory.render(memory.matched("best card for groceries"))
+    assert block.index("gold rewards card") < block.index("doc_credit_cards_gold_rewards_card")
+    assert "was served by searching" in block
+
+
+def test_a_class_several_searches_agreed_on_leads(tmp_path: Path) -> None:
+    """Centrality, not first sight: a class one search returned is a coincidence."""
+
+    from rsimem.memory_systems.doc_routes.store import centrality_rank
+
+    ranked = centrality_rank(
+        {"doc_a": 1, "doc_b": 4, "doc_c_(general)": 9},
+        ("doc_a", "doc_b", "doc_c_(general)"),
+    )
+    assert ranked == ("doc_b", "doc_a", "doc_c_(general)")
