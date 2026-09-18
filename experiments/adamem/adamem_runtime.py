@@ -379,6 +379,36 @@ class AdaMemPolicyReceipt:
             "feedback_channel_digest": _channel_digest(self.feedback_channels),
         }
 
+    @classmethod
+    def from_payload(cls, value: object) -> "AdaMemPolicyReceipt":
+        """Read back a receipt this class wrote, for a run that consumes another's update.
+
+        A borrowed trajectory supplies the prefix state and the policy outcome.  The run
+        that borrows it did not perform the update, so it has no receipt of its own and
+        must not invent one; reading the original keeps the provenance honest -- the
+        receipt still describes the update that actually happened, once.
+        """
+
+        if value is None:
+            raise ValueError("AdaMem policy receipt is missing")
+        if not isinstance(value, Mapping):
+            raise TypeError("AdaMem policy receipt must be an object")
+        view = value.get("feedback_view")
+        request_digest = value.get("request_digest")
+        patch_digest = value.get("patch_digest")
+        return cls(
+            split_id=str(value["split_id"]),
+            feedback_view=AdaMemFeedbackView(view) if view is not None else None,
+            parent_policy_version=str(value["parent_policy_version"]),
+            candidate_policy_version=str(value["candidate_policy_version"]),
+            request_digest=request_digest if isinstance(request_digest, str) else None,
+            patch_digest=patch_digest if isinstance(patch_digest, str) else None,
+            outcome=str(value["outcome"]),
+            reason_code=str(value["reason_code"]),
+            activation=str(value["activation"]),
+            feedback_channels=tuple(value.get("feedback_channels") or ()),
+        )
+
 
 __all__ = [
     "AdaMemPolicyReceipt", "AdaMemTrajectorySplit", "SCHEMA", "build_outcome_only_feedback",

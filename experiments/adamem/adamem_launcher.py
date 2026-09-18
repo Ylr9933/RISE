@@ -52,6 +52,13 @@ def _write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, ensure_ascii=True, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
 
+def _read_json(path: Path) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"unreadable JSON artifact: {path}") from exc
+
+
 def _file_digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -357,6 +364,7 @@ def run_trajectory(
     native_hermes: bool = False,
     feedback_channels: tuple[str, ...] | None = None,
     suffix_policy: str = "updated",
+    borrow_trajectory: Path | None = None,
 ) -> AdaMemPolicyReceipt:
     """Execute prefix/update/suffix with a policy state transition at the cutover."""
 
@@ -497,34 +505,76 @@ def run_trajectory(
         _write_json(run_root / "policy_receipt.json", receipt.payload())
         return receipt
 
-    prefix_manifest = materialize_phase_manifest(source, split=split, phase="prefix")
-    prefix_manifest_file = run_root / "manifests" / "prefix.yaml"
-    prefix_manifest_file.parent.mkdir(parents=True, exist_ok=True)
-    prefix_manifest_file.write_text(yaml.safe_dump(prefix_manifest, sort_keys=False), encoding="utf-8")
+    # A borrowed trajectory supplies the prefix state and the policy artifact instead of
+    # this run producing its own.  It exists because extraction and the update are both
+    # LLM calls: two runs given identical inputs still write different facts, so "two arms
+    # differing only in the suffix policy" holds for the configuration and not for the
+    # prefix they consume (docs/agent_coordination.md R30).  Pointing both arms at one
+    # frozen trajectory makes the prefix byte-identical and leaves the suffix policy as
+    # the only difference.
+    #
+    # PAST copies only ``memories/``, ``skills/`` and ``sessions/`` out of the fixture
+    # directory, so a prefix home is exactly the durable state a suffix is meant to
+    # inherit -- not the episodes that produced it.
+    borrowed = None
+    if borrow_trajectory is not None:
+        borrowed = borrow_trajectory.expanduser().resolve()
+        borrowed_home = borrowed / "hermes_home" / "prefix"
+        borrowed_policy = borrowed / "policies" / "policy_active.json"
+        borrowed_prefix = borrowed / "prefix"
+        for label, path in (
+            ("hermes home", borrowed_home),
+            ("active policy", borrowed_policy),
+            ("prefix traces", borrowed_prefix),
+        ):
+            if not path.exists():
+                raise ValueError(f"borrowed trajectory has no {label}: {path}")
+        _write_json(run_root / "borrowed_trajectory.json", {
+            "source": str(borrowed),
+            "hermes_home": str(borrowed_home),
+            "policy": str(borrowed_policy),
+            "prefix_traces": str(borrowed_prefix),
+            "reason_code": "suffix_policy_is_the_only_difference",
+        })
 
-    if not dry_run:
-        environment = _past_environment(
-            base_url=base_url, api_key=api_key, auxiliary_model=meta_agent_model,
-        )
-        subprocess.run(
-            _past_command(
-                past_bin=past_bin, past_root=past_root, sequence=prefix_manifest_file,
-                trace_dir=prefix_root, config=config, registry=registry, model=base_model,
-                api_key=api_key, base_url=base_url, policy_path=None,
-                port_offset=port_offset,
-                state_dir=run_root / run.state_directory / "prefix",
-                hermes_home_dir=run_root / "hermes_home" / "prefix",
-                artifact_dir=run_root / run.artifact_directory / "prefix",
-                native_hermes=native_hermes,
-            ), cwd=past_root, check=True, env=environment,
-        )
-        _require_accepted_phase(prefix_root)
+    if borrowed is None:
+        prefix_manifest = materialize_phase_manifest(source, split=split, phase="prefix")
+        prefix_manifest_file = run_root / "manifests" / "prefix.yaml"
+        prefix_manifest_file.parent.mkdir(parents=True, exist_ok=True)
+        prefix_manifest_file.write_text(yaml.safe_dump(prefix_manifest, sort_keys=False), encoding="utf-8")
+
+        if not dry_run:
+            environment = _past_environment(
+                base_url=base_url, api_key=api_key, auxiliary_model=meta_agent_model,
+            )
+            subprocess.run(
+                _past_command(
+                    past_bin=past_bin, past_root=past_root, sequence=prefix_manifest_file,
+                    trace_dir=prefix_root, config=config, registry=registry, model=base_model,
+                    api_key=api_key, base_url=base_url, policy_path=None,
+                    port_offset=port_offset,
+                    state_dir=run_root / run.state_directory / "prefix",
+                    hermes_home_dir=run_root / "hermes_home" / "prefix",
+                    artifact_dir=run_root / run.artifact_directory / "prefix",
+                    native_hermes=native_hermes,
+                ), cwd=past_root, check=True, env=environment,
+            )
+            _require_accepted_phase(prefix_root)
 
     feedback_view = effective_view
     policy = policy_root
     # Every condition that declares a feedback view gets a real update attempt.
     # The family's declared persistence surface is recorded, never enforced.
-    if feedback_view is None:
+    if borrowed is not None:
+        # The borrowed trajectory already carries the update's outcome, so this run
+        # consumes it rather than producing a second, independently sampled one.
+        receipt = AdaMemPolicyReceipt.from_payload(
+            _read_json(borrowed / "policy_receipt.json"),
+        )
+        policy = AdaMemPolicy.from_payload(
+            _read_json(borrowed / "policies" / "policy_active.json"),
+        )
+    elif feedback_view is None:
         receipt = AdaMemPolicyReceipt.static(split=split, policy=policy_root)
     else:
         if dry_run:
@@ -640,11 +690,18 @@ def run_trajectory(
             })
     _write_json(run_root / "policy_receipt.json", receipt.payload())
 
-    prefix_home = run_root / "hermes_home" / "prefix"
+    # A borrowed run seeds its suffix from the reference trajectory's prefix home, so the
+    # durable state both arms inherit is one artifact rather than two independent samples.
+    prefix_home = (
+        borrowed / "hermes_home" / "prefix" if borrowed is not None
+        else run_root / "hermes_home" / "prefix"
+    )
     suffix_manifest = materialize_phase_manifest(
         source, split=split, phase="suffix", initial_home_fixture_dir=str(prefix_home),
     )
     suffix_manifest_file = run_root / "manifests" / "suffix.yaml"
+    # A borrowing run writes no prefix manifest, so the directory may not exist yet.
+    suffix_manifest_file.parent.mkdir(parents=True, exist_ok=True)
     suffix_manifest_file.write_text(yaml.safe_dump(suffix_manifest, sort_keys=False), encoding="utf-8")
     if not dry_run:
         environment = _past_environment(
@@ -701,6 +758,18 @@ def main(argv: list[str] | None = None) -> int:
             "in this flag isolate the memory system's operator from its persistence."
         ),
     )
+    parser.add_argument(
+        "--borrow-trajectory",
+        type=Path,
+        default=None,
+        help=(
+            "Reuse another run's prefix state, traces and policy instead of producing "
+            "them here. Extraction and the update are LLM calls, so two runs given "
+            "identical inputs still write different facts; pointing both arms of an "
+            "operator comparison at one frozen trajectory makes the prefix identical and "
+            "leaves the suffix policy as the only difference."
+        ),
+    )
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--port-offset", type=int, default=1000)
     parser.add_argument("--dry-run", action="store_true")
@@ -722,6 +791,7 @@ def main(argv: list[str] | None = None) -> int:
         port_offset=args.port_offset,
         feedback_channels=_parse_feedback_channels(args.feedback_channels),
         suffix_policy=args.suffix_policy,
+        borrow_trajectory=args.borrow_trajectory,
     )
     receipt = run_trajectory(condition=condition, **common)
     print(json.dumps(receipt.payload(), ensure_ascii=True, sort_keys=True))
