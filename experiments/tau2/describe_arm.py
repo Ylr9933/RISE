@@ -34,20 +34,46 @@ def _lines(path: Path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def _route_cards(state_dir: Path) -> tuple[dict, ...]:
+    """Cards from the pointer method, which keeps no prose and so has no lesson store.
+
+    Reported here rather than in its own tool because the question `describe_arm` answers --
+    what did this arm actually build, and was it ever put in front of the model -- is the same
+    question for both shapes, and an arm that printed "0 lessons" while holding nineteen route
+    cards would read as an arm that learned nothing.
+    """
+
+    for candidate in (state_dir / "routes" / "routes.jsonl", state_dir / "routes.jsonl"):
+        if candidate.is_file():
+            return tuple(_lines(candidate))
+    return ()
+
+
 def describe(state_dir: Path) -> int:
     lessons_dir = state_dir / "lessons"
     lessons = _lines(lessons_dir / "lessons.jsonl")
     updates = _lines(lessons_dir / "updates.jsonl")
     credits = _lines(lessons_dir / "credits.jsonl")
+    cards = _route_cards(state_dir)
     ledger_files = sorted((state_dir / "ledger").glob("*.jsonl")) if (state_dir / "ledger").is_dir() else []
 
     print(f"arm state: {state_dir}")
-    if not lessons and not updates and not ledger_files:
+    if not lessons and not updates and not cards and not ledger_files:
         print("  nothing recorded here: the method never ran, or ran with a state dir of its own")
         return 1
 
     # -- the artifact ------------------------------------------------------------------
-    print(f"\nartifact: {len(lessons)} lessons from {len(updates)} updates")
+    if cards:
+        passed = sum(1 for card in cards if card.get("outcome") == "passed")
+        classes = [len(card.get("classes") or ()) for card in cards]
+        queries = [len(card.get("queries") or ()) for card in cards]
+        print(f"\nartifact: {len(cards)} route cards ({passed} from passing episodes)")
+        print(f"  classes per card = median {int(statistics.median(classes))} "
+              f"(min {min(classes)}, max {max(classes)})")
+        print(f"  searches recorded per card = median {int(statistics.median(queries))}")
+        print(f"  distinct source cases = {len({card.get('source_case') for card in cards})}")
+    else:
+        print(f"\nartifact: {len(lessons)} lessons from {len(updates)} updates")
     if lessons:
         by_outcome = Counter(lesson["outcome"] for lesson in lessons)
         lengths = [len(lesson["text"]) for lesson in lessons]
