@@ -72,17 +72,27 @@ def _variant(results: Path) -> str | None:
     return configuration.get("retrieval_config")
 
 
-def _trajectories_for(arm: str, override: Path | None) -> Path:
+def _trajectories_for(results: Path, arm: str, override: Path | None) -> Path:
     """Where an arm's stored episodes are.
 
-    The arm *name* and the arm *state directory* need not agree on punctuation -- a run named
-    ``bank-bm25`` was written to ``.scratch/arms/bank_bm25`` -- so the name is normalised and
-    the directory listing is consulted rather than the name being trusted.  A table that
-    silently found no stored episode would report every failure as unclassified.
+    Three sources, in order of authority, because guessing here fails *silently*: a table that
+    found no stored episode reports every failure as unclassified rather than saying it looked
+    in the wrong place.  The provenance file records the state directory the run actually used
+    (a frozen arm is named ``bank-frozen-L1`` and writes to ``bank_mem_L1``, so the name alone
+    is not enough); then an explicit override; then the name, normalised.
     """
 
     if override is not None:
         return override
+    provenance = results.with_suffix(results.suffix + ".provenance.json")
+    if provenance.is_file():
+        try:
+            recorded = (json.loads(provenance.read_text(encoding="utf-8"))
+                        .get("configuration") or {}).get("state_dir")
+        except (OSError, json.JSONDecodeError):
+            recorded = None
+        if recorded and (Path(recorded) / "trajectories").is_dir():
+            return Path(recorded) / "trajectories"
     root = Path(".scratch/arms")
     candidates = [root / arm, root / arm.replace("-", "_"), root / arm.replace("_", "-")]
     for candidate in candidates:
@@ -102,7 +112,7 @@ def report(results: Path, required: dict[str, tuple[str, ...]], override: Path |
         return
     arm = str(rows[0].get("arm") or "")
     variant = _variant(results)
-    trajectories = _trajectories_for(arm, override)
+    trajectories = _trajectories_for(results, arm, override)
 
     print(f"\n=== {results.name}   arm={arm}   retrieval_config={variant or 'unknown'}")
     fixed = BY_CONSTRUCTION.get(variant or "")
