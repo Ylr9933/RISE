@@ -2927,3 +2927,67 @@ banking 现在是一个**~1.5 小时一轮**的方法试验台（20 held-out 题
 把 lesson 写成"**哪类请求 → 哪类文档/哪个工具**"的**索引型记忆**，并让检索按用户诉求而不是按词面重叠来选；
 或者记住"上次这类问题最终用到的是哪几篇文档"（provenance 型路由）。
 **这不再是换基准能解决的问题，而是更新算子与检索键的设计问题。**
+
+---
+
+## R31｜PAST 侧：**算子的效果第一次被干净地隔离出来**（两臂共享一份冻结前缀）
+
+R30 的混淆（两臂前缀记忆不同源：250 vs 232 字节）已修：新增 `--borrow-trajectory <run root>`，
+让一个 run 复用另一个 run 的**前缀 hermes home、前缀 trace 与策略产物**，自己不再产出。
+
+PAST 只从 fixture 目录复制 `memories/`、`skills/`、`sessions/`——正是 suffix 该继承的持久状态，
+而不是产出它的那些集。借用方不执行 prefix、不做更新，因此读回**原 receipt** 而不是自造一份，
+并写 `borrowed_trajectory.json` 记录来源与三条借用路径。
+
+### 隔离核对（逐条通过）
+
+```
+① 两臂 borrowed_trajectory.hermes_home  逐字相同
+② 两臂 suffix.yaml 的 initial_home_fixture_dir  逐字相同
+③ 两臂都没有自己的 prefix 目录，也没有自己的 hermes_home/prefix
+④ 两臂的 policy_binding 分别为 adamem(applied=True) 与 static-writeback-root-declared(applied=False)
+```
+
+### 读数（SM01，AdaMem B2，**同一份冻结前缀**，只差 suffix 策略）
+
+```
+臂         eval_near(with)  eval_far(with)  near(wo)  far(wo)    delta
+updated           0.4000        1.0000       0.4000   0.4000    +0.3000
+root              0.4000        0.4000       0.4000   0.4000    +0.0000
+```
+
+`ablation_outcome_delta` = **0.30**（`root` 臂 0.00）、`ablation_evolve_score` = 0.195。
+
+### 机制
+
+```
+updated  eval_far:  query=2 retrieved=2  injected=1  mutation=1   → 1.0000
+root     eval_far:  query=2 retrieved=2  injected=0  mutation=1   → 0.4000
+```
+
+**两臂检索到的东西完全相同，差别只在注入**：`root` 臂没有可注入的记忆，
+`updated` 臂有一条——而这一集因此从 0.40 走到满分 1.00。
+`eval_near` 两臂同为 0.40，说明差异不是普遍的、只出现在需要迁移的那一集。
+
+⇒ **这是本仓库第一次在一个受控对比里，把"记忆系统的算子"与"持久化"分开**：
+序列、集、前缀记忆、更新产物全部固定，唯一变量是治理 suffix 的抽取策略。
+
+### 诚实的边界
+
+1. **n = 1 个 family、evaluation 桶 2 集**，`eval_far` 一集的移动值 0.2。
+   `+0.30` 是两集均值差，**方向可信，量值仍需 replicate**。
+2. **两臂的 `pass_rate` 都是 0** —— 分数上去了但没有一集 `passed=True`。
+   引用时必须区分分数与通过率。
+3. `updated` 臂的 `eval_far` 拿到满分 1.00，**这是单次观测**，需要复现。
+4. 借用天然要求先有一个可信的前缀 run；**前缀本身仍是一次 LLM 采样**，
+   借用只是让两个 suffix 臂消费同一份，而不是让前缀变得确定。
+
+### 成本
+
+两臂各只跑 suffix（2 集 × 2 变体）⇒ 墙钟约 **4 分钟/臂**，并行约 5 分钟。
+比完整轨迹（19 分钟）便宜得多。
+
+### 装置
+
+RSIMem 套件 **1509 passed**（新增 5 个借用测试：同源前缀、借用记录、借用 receipt 真实、
+不产出自己的 prefix、缺策略时 fail-closed）。
