@@ -63,6 +63,12 @@ def classes_in(text: str) -> tuple[str, ...]:
 GENERAL_CLASS = re.compile(r"\(general\)$")
 
 
+#: How many classes one card may show.  The block is a hint about where to look, not a reading
+#: list, and a card can hold thirty classes because that is how many document classes an
+#: episode's searches touched.
+SHOWN_PER_CARD = 3
+
+
 def specificity_rank(classes: Sequence[str]) -> tuple[str, ...]:
     """Specific classes first, catch-alls last, order otherwise preserved.
 
@@ -221,6 +227,7 @@ class RouteStore:
 
 __all__ = [
     "DEFAULT_MATCH_LIMIT",
+    "SHOWN_PER_CARD",
     "RouteCard",
     "RouteStore",
     "classes_in",

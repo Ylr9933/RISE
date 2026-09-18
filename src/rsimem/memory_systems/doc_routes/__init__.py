@@ -150,7 +150,13 @@ class DocRouteMemory:
                         MemoryEventKind.INJECTED,
                         artifact_ids=tuple(card.route_id for card in cards),
                         content_chars=len(block),
-                        attributes={"count": len(cards), "surface": "system_prompt"},
+                        attributes={
+                            "count": len(cards),
+                            "surface": "system_prompt",
+                            # What actually went in, not only how much: an analysis asking
+                            # "did the agent act on the route" needs the route.
+                            "classes": [list(card.classes) for card in cards],
+                        },
                     )
                     history = [*history, {"role": "system", "content": block}]
             produced = turn(user_message, history)
