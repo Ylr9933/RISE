@@ -2484,3 +2484,46 @@ Python 的 `CalledProcessError` **会把整个 argv 打进回溯**——实测�
 **建议修法（未做）**：argv 里不放 key（走环境变量），或对异常日志做遮蔽。
 注意 `secret_scan` 现在只扫**产物文件**，不扫**异常日志**——这是它的一条真实盲区。
 **用户已被告知并会轮换该 key。**
+
+---
+
+## R35｜审计方：开跑 **banking_knowledge 的三档检索阶梯**（回答"这个域会不会用到记忆"）
+
+### 为什么是这三档
+
+`banking_knowledge` 是 τ² 里唯一"**信息确实不在 prompt 里**"的域：97 题、**698 篇文档**、
+每题声明 `required_documents`（中位 **9** 篇、最多 30 篇）。τ² 自己发布了知识获取的档位
+（`retrieval.py: RETRIEVAL_VARIANTS`），其中离线可跑的六档里我们选：
+
+| 档 | 角色 |
+| --- | --- |
+| `no_knowledge` | **下界**：完全不给语料 |
+| `bm25` | **现实档**：真实检索 |
+| `golden_retrieval` | **上界/oracle**：把该读的文档直接内联进 prompt |
+
+诊断判据（写在 `experiments/tau2/knowledge_report.py` 里）：
+**失败发生在低召回 = 检索型瓶颈（记忆有活干）；高召回仍失败 = 应用型瓶颈（和 airline 的能力墙同型）。**
+
+### 接线时撞到的两个缺陷（都会让读数失真）
+
+1. **评分时环境被用默认档重建**。`evaluate_simulation` 会重建 environment 来 replay 轨迹，而
+   我们原来没把 `retrieval_variant` 传给它 ⇒ 落回 tau2 默认的 `alltools` ⇒ 需要
+   `text-embedding-3-large`，kuaipao 没有 ⇒ **每一集都跑完、然后以 `model_not_found` 变成未评分**。
+   已修：`score()` 现在把同一组 `env_kwargs` 传下去（`adapter.environment_kwargs`），
+   并加了"域不支持某个 variant 时**按名字拒绝**"的检查。
+2. **语义失败带 `error=False`**（Recuris 的 banking autopsy 早写过）：`banking_knowledge` 的
+   discoverable 工具会返回 `Error: Tool ... has not been unlocked` 而**不抛异常**。
+   我们的 `num_errors` 与事件流的 `ok=` 原来只看标志位 ⇒ 被拒的调用被记成**成功**。
+   已修：规则只写一处（`episode.tool_result_errored`），预算与事件流共用；判据是**前缀**而不是
+   出现过 "error" 这个词（有一篇讲 dispute errors 的文档，不能被误判）。
+
+### 新增工具
+
+`experiments/tau2/knowledge_report.py`：从已存 episode 里抽 `doc_*` id 与题目的
+`required_documents` 对账，给出每臂的**必需文档召回率**、通过率，并把失败分成检索型/应用型。
+`golden_retrieval`（召回=1）与 `no_knowledge`（召回=0）**按构造标注**，不冒充测量值。
+
+### 口径红线（写死）
+
+注入的 lesson 只允许含**程序与文档类别**（"这类请求先查什么、怎么比对"），
+**不得含任务专属事实**；`golden_retrieval` 只作上界对照，**绝不喂给记忆**。

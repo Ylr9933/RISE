@@ -147,6 +147,27 @@ process-global, so parallel arms are separate processes.
 * **The event channel changes what the operator writes.**  Replaying the same 26 stored episodes:
   0 of 64 lessons mention a figure or a total without the channel; 11 of 66 do with it.
 
+## The knowledge domain: the one place the domain does not hand over the answer
+
+`airline` and `retail` put the whole policy in the agent's system prompt, so the only thing a
+memory can add there is procedure -- and procedure only moves a score when the agent is below
+its ceiling, which for this host it is not.  `banking_knowledge` is built the other way round:
+97 tasks, 698 documents, and a per-task `required_documents` list (median nine).  tau2 also
+ships the access ladder itself, so the question "is this domain retrieval-bound or
+application-bound?" is answered by running it rather than by argument:
+
+| leg | `--retrieval-config` | what it is |
+| --- | --- | --- |
+| floor | `no_knowledge` | no corpus at all |
+| realistic | `bm25` | search over the corpus |
+| ceiling | `golden_retrieval` | the task's required documents, inlined |
+
+`experiments/tau2/knowledge_report.py` reads recall of the required set out of the stored
+episodes and splits failures into retrieval-bound (memory has room) and application-bound (the
+same wall the airline hard set showed).  The labelling rule: lessons may carry *procedure and
+document classes*, never task-specific facts, and `golden_retrieval` is a control, never a
+source for the memory.
+
 ## Known limits
 
 * **No second method on τ² yet.**  `memq` and `recuris` are bridges to implementations in
