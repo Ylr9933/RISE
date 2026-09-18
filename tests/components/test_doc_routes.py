@@ -263,3 +263,46 @@ def test_a_class_several_searches_agreed_on_leads(tmp_path: Path) -> None:
         ("doc_a", "doc_b", "doc_c_(general)"),
     )
     assert ranked == ("doc_b", "doc_a", "doc_c_(general)")
+
+
+def test_the_hook_offers_searches_and_classes_for_the_host_to_run(tmp_path: Path) -> None:
+    """The method says *what to look for*; the host decides whether and how to run it."""
+
+    memory = DocRouteMemory(state_dir=tmp_path)
+    memory.current_case = "case.1"
+    memory.wrap_turn(_search_turn("gold rewards card"))("best card for groceries", [])
+    memory.observe(case_id="case.1", reward=1.0)
+
+    memory.current_case = "case.2"
+    memory.wrap_turn(_turn([{"role": "assistant", "content": "ok"}]))("best card for my groceries", [])
+    hints = memory.hints_for("KB_search", {"query": "anything"})
+    assert "gold rewards card" in hints
+    assert any(hint.startswith("doc_") for hint in hints)
+
+
+def test_the_control_hook_offers_another_episodes_routes(tmp_path: Path) -> None:
+    """Same mechanism, same number of searches, wrong task -- so a gain can be attributed.
+
+    Without this arm, an improvement from acting through the tool could be "more documents
+    help" rather than "this memory's documents help", which is not the same claim.
+    """
+
+    from rsimem.memory_systems.doc_routes.store import request_terms
+
+    store = RouteStore(tmp_path / "routes.jsonl")
+    store.append(RouteCard(terms=request_terms("grocery card"), classes=("doc_grocery",),
+                           queries=("gold rewards card",), outcome="passed", source_case="c1"))
+    store.append(RouteCard(terms=request_terms("travel card"), classes=("doc_travel",),
+                           queries=("platinum travel card",), outcome="passed", source_case="c2"))
+
+    honest = DocRouteMemory(state_dir=tmp_path, match_limit=1)
+    control = DocRouteMemory(state_dir=tmp_path, match_limit=1, mismatch=True)
+    for memory, case in ((honest, "h1"), (control, "h2")):
+        memory.current_case = case
+        memory.captured[case] = {
+            "request": "grocery card question", "classes": [], "class_hits": {},
+            "queries": [], "turns": 0,
+        }
+
+    assert honest.hints_for("KB_search", {})[0] == "gold rewards card"
+    assert control.hints_for("KB_search", {})[0] == "platinum travel card"

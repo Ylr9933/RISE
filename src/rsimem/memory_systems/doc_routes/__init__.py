@@ -59,6 +59,7 @@ class DocRouteMemory:
         state_dir: Path,
         match_limit: int = 2,
         observer: MemoryObserver | None = None,
+        mismatch: bool = False,
     ) -> None:
         self.state_dir = Path(state_dir)
         self.state_dir.mkdir(parents=True, exist_ok=True)
@@ -66,6 +67,11 @@ class DocRouteMemory:
         self.outcomes_path = self.state_dir / "case_outcomes.jsonl"
         self.observer = observer
         self.match_limit = int(match_limit)
+        #: For the control arm: hand the agent a *different* episode's card -- same mechanism,
+        #: same number of searches, same length of result, wrong task.  Without it, an
+        #: improvement from acting through the tool could be "more documents help" rather than
+        #: "this memory's documents help", and the two are not the same claim.
+        self.mismatch = bool(mismatch)
         self.current_case: str = ""
         #: Per case, what the turn wrapper saw: the customer's opening words, the tool output,
         #: and the queries issued.  Kept here rather than on the record because the record is a
@@ -86,6 +92,8 @@ class DocRouteMemory:
 
     def matched(self, query: str) -> tuple[RouteCard, ...]:
         cards = self.store.match(terms=request_terms(query), limit=self.match_limit)
+        if cards and self.mismatch:
+            cards = self._different(cards)
         if not cards:
             # Nothing passed matches: a failed card still says which part of the corpus this
             # kind of request touches, which is better than sending the agent in blind.
@@ -106,6 +114,53 @@ class DocRouteMemory:
             },
         )
         return cards
+
+    def hints_for(self, tool_name: str, arguments: Mapping[str, Any]) -> tuple[str, ...]:
+        """What the host should search on the agent's behalf, for one tool call.
+
+        The card's own past queries first, then its document classes as search strings -- class
+        names are readable phrases (``doc_credit_cards_gold_rewards_card``), and in a keyword
+        retriever they are queries.  This is the method's whole contribution to the acting side:
+        it says *what to look for*, and the host decides whether and how to run it.
+        """
+
+        request = ""
+        capture = self.captured.get(self.current_case)
+        if capture:
+            request = str(capture.get("request") or "")
+        if not request:
+            return ()
+        cards = self.matched(request)
+        if not cards:
+            return ()
+        hints: list[str] = []
+        for card in cards:
+            hints.extend(card.queries[:2])
+            hints.extend(shown_classes(card))
+        self._emit(
+            MemoryEventKind.RETRIEVED,
+            artifact_ids=tuple(card.route_id for card in cards),
+            attributes={"surface": "tool_call", "tool": tool_name, "hints": len(hints)},
+        )
+        return tuple(dict.fromkeys(hint for hint in hints if hint))
+
+    def _different(self, cards: Sequence[RouteCard]) -> tuple[RouteCard, ...]:
+        """Cards from other episodes, matching the count -- the control arm's substitution.
+
+        Deterministic and content-free: the store is taken in file order and the matched cards
+        are replaced by the ones that follow, wrapping around.  Nothing about the request
+        selects them, which is exactly the point.
+        """
+
+        stored = self.store.load()
+        if len(stored) < 2:
+            return ()
+        by_id = {card.route_id: index for index, card in enumerate(stored)}
+        replaced: list[RouteCard] = []
+        for card in cards:
+            index = by_id.get(card.route_id, 0)
+            replaced.append(stored[(index + 1) % len(stored)])
+        return tuple(replaced)
 
     def render(self, cards: Sequence[RouteCard]) -> str:
         """The injected block: where to look, phrased as search material.
@@ -243,6 +298,8 @@ def doc_route_contribution(
     state_dir: Path,
     match_limit: int = 2,
     observer_factory: Any = None,
+    mismatch: bool = False,
+    act_through_tools: bool = False,
 ):
     """The method as an arm contribution: a wrapper in, episode feedback consumed."""
 
@@ -251,7 +308,7 @@ def doc_route_contribution(
     from .store import DEFAULT_MATCH_LIMIT
 
     limit = int(match_limit or DEFAULT_MATCH_LIMIT)
-    memory = DocRouteMemory(state_dir=state_dir, match_limit=limit)
+    memory = DocRouteMemory(state_dir=state_dir, match_limit=limit, mismatch=mismatch)
 
     def wrap(turn, case_id):
         memory.current_case = case_id
@@ -263,9 +320,15 @@ def doc_route_contribution(
         memory.observe(case_id=record.case_id, reward=record.reward)
 
     return MethodContribution(
-        method_id=f"doc_routes[match={limit}]",
+        method_id=(
+            f"doc_routes[match={limit}"
+            + (",mismatch" if mismatch else "")
+            + (",tools" if act_through_tools else "")
+            + "]"
+        ),
         wrap_turn=wrap,
         observe=observe,
+        retrieval_hints=memory.hints_for if act_through_tools else None,
     )
 
 

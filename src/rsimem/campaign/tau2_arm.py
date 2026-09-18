@@ -61,6 +61,15 @@ class MethodContribution:
     #: method acting on a partial outcome would be doing something else -- and deliberately
     #: not called for an unmeasured one, so lessons come from tasks rather than apparatus.
     observe: Callable[[Any], None] | None = None
+    #: Optional: ``hints(tool_name, arguments) -> extra search strings``, applied by the host to
+    #: a *read-only* retrieval tool.  The point of it is where the result lands.  A method that
+    #: writes advice into the conversation is asking the agent to act on it, and measured on
+    #: `banking_knowledge` the agent read the advice, searched a third more, and found the same
+    #: documents: the hint reached its context and not its behaviour.  A hook here puts what the
+    #: method knows into the *tool result*, which the agent reads by definition.  The host still
+    #: decides which tools are safe to apply it to, and every extra call it makes is the host's,
+    #: not the model's -- any write tool is out of scope by construction.
+    retrieval_hints: Callable[[str, Mapping[str, Any]], Sequence[str]] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.method_id, str) or not self.method_id.strip():

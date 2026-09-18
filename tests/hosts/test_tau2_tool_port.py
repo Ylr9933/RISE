@@ -18,6 +18,7 @@ from typing import Any, Mapping
 import pytest
 
 from rsimem.hosts.hermes.hermes_tau2_toolset import (
+    PREFETCH_HEADER,
     Tau2ToolPortError,
     _forwarder,
     declared_parameters,
@@ -230,3 +231,110 @@ def test_an_argument_the_model_omits_is_not_invented_from_host_context() -> None
 
     handler({"status": "completed"}, task_id="9f1c-session-uuid")
     assert environment.calls[0].arguments == {"status": "completed"}
+
+
+# -- the retrieval hook: the method says what else to look for ---------------------------
+
+
+class _SearchEnvironment(_Environment):
+    """An environment whose search echoes the query, so a prefetch is visible in the result."""
+
+    def __init__(self) -> None:
+        super().__init__([_Tool("KB_search", {"type": "object", "properties": {"query": {"type": "string"}}}),
+                          _Tool("cancel_reservation", {"type": "object", "properties": {"reservation_id": {"type": "string"}}})])
+
+    def get_response(self, message: Any) -> _Response:
+        self.calls.append(message)
+        return _Response(f"ID: doc_x_{message.arguments.get('query', '')}_001")
+
+
+def _search_forwarder(environment, hints, **kwargs):
+    """The forwarder hermes would get for ``KB_search``, with the hook attached."""
+
+    return _forwarder(
+        environment,
+        "KB_search",
+        frozenset({"query"}),
+        executed=[],
+        hints=hints,
+        **kwargs,
+    )
+
+
+def test_the_hook_searches_again_and_the_result_lands_where_the_agent_reads() -> None:
+    """The agent need not act on advice if the documents arrive inside the tool result.
+
+    This is the whole design: measured on `banking_knowledge`, advice written into the
+    conversation was read, acted on a third more, and found the same documents.
+    """
+
+    environment = _SearchEnvironment()
+    result = _search_forwarder(environment, lambda tool, args: ["gold rewards card"])({"query": "best card"})
+
+    assert [call.arguments.get("query") for call in environment.calls] == [
+        "best card",
+        "gold rewards card",
+    ]
+    assert PREFETCH_HEADER in result and "gold rewards card" in result
+
+
+def test_the_extra_search_happens_once_per_episode() -> None:
+    """Repeating it on every search would spend the context on the same documents."""
+
+    environment = _SearchEnvironment()
+    call = _search_forwarder(environment, lambda tool, args: ["gold"])
+    call({"query": "one"})
+    call({"query": "two"})
+
+    assert [c.arguments.get("query") for c in environment.calls] == ["one", "gold", "two"]
+
+
+def test_a_write_tool_is_never_reached_by_the_hook() -> None:
+    """The host changing the benchmark's state on the model's behalf would be the answer."""
+
+    environment = _SearchEnvironment()
+    cancel = _forwarder(
+        environment, "cancel_reservation", frozenset({"reservation_id"}), executed=[],
+        hints=lambda tool, args: ["gold"],
+    )
+    cancel({"reservation_id": "ABC123"})
+
+    assert [call.name for call in environment.calls] == ["cancel_reservation"]
+
+
+def test_a_broken_hint_costs_its_own_hint_and_not_the_episode() -> None:
+    environment = _SearchEnvironment()
+
+    def explode(tool, arguments):
+        raise RuntimeError("the memory is broken")
+
+    result = _search_forwarder(environment, explode)({"query": "best card"})
+    assert "best card" in result
+    assert [c.arguments.get("query") for c in environment.calls] == ["best card"]
+
+
+def test_an_extra_search_that_raises_is_reported_and_not_fatal() -> None:
+    """The environment is the benchmark's; a hint that trips it must not lose the episode."""
+
+    class _HalfBroken(_SearchEnvironment):
+        def get_response(self, message):
+            if message.arguments.get("query") == "boom":
+                raise RuntimeError("no such index")
+            return super().get_response(message)
+
+    result = _search_forwarder(_HalfBroken(), lambda tool, args: ["boom"])({"query": "fine"})
+    assert "could not be run" in result
+
+
+def test_the_prefetch_is_clipped_so_one_hint_cannot_flood_the_context() -> None:
+    class _Huge(_SearchEnvironment):
+        def get_response(self, message):
+            self.calls.append(message)
+            return _Response("x" * 5000)
+
+    result = _search_forwarder(_Huge(), lambda tool, args: ["gold"], prefetch_chars=100)({"query": "q"})
+    # The agent's *own* result is the benchmark's and is returned untouched; it is the added
+    # block that is bounded, so the assertion is about the part after the header.
+    prefetched = result.split(PREFETCH_HEADER, 1)[1]
+    assert "...(+" in prefetched
+    assert len(prefetched) < 200

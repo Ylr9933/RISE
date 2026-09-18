@@ -55,6 +55,7 @@ def build_hermes_tau2_agent(
     toolset_name: str = DEFAULT_TOOLSET,
     toolsets: Sequence[str] | None = None,
     system_prompt: str | None = None,
+    retrieval_hints: Any = None,
     max_iterations: int = 40,
     quiet_mode: bool = True,
     **agent_kwargs: Any,
@@ -73,7 +74,10 @@ def build_hermes_tau2_agent(
     from run_agent import AIAgent
 
     names = register_tau2_toolset(
-        environment, toolset_name=toolset_name, executed=executed
+        environment,
+        toolset_name=toolset_name,
+        executed=executed,
+        hints=retrieval_hints,
     )
     if not names:  # pragma: no cover - register_tau2_toolset already refuses this
         raise Tau2LoopError(f"tau2 toolset {toolset_name!r} registered no tools")

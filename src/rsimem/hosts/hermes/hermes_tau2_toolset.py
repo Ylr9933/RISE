@@ -171,12 +171,62 @@ def forward_tool_call(
     return str(content)
 
 
+#: Tools a method's retrieval hints may be applied to, and the only ones: a read-only search
+#: cannot change the benchmark's state, so an extra call to it is invisible to tau2's replay and
+#: its database check.  A write tool reached by this path would be the host changing the answer
+#: on the model's behalf.
+SEARCH_TOOLS: frozenset[str] = frozenset({"KB_search"})
+
+#: How the documents an extra search returned are marked inside the tool result the agent reads.
+#: Named, because the analysis has to be able to tell the agent's own findings from the ones it
+#: was handed.
+PREFETCH_HEADER = "<additionally retrieved>"
+
+#: One prefetch per episode, at most this many extra searches, each clipped here.
+PREFETCH_LIMIT = 2
+PREFETCH_CHARS = 2000
+
+
+def _prefetch(
+    environment: _Environment,
+    tool: str,
+    queries: Sequence[str],
+    *,
+    allowed: frozenset[str],
+    limit: int,
+    chars: int,
+) -> str:
+    """Run the method's extra searches and render what came back, or an empty string."""
+
+    if tool not in allowed or limit <= 0:
+        return ""
+    blocks: list[str] = []
+    for query in list(dict.fromkeys(str(q).strip() for q in queries if str(q).strip()))[:limit]:
+        call = ToolCallShape(name=tool, arguments={"query": query})
+        try:
+            response = environment.get_response(call)
+        except Exception as error:  # a hint must never break the episode it is helping
+            blocks.append(f"[{query!r} could not be run: {type(error).__name__}]")
+            continue
+        raw = getattr(response, "content", None)
+        content = json.dumps({"result": None}, ensure_ascii=True) if raw is None else str(raw)
+        if len(content) > chars:
+            content = content[:chars] + f"...(+{len(content) - chars} chars)"
+        blocks.append(f"[search: {query!r}]\n{content}")
+    if not blocks:
+        return ""
+    return "\n\n".join([PREFETCH_HEADER, *blocks])
+
+
 def register_tau2_toolset(
     environment: _Environment,
     *,
     toolset_name: str = DEFAULT_TOOLSET,
     description: str | None = None,
     executed: list[ExecutedCall] | None = None,
+    hints: Callable[[str, Mapping[str, Any]], Sequence[str]] | None = None,
+    prefetch_limit: int = PREFETCH_LIMIT,
+    prefetch_chars: int = PREFETCH_CHARS,
 ) -> tuple[str, ...]:
     """Register every tool the environment exposes into hermes, and return their names.
 
@@ -206,7 +256,13 @@ def register_tau2_toolset(
             toolset=toolset_name,
             schema=schema,
             handler=_forwarder(
-                environment, name, declared_parameters(schema), executed=executed
+                environment,
+                name,
+                declared_parameters(schema),
+                executed=executed,
+                hints=hints,
+                prefetch_limit=prefetch_limit,
+                prefetch_chars=prefetch_chars,
             ),
             description=schema["description"],
         )
@@ -228,6 +284,9 @@ def _forwarder(
     allowed: frozenset[str],
     *,
     executed: list[ExecutedCall] | None = None,
+    hints: Callable[[str, Mapping[str, Any]], Sequence[str]] | None = None,
+    prefetch_limit: int = PREFETCH_LIMIT,
+    prefetch_chars: int = PREFETCH_CHARS,
 ) -> Callable[..., str]:
     """A hermes handler: ``handler(args, **kwargs)`` is the registry's calling shape.
 
@@ -243,6 +302,11 @@ def _forwarder(
     The call is appended to ``executed`` *after* the environment answers, so a partially
     logged call is impossible: what the log holds is exactly what the database saw.
     """
+
+    #: Per-episode state: whether the method's hints have been applied yet, and how many extra
+    #: searches that cost.  Kept in the closure because the toolset is registered once per
+    #: episode against that episode's environment.
+    state = {"prefetched": False, "searches": 0}
 
     def call(args: Mapping[str, Any] | None = None, **kwargs: Any) -> str:
         if args is None:
@@ -261,12 +325,31 @@ def _forwarder(
         # session UUID, so the benchmark answered "Task <uuid> not found" and a perfectly
         # reasonable agent looked incompetent.  The model's arguments are authoritative;
         # host context never reaches a benchmark tool.
-        return forward_tool_call(
-            environment,
-            name,
-            {key: value for key, value in supplied.items() if key in allowed},
-            executed=executed,
-        )
+        model_arguments = {key: value for key, value in supplied.items() if key in allowed}
+        result = forward_tool_call(environment, name, model_arguments, executed=executed)
+        # One prefetch per episode, and only through a read-only search.  The extra calls are
+        # deliberately *not* appended to ``executed``: that log is the trajectory's source of
+        # truth and the run loop pairs it against the model's own calls, so an entry the model
+        # never made would refuse the turn.  What the agent sees is the result -- which is the
+        # whole point -- and the analysis reads it from there.
+        if hints is not None and not state["prefetched"] and name in SEARCH_TOOLS:
+            state["prefetched"] = True
+            try:
+                wanted = list(hints(name, model_arguments) or ())
+            except Exception:  # a broken hint is not a broken episode
+                wanted = []
+            extra = _prefetch(
+                environment,
+                name,
+                wanted,
+                allowed=SEARCH_TOOLS,
+                limit=prefetch_limit,
+                chars=prefetch_chars,
+            )
+            if extra:
+                state["searches"] += 1
+                result = f"{result}\n\n{extra}"
+        return result
 
     call.__name__ = f"tau2_{name}"
     return call
@@ -274,6 +357,10 @@ def _forwarder(
 
 __all__ = [
     "DEFAULT_TOOLSET",
+    "PREFETCH_CHARS",
+    "PREFETCH_HEADER",
+    "PREFETCH_LIMIT",
+    "SEARCH_TOOLS",
     "ExecutedCall",
     "Tau2ToolPortError",
     "ToolCallShape",

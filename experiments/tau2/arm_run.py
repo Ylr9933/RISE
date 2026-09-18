@@ -163,7 +163,7 @@ def build_method(name: str, state_dir: Path, channels: str, arm_name: str = "arm
         from rsimem.hosts.hermes.hermes_tau2_host import memory_contribution
 
         return memory_contribution()
-    if name == "doc-routes":
+    if name in {"doc-routes", "doc-routes-act", "doc-routes-shuffled"}:
         from rsimem.evaluation.ledger import MemoryLedgerObserver
         from rsimem.memory_systems.doc_routes import doc_route_contribution
 
@@ -181,7 +181,12 @@ def build_method(name: str, state_dir: Path, channels: str, arm_name: str = "arm
             )
 
         return doc_route_contribution(
-            state_dir=state_dir / "routes", observer_factory=route_observer
+            state_dir=state_dir / "routes",
+            observer_factory=route_observer,
+            # Only these two act through the tool; plain `doc-routes` advises in the
+            # conversation, which is the arm that measured flat.
+            act_through_tools=name in {"doc-routes-act", "doc-routes-shuffled"},
+            mismatch=name == "doc-routes-shuffled",
         )
 
     if name == "outcome-lessons":

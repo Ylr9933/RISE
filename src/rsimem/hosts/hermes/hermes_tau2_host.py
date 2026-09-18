@@ -78,6 +78,9 @@ def build_hermes_host(
                 toolsets=(DEFAULT_TOOLSET, *method.toolsets),
                 max_iterations=max_iterations,
                 reasoning_config=dict(reasoning_config or {}),
+                # The method says what else to search; the host runs it, through a read-only
+                # tool and once per episode.  See ``MethodContribution.retrieval_hints``.
+                retrieval_hints=method.retrieval_hints,
             )
         finally:
             for key, value in previous.items():
