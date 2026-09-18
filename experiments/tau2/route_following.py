@@ -133,6 +133,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results", required=True)
     parser.add_argument("--limit", type=int, default=8, help="queries to show per episode")
+    parser.add_argument(
+        "--control",
+        default=None,
+        help="an arm that saw no routes (e.g. the bm25 baseline).  Without it the overlap "
+             "number means little: 'gold' and 'rewards' appear in card queries anyway, so the "
+             "question is whether the injected wording appears *more* than it does unaided",
+    )
     args = parser.parse_args()
 
     results = Path(args.results)
@@ -144,8 +151,20 @@ def main() -> int:
     arm = str(rows[0].get("arm") or results.stem) if rows else results.stem
     print(f"{arm}: {len(rows)} episode(s), state {state_dir}")
 
+    control_queries: dict[str, list[str]] = {}
+    if args.control:
+        control_state = _state_dir(Path(args.control))
+        if control_state is not None:
+            for row in (json.loads(line) for line in Path(args.control).read_text(
+                    encoding="utf-8").splitlines() if line.strip()):
+                case = str(row["case_id"])
+                path = control_state / "trajectories" / f"{case}.json"
+                if path.is_file():
+                    control_queries[case] = _queries(json.loads(path.read_text(encoding="utf-8")))
+
     injected = followed = 0
     overlaps: list[float] = []
+    control_overlaps: list[float] = []
     for row in rows:
         case_id = str(row["case_id"])
         suggested = _suggested(state_dir / "ledger" / f"{case_id}.jsonl")
@@ -160,6 +179,15 @@ def main() -> int:
         overlaps.append(share)
         if hit:
             followed += 1
+        if case_id in control_queries:
+            control_hit = {
+                word
+                for query in control_queries[case_id]
+                for word in _tokens(query) & distinctive
+            }
+            control_overlaps.append(
+                len(control_hit) / len(distinctive) if distinctive else 0.0
+            )
         if len(overlaps) <= args.limit:
             print(f"\n  {case_id[-8:]} reward={row.get('reward')} suggested "
                   f"{len(set(suggested))} class(es), {len(queries)} search(es), "
@@ -172,6 +200,12 @@ def main() -> int:
               f"({followed/injected:.0%})")
         print(f"  mean share of the suggested class words that appeared in some query: "
               f"{statistics.mean(overlaps):.2f}")
+        if control_overlaps:
+            print(f"  the same words in the *control* arm's queries for the same tasks: "
+                  f"{statistics.mean(control_overlaps):.2f}  "
+                  f"(n={len(control_overlaps)} paired)")
+            print("  the difference is the part the injection can be credited with; the "
+                  "absolute number mostly measures the domain's own vocabulary.")
         print("\nNothing here says whether following the hint helped; that is recall's and the "
               "score's question.  It says whether the hint reached the agent's behaviour at all.")
     else:
