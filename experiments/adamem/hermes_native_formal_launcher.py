@@ -37,6 +37,7 @@ def _record_failure(
 def run_formal_suite(
     *, manifest_path: Path, output_root: Path, past_bin: Path, past_root: Path,
     config: Path, registry: Path, api_key: str | None,
+    suffix_policy: str = "updated",
 ) -> dict[str, object]:
     manifest = load(manifest_path)
     if manifest.get("schema") != SCHEMA:
@@ -69,7 +70,7 @@ def run_formal_suite(
                         cutover_label=str(family["cutover_label"]),
                         base_model=str(manifest["base_model"]), meta_agent_model=str(manifest["meta_agent_model"]),
                         max_workers=1, code_revision=code_revision, native_hermes=True,
-                        condition_label=label,
+                        condition_label=label, suffix_policy=suffix_policy,
                     )
                 if result.get("accepted") is not True:
                     raise ValueError(f"native formal batch failed: {family_id}/{label}")

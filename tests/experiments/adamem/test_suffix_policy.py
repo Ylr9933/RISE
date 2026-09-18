@@ -1,0 +1,112 @@
+"""The operator is the variable: two arms differing only in the suffix policy.
+
+An update activates between the prefix and the suffix, so the episodes it can govern are
+already the evaluation ones -- which means a gain lands on persistence and retrieval rather
+than on the memory system's operator.  Measured on SM01: the +0.32 came from a preference
+extracted by ``learn_a``, which runs under the *root* policy, so the update had nothing to
+do with it.
+
+``--suffix-policy root`` runs the identical prefix and performs the identical update, then
+governs the suffix with the un-updated policy.  Two runs differing only in that flag hold
+the prefix memory, the episodes and the sequence fixed, so the difference between them is
+the operator and nothing else.
+"""
+
+from __future__ import annotations
+
+import json
+
+import yaml
+import pytest
+
+from experiments.adamem.adamem_experiment import AdaMemCondition, AdaMemRunSpec
+from experiments.adamem.adamem_launcher import FROZEN_MODEL_ID, run_trajectory
+from rsimem.memory_systems.adamem.adapter import AdaMemPolicy
+
+
+def _source() -> dict[str, object]:
+    return {
+        "name": "fixture",
+        "hermes": {},
+        "episodes": [
+            {"label": "learn-a", "bucket": "learn", "family_id": "SM01", "task": "task.yaml"},
+            {"label": "learn-b", "bucket": "learn", "family_id": "SM01", "task": "task.yaml"},
+            {"label": "eval-n1", "bucket": "evaluation", "family_id": "SM01", "task": "task.yaml"},
+        ],
+    }
+
+
+def _run(tmp_path, *, suffix_policy: str):
+    sequence = tmp_path / "sequence.yaml"
+    sequence.write_text(yaml.safe_dump(_source()), encoding="utf-8")
+    for name in ("past", "config", "registry", "task.yaml"):
+        (tmp_path / name).write_text(name, encoding="utf-8")
+    return run_trajectory(
+        source_sequence=sequence,
+        run=AdaMemRunSpec(
+            run_id="arm", condition=AdaMemCondition.ADAMEM_FULL_TRAJECTORY, replicate=1,
+            state_directory="state", trace_directory="trace",
+            artifact_directory="artifacts", mem0_collection="collection",
+        ),
+        condition=AdaMemCondition.ADAMEM_FULL_TRAJECTORY, cutover_label="learn-a",
+        output_root=tmp_path, past_bin=tmp_path / "past", past_root=tmp_path,
+        config=tmp_path / "config", registry=tmp_path / "registry",
+        base_model=FROZEN_MODEL_ID, meta_agent_model=FROZEN_MODEL_ID,
+        base_url="https://example.test/v1", api_key=None, update_budget=1,
+        temperature=0.0, dry_run=True, suffix_policy=suffix_policy,
+    )
+
+
+def test_an_unknown_suffix_policy_is_refused(tmp_path) -> None:
+    """Fail closed rather than silently defaulting to one of the two arms."""
+
+    with pytest.raises(ValueError, match="suffix policy"):
+        _run(tmp_path, suffix_policy="whatever")
+
+
+def test_a_root_suffix_writes_the_root_policy_and_says_so(tmp_path) -> None:
+    """The arm must be self-describing: a reader has to see that no update governed it."""
+
+    _run(tmp_path, suffix_policy="root")
+
+    binding = json.loads((tmp_path / "arm" / "policy_binding.json").read_text())
+    assert binding["binding_source"] == "static-writeback-root-declared"
+    assert binding["adamem_policy_applied"] is False
+    assert binding["reason_code"] == "suffix_policy_declared_root"
+    # The update still ran -- it is held fixed across the arms, not skipped.
+    assert "update_outcome" in binding
+    assert "update_candidate_version" in binding
+
+    root_suffix = json.loads(
+        (tmp_path / "arm" / "policies" / "policy_root_suffix.json").read_text()
+    )
+    assert root_suffix == AdaMemPolicy.root().payload()
+
+
+def test_the_default_arm_is_unchanged(tmp_path) -> None:
+    """``updated`` is the historical behaviour, so the default must not move."""
+
+    _run(tmp_path, suffix_policy="updated")
+
+    assert not (tmp_path / "arm" / "policies" / "policy_root_suffix.json").exists()
+    binding = json.loads((tmp_path / "arm" / "policy_binding.json").read_text())
+    assert binding["binding_source"] != "static-writeback-root-declared"
+
+
+def test_both_arms_split_the_same_episodes(tmp_path) -> None:
+    """The variable is the policy, so the episodes must not differ between arms."""
+
+    _run(tmp_path, suffix_policy="root")
+    root_manifest = yaml.safe_load((tmp_path / "arm" / "manifests" / "suffix.yaml").read_text())
+
+    for path in (tmp_path / "arm", tmp_path / "arm2"):
+        if path.exists():
+            __import__("shutil").rmtree(path)
+    _run(tmp_path, suffix_policy="updated")
+    updated_manifest = yaml.safe_load(
+        (tmp_path / "arm" / "manifests" / "suffix.yaml").read_text()
+    )
+
+    assert [item["label"] for item in root_manifest["episodes"]] == [
+        item["label"] for item in updated_manifest["episodes"]
+    ]

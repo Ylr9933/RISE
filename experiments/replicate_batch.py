@@ -72,6 +72,7 @@ def run_replicate_batch(
     native_hermes: bool = False, condition_label: str | None = None,
     feedback_channels: Iterable[str] | None = None,
     observed_code_revision: Mapping[str, object] | None = None,
+    suffix_policy: str = "updated",
 ) -> dict[str, object]:
     """Run one B0 or B2 condition with isolated, bounded replicates."""
     if type(max_workers) is not int or not 1 <= max_workers <= 3:
@@ -101,6 +102,10 @@ def run_replicate_batch(
         "feedback_channels": list(selected_channels),
         "feedback_channel_digest": _channel_digest(selected_channels),
         "observed_code_revision": observed_revision,
+        # Which policy governed the suffix.  Recorded because two arms differing only
+        # here are the operator comparison, and a batch that does not say which it ran
+        # cannot be paired afterwards.
+        "suffix_policy": suffix_policy,
     })
 
     def execute(run: AdaMemRunSpec):
@@ -115,6 +120,7 @@ def run_replicate_batch(
             condition_label=condition_label,
             feedback_channels=explicit_channels,
             observed_code_revision=observed_revision,
+            suffix_policy=suffix_policy,
         )
 
     outcomes: dict[str, object] = {}
@@ -155,6 +161,7 @@ def run_replicate_attempt(
     condition_label: str | None = None, retry_of: Path | None = None,
     feedback_channels: Iterable[str] | None = None,
     observed_code_revision: Mapping[str, object] | None = None,
+    suffix_policy: str = "updated",
 ) -> dict[str, object]:
     """Run one isolated logical replicate without overwriting prior attempts.
 
@@ -213,6 +220,7 @@ def run_replicate_attempt(
             condition_label=condition_label,
             feedback_channels=explicit_channels,
             observed_code_revision=observed_revision,
+            suffix_policy=suffix_policy,
         )
         outcome: dict[str, object] = receipt.payload()
         accepted = True

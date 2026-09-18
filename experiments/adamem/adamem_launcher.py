@@ -356,9 +356,12 @@ def run_trajectory(
     observed_code_revision: Mapping[str, object] | None = None,
     native_hermes: bool = False,
     feedback_channels: tuple[str, ...] | None = None,
+    suffix_policy: str = "updated",
 ) -> AdaMemPolicyReceipt:
     """Execute prefix/update/suffix with a policy state transition at the cutover."""
 
+    if suffix_policy not in {"updated", "root"}:
+        raise ValueError("AdaMem suffix policy must be 'updated' or 'root'")
     if update_budget != 1:
         raise ValueError("AdaMem baseline currently permits exactly one update")
     if not isinstance(base_model, str) or not base_model.strip():
@@ -582,9 +585,34 @@ def run_trajectory(
                 raise RuntimeError("AdaMem updater did not return complete usage")
             _write_json(run_root / "updater_usage.json", updater_usage)
     policy_file = run_root / "policies" / "policy_active.json"
+    # Which policy governs the suffix is the independent variable of the paired
+    # operator arm, so it is a declared choice rather than a consequence of whether
+    # the update happened to succeed.  ``updated`` is the default and the historical
+    # behaviour.  ``root`` runs the identical prefix and performs the identical
+    # update, then governs the suffix with the un-updated policy: the two arms then
+    # differ in exactly one thing -- the binder the suffix runs under -- while their
+    # prefix memory is written by the same policy from the same episodes.
+    #
+    # It exists because the cutover makes the operator otherwise unmeasurable: an
+    # update activates between prefix and suffix, so the episodes it can govern are
+    # already the evaluation ones, and any gain lands on persistence rather than on
+    # the memory system's operator (docs/agent_coordination.md R29).
+    suffix_policy_file = policy_file
+    if suffix_policy == "root":
+        suffix_policy_file = run_root / "policies" / "policy_root_suffix.json"
+        _write_json(suffix_policy_file, policy_root.payload())
     _write_json(policy_file, policy.payload())
     policy_updated = receipt.outcome == "updated"
-    if not policy_updated and not native_hermes:
+    if suffix_policy == "root":
+        _write_json(run_root / "policy_binding.json", {
+            "binding_source": "static-writeback-root-declared",
+            "policy_version": "root-v1",
+            "adamem_policy_applied": False,
+            "reason_code": "suffix_policy_declared_root",
+            "update_outcome": receipt.outcome,
+            "update_candidate_version": receipt.candidate_policy_version,
+        })
+    elif not policy_updated and not native_hermes:
         _write_json(run_root / "policy_binding.json", {
             "binding_source": "static-writeback-root",
             "policy_version": "root-v1",
@@ -627,7 +655,11 @@ def run_trajectory(
                 past_bin=past_bin, past_root=past_root, sequence=suffix_manifest_file,
                 trace_dir=suffix_root, config=config, registry=registry, model=base_model,
                 api_key=api_key, base_url=base_url,
-                policy_path=(policy_file if (policy_updated or native_hermes) else None),
+                policy_path=(
+                    suffix_policy_file
+                    if (suffix_policy == "root" or policy_updated or native_hermes)
+                    else None
+                ),
                 port_offset=port_offset,
                 state_dir=run_root / run.state_directory / "suffix",
                 hermes_home_dir=run_root / "hermes_home" / "suffix",
@@ -658,6 +690,17 @@ def main(argv: list[str] | None = None) -> int:
         "--feedback-channels",
         help="Comma-separated explicit AdaMem feedback channels (custom view).",
     )
+    parser.add_argument(
+        "--suffix-policy",
+        choices=("updated", "root"),
+        default="updated",
+        help=(
+            "Which policy governs the suffix.  'updated' (default) runs the update and "
+            "uses its candidate; 'root' performs the identical prefix and update but "
+            "governs the suffix with the un-updated policy, so two arms differing only "
+            "in this flag isolate the memory system's operator from its persistence."
+        ),
+    )
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--port-offset", type=int, default=1000)
     parser.add_argument("--dry-run", action="store_true")
@@ -678,6 +721,7 @@ def main(argv: list[str] | None = None) -> int:
         update_budget=1, temperature=args.temperature, dry_run=args.dry_run,
         port_offset=args.port_offset,
         feedback_channels=_parse_feedback_channels(args.feedback_channels),
+        suffix_policy=args.suffix_policy,
     )
     receipt = run_trajectory(condition=condition, **common)
     print(json.dumps(receipt.payload(), ensure_ascii=True, sort_keys=True))

@@ -221,6 +221,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         output_root=paths["output_root"] / "provider_runs",
         past_bin=paths["past_bin"], past_root=paths["past_root"],
         config=paths["config"], registry=paths["registry"], api_key=api_key,
+        suffix_policy=args.suffix_policy,
     )
     print(json.dumps({
         "status": progress.get("status"),
@@ -285,6 +286,17 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--manifest", type=Path, required=True)
     _add_phase_paths(run)
     run.add_argument("--api-key-env", default=DEFAULT_API_KEY_ENV)
+    run.add_argument(
+        "--suffix-policy",
+        choices=("updated", "root"),
+        default="updated",
+        help=(
+            "Which policy governs every run's suffix.  'updated' (default) uses the "
+            "update's candidate; 'root' performs the identical prefix and update but "
+            "governs the suffix with the un-updated policy, so two sweeps differing "
+            "only in this flag isolate the memory system's operator from persistence."
+        ),
+    )
     run.set_defaults(func=cmd_run)
 
     aggregate = sub.add_parser("aggregate", help="macro aggregate over replicates")
