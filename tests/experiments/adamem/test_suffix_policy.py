@@ -231,3 +231,75 @@ def test_a_trajectory_missing_its_policy_is_refused(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="active policy"):
         _borrowing_run(tmp_path, reference, run_id="arm-root", suffix_policy="root")
+
+
+# -- phase one of a replicate ---------------------------------------------------------------
+
+
+def _prefix_only_run(tmp_path, *, run_id: str):
+    sequence = tmp_path / "sequence.yaml"
+    sequence.write_text(yaml.safe_dump(_source()), encoding="utf-8")
+    for name in ("past", "config", "registry", "task.yaml"):
+        (tmp_path / name).write_text(name, encoding="utf-8")
+    return run_trajectory(
+        source_sequence=sequence,
+        run=AdaMemRunSpec(
+            run_id=run_id, condition=AdaMemCondition.ADAMEM_FULL_TRAJECTORY, replicate=1,
+            state_directory="state", trace_directory="trace",
+            artifact_directory="artifacts", mem0_collection="collection",
+        ),
+        condition=AdaMemCondition.ADAMEM_FULL_TRAJECTORY, cutover_label="learn-a",
+        output_root=tmp_path, past_bin=tmp_path / "past", past_root=tmp_path,
+        config=tmp_path / "config", registry=tmp_path / "registry",
+        base_model=FROZEN_MODEL_ID, meta_agent_model=FROZEN_MODEL_ID,
+        base_url="https://example.test/v1", api_key=None, update_budget=1,
+        temperature=0.0, dry_run=True, prefix_only=True,
+    )
+
+
+def test_prefix_only_stops_before_the_suffix(tmp_path) -> None:
+    """Phase one produces the artifact a suffix pair borrows, and nothing else."""
+
+    _prefix_only_run(tmp_path, run_id="rep-1")
+
+    assert (tmp_path / "rep-1" / "prefix_only.json").is_file()
+    assert not (tmp_path / "rep-1" / "manifests" / "suffix.yaml").exists()
+    assert not (tmp_path / "rep-1" / "suffix").exists()
+
+
+def test_prefix_only_names_the_three_paths_a_borrower_needs(tmp_path) -> None:
+    """The record is what the two suffix arms are pointed at."""
+
+    _prefix_only_run(tmp_path, run_id="rep-1")
+
+    record = json.loads((tmp_path / "rep-1" / "prefix_only.json").read_text())
+    assert record["reason_code"] == "phase_one_of_a_borrowed_pair"
+    for key in ("policy", "hermes_home", "prefix_traces"):
+        assert record[key].startswith(str(tmp_path / "rep-1"))
+
+
+def test_prefix_only_and_borrowing_together_are_refused(tmp_path) -> None:
+    """A borrowing run has no prefix to stop after, so the combination is a mistake."""
+
+    reference = _frozen_trajectory(tmp_path)
+    sequence = tmp_path / "sequence.yaml"
+    sequence.write_text(yaml.safe_dump(_source()), encoding="utf-8")
+    for name in ("past", "config", "registry", "task.yaml"):
+        (tmp_path / name).write_text(name, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="no prefix to stop after"):
+        run_trajectory(
+            source_sequence=sequence,
+            run=AdaMemRunSpec(
+                run_id="arm", condition=AdaMemCondition.ADAMEM_FULL_TRAJECTORY, replicate=1,
+                state_directory="state", trace_directory="trace",
+                artifact_directory="artifacts", mem0_collection="collection",
+            ),
+            condition=AdaMemCondition.ADAMEM_FULL_TRAJECTORY, cutover_label="learn-a",
+            output_root=tmp_path, past_bin=tmp_path / "past", past_root=tmp_path,
+            config=tmp_path / "config", registry=tmp_path / "registry",
+            base_model=FROZEN_MODEL_ID, meta_agent_model=FROZEN_MODEL_ID,
+            base_url="https://example.test/v1", api_key=None, update_budget=1,
+            temperature=0.0, dry_run=True, prefix_only=True,
+            borrow_trajectory=reference,
+        )

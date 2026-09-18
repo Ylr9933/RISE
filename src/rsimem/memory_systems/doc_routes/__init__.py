@@ -29,7 +29,7 @@ from typing import Any, Mapping, Sequence
 
 from rsimem.memory.contracts import MemoryEvent, MemoryEventKind, MemoryKind, MemoryObserver
 
-from .store import RouteCard, RouteStore, classes_in, request_terms
+from .store import RouteCard, RouteStore, classes_in, request_terms, specificity_rank
 
 #: Search tools whose queries are worth remembering.  Named rather than sniffed: a query that
 #: found documents is evidence, and a query that found nothing is noise.
@@ -105,7 +105,9 @@ class DocRouteMemory:
             return ""
         lines = ["<memory>", "Where earlier requests like this one had to look:"]
         for card in cards:
-            classes = ", ".join(card.classes[:4])
+            # Three, and the specific ones: a class that ends in "(general)" collects whatever
+            # did not fit anywhere else, so naming it narrows nothing.
+            classes = ", ".join(specificity_rank(card.classes)[:3])
             lines.append(f"- for a request like {card.terms[0]!r}: search for {classes}")
             if card.queries:
                 lines.append(f"  (a search that surfaced them: {card.queries[0]!r})")
@@ -191,7 +193,7 @@ class DocRouteMemory:
             return None
         card = RouteCard(
             terms=request_terms(capture["request"]),
-            classes=tuple(capture["classes"]),
+            classes=specificity_rank(tuple(capture["classes"])),
             queries=tuple(capture["queries"]),
             outcome="passed" if reward == 1.0 else "failed",
             source_case=case_id,

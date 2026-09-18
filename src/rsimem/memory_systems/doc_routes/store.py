@@ -56,10 +56,48 @@ def classes_in(text: str) -> tuple[str, ...]:
     return tuple(seen)
 
 
-def request_terms(text: str) -> tuple[str, ...]:
-    """The words a card is keyed on.  Short and common ones carry no signal and are dropped."""
+#: A class ending like this is a grab-bag: it collects whatever did not fit anywhere else, so
+#: naming it tells the agent nothing about where to look.  Observed in the smoke run, where
+#: every card carried ``doc_credit_cards_credit_cards_(general)`` next to the specific class
+#: that actually answered the question.
+GENERAL_CLASS = re.compile(r"\(general\)$")
 
-    words = [word for word in WORD.findall((text or "").lower()) if len(word) > 2]
+
+def specificity_rank(classes: Sequence[str]) -> tuple[str, ...]:
+    """Specific classes first, catch-alls last, order otherwise preserved.
+
+    The store keeps everything a search returned -- that is evidence, and dropping it at capture
+    time would judge relevance with less information than the renderer has -- but the *injected*
+    block is short, so what it shows has to be the part that narrows a search.
+    """
+
+    specific = [name for name in classes if not GENERAL_CLASS.search(name)]
+    general = [name for name in classes if GENERAL_CLASS.search(name)]
+    return tuple([*specific, *general])
+
+
+#: Words that appear in nearly every request.  Matching on them pairs unrelated episodes, and
+#: the smoke run showed the cost directly: every card's label was the customer's first word,
+#: which was "looking" or "there" as often as it was anything about banking.
+STOPWORDS = frozenset({
+    "about", "and", "any", "are", "been", "but", "can", "could", "did", "does", "for", "from",
+    "get", "going", "had", "has", "have", "help", "her", "him", "his", "how", "into", "its",
+    "just", "like", "looking", "made", "make", "may", "me", "might", "much", "must", "need",
+    "not", "now", "one", "our", "out", "over", "please", "she", "should", "something", "that",
+    "the", "their", "them", "then", "there", "these", "they", "this", "those", "through", "too",
+    "very", "want", "was", "were", "what", "when", "where", "which", "while", "who", "why",
+    "will", "with", "would", "you", "your",
+})
+
+
+def request_terms(text: str) -> tuple[str, ...]:
+    """The words a card is keyed on: content words, deduplicated, in the order they appeared."""
+
+    words = [
+        word
+        for word in WORD.findall((text or "").lower())
+        if len(word) > 2 and word not in STOPWORDS
+    ]
     seen: dict[str, None] = {}
     for word in words:
         seen.setdefault(word, None)
@@ -186,6 +224,8 @@ __all__ = [
     "RouteCard",
     "RouteStore",
     "classes_in",
+    "specificity_rank",
     "document_class",
+    "STOPWORDS",
     "request_terms",
 ]

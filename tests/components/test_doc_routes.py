@@ -200,3 +200,36 @@ def test_the_contribution_wraps_the_turn_and_learns_from_the_record(tmp_path: Pa
     contribution.observe(Record())
     assert len(contribution.__class__.__mro__) >= 1
     assert (tmp_path / "routes.jsonl").is_file()
+
+
+def test_a_catch_all_class_is_kept_but_never_leads_the_injection() -> None:
+    """`doc_x_(general)` collects whatever did not fit; naming it narrows no search.
+
+    The smoke run on three banking tasks put `doc_credit_cards_credit_cards_(general)` on every
+    card, next to the specific class that actually answered the question.
+    """
+
+    from rsimem.memory_systems.doc_routes.store import specificity_rank
+
+    ranked = specificity_rank(
+        ("doc_credit_cards_credit_cards_(general)", "doc_credit_cards_gold_rewards_card")
+    )
+    assert ranked[0] == "doc_credit_cards_gold_rewards_card"
+    assert set(ranked) == {
+        "doc_credit_cards_credit_cards_(general)",
+        "doc_credit_cards_gold_rewards_card",
+    }
+
+
+def test_matching_is_keyed_on_content_words_only() -> None:
+    """Two requests share "the", "for" and "looking" without being about the same thing.
+
+    The smoke run made the cost visible: every card's label was the customer's first word, which
+    was "looking" or "there" as often as it was anything about banking.
+    """
+
+    assert request_terms("I'm looking for the best card, can you help me?") == (
+        "best",
+        "card",
+    )
+    assert request_terms("What about my gold rewards card?") == ("gold", "rewards", "card")
