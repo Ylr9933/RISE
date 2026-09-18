@@ -49,15 +49,38 @@ def _required_documents(tasks_path: Path) -> dict[str, tuple[str, ...]]:
     return {str(task["id"]): tuple(task.get("required_documents") or ()) for task in tasks}
 
 
+#: Where the port marks the documents it retrieved on the method's behalf.  Kept in step with
+#: ``hermes_tau2_toolset.PREFETCH_HEADER`` by a test rather than by memory.
+PREFETCH_HEADER = "<additionally retrieved>"
+
+
 def _retrieved(payload: dict) -> set[str]:
     """Every document id the episode shows the agent, from tool results and inlined prompts."""
 
-    found: set[str] = set()
+    return _split_retrieved(payload)[0] | _split_retrieved(payload)[1]
+
+
+def _split_retrieved(payload: dict) -> tuple[set[str], set[str]]:
+    """``(the agent found these itself, the method handed it these)``.
+
+    The distinction is the whole question for an arm that acts on retrieval: a method whose
+    prefetch contains none of the documents the task needed has not been ignored by the agent,
+    it has been wrong -- and those two failures call for opposite next steps.
+    """
+
+    own: set[str] = set()
+    handed: set[str] = set()
     for message in payload.get("messages") or ():
         content = message.get("content")
-        if isinstance(content, str):
-            found.update(DOC_ID.findall(content))
-    return found
+        if not isinstance(content, str):
+            continue
+        if PREFETCH_HEADER in content:
+            before, _, after = content.partition(PREFETCH_HEADER)
+            own.update(DOC_ID.findall(before))
+            handed.update(DOC_ID.findall(after))
+        else:
+            own.update(DOC_ID.findall(content))
+    return own, handed
 
 
 def _variant(results: Path) -> str | None:
@@ -120,6 +143,8 @@ def report(results: Path, required: dict[str, tuple[str, ...]], override: Path |
         print(f"    recall is {fixed:.2f} by construction for this variant, not measured")
 
     recalls: list[float] = []
+    handed_recalls: list[float] = []
+    own_only: list[float] = []
     measured_rewards: list[float] = []
     retrieval_bound: list[str] = []
     application_bound: list[str] = []
@@ -134,11 +159,16 @@ def report(results: Path, required: dict[str, tuple[str, ...]], override: Path |
         wanted = required.get(str(payload.get("task_id")), ())
         if not wanted:
             continue
+        own, handed = _split_retrieved(payload)
+        wanted_set = set(wanted)
         if fixed is not None:
             recall = fixed
         else:
-            recall = len(set(wanted) & _retrieved(payload)) / len(wanted)
+            recall = len(wanted_set & (own | handed)) / len(wanted)
         recalls.append(recall)
+        if handed:
+            handed_recalls.append(len(wanted_set & handed) / len(wanted))
+            own_only.append(len(wanted_set & own) / len(wanted))
         if row["reward"] != 1.0:
             (retrieval_bound if recall < 0.5 else application_bound).append(
                 f"{payload.get('task_id')}({recall:.2f})"
@@ -147,6 +177,13 @@ def report(results: Path, required: dict[str, tuple[str, ...]], override: Path |
     if recalls:
         print(f"    required-document recall: mean {statistics.mean(recalls):.2f} "
               f"over {len(recalls)} episode(s), min {min(recalls):.2f}")
+    if handed_recalls:
+        print(f"    of that, the method handed it: mean {statistics.mean(handed_recalls):.2f} "
+              f"over {len(handed_recalls)} episode(s) with a prefetch")
+        print(f"    the agent's own searches alone: mean {statistics.mean(own_only):.2f} "
+              f"on those same episodes  "
+              f"({len([v for v in own_only if v == 0.0])} of them would have found *none* "
+              f"of the required documents)")
     if measured_rewards:
         print(f"    reward: {sum(1 for r in measured_rewards if r == 1.0)}/{len(measured_rewards)}")
     print(f"    failures with low recall  (retrieval-bound):   {len(retrieval_bound)}"

@@ -229,3 +229,21 @@ def test_a_result_that_merely_mentions_an_error_is_not_a_failure() -> None:
 
     line = [one for one in canonical_events(episode) if one.startswith("tool.result")][0]
     assert "ok=true" in line
+
+
+def test_the_prefetch_marker_is_the_one_the_tool_port_writes() -> None:
+    """Two modules agree on this string; a rename in one would silently zero the analysis.
+
+    `knowledge_report.py` splits an episode's recall into "the agent found it" and "the method
+    handed it to him" by this marker, and a mismatch would read as "the memory prefetched
+    nothing" rather than as a broken analysis.
+    """
+
+    import re
+    from pathlib import Path
+
+    port = Path("src/rsimem/hosts/hermes/hermes_tau2_toolset.py").read_text(encoding="utf-8")
+    report = Path("experiments/tau2/knowledge_report.py").read_text(encoding="utf-8")
+    declared = re.search(r'PREFETCH_HEADER = "([^"]+)"', port)
+    assert declared is not None
+    assert f'PREFETCH_HEADER = "{declared.group(1)}"' in report
