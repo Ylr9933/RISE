@@ -365,11 +365,14 @@ def run_trajectory(
     feedback_channels: tuple[str, ...] | None = None,
     suffix_policy: str = "updated",
     borrow_trajectory: Path | None = None,
+    prefix_only: bool = False,
 ) -> AdaMemPolicyReceipt:
     """Execute prefix/update/suffix with a policy state transition at the cutover."""
 
     if suffix_policy not in {"updated", "root"}:
         raise ValueError("AdaMem suffix policy must be 'updated' or 'root'")
+    if prefix_only and borrow_trajectory is not None:
+        raise ValueError("a borrowing run produces no prefix to stop after")
     if update_budget != 1:
         raise ValueError("AdaMem baseline currently permits exactly one update")
     if not isinstance(base_model, str) or not base_model.strip():
@@ -690,6 +693,21 @@ def run_trajectory(
             })
     _write_json(run_root / "policy_receipt.json", receipt.payload())
 
+    if prefix_only:
+        # Phase one of a replicate: produce the prefix state, the traces and the update's
+        # outcome, then stop.  Two suffix arms borrow that one artifact, so each replicate
+        # holds its prefix fixed while the operator varies -- the prefix is still a single
+        # LLM sample, and replicating means sampling it again rather than reusing it.
+        _write_json(run_root / "prefix_only.json", {
+            "reason_code": "phase_one_of_a_borrowed_pair",
+            "outcome": receipt.outcome,
+            "candidate_policy_version": receipt.candidate_policy_version,
+            "policy": str(run_root / "policies" / "policy_active.json"),
+            "hermes_home": str(run_root / "hermes_home" / "prefix"),
+            "prefix_traces": str(prefix_root),
+        })
+        return receipt
+
     # A borrowed run seeds its suffix from the reference trajectory's prefix home, so the
     # durable state both arms inherit is one artifact rather than two independent samples.
     prefix_home = (
@@ -770,6 +788,15 @@ def main(argv: list[str] | None = None) -> int:
             "leaves the suffix policy as the only difference."
         ),
     )
+    parser.add_argument(
+        "--prefix-only",
+        action="store_true",
+        help=(
+            "Produce the prefix state, traces and policy, then stop before the suffix. "
+            "Phase one of a replicate: two suffix arms borrow this one artifact, so the "
+            "prefix is held fixed within a replicate and resampled between replicates."
+        ),
+    )
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--port-offset", type=int, default=1000)
     parser.add_argument("--dry-run", action="store_true")
@@ -792,6 +819,7 @@ def main(argv: list[str] | None = None) -> int:
         feedback_channels=_parse_feedback_channels(args.feedback_channels),
         suffix_policy=args.suffix_policy,
         borrow_trajectory=args.borrow_trajectory,
+        prefix_only=args.prefix_only,
     )
     receipt = run_trajectory(condition=condition, **common)
     print(json.dumps(receipt.payload(), ensure_ascii=True, sort_keys=True))
