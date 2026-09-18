@@ -37,6 +37,7 @@ packages = [
     "rsimem.memory",
     "rsimem.memory_systems",
     "rsimem.memory_systems.adamem",
+    "rsimem.memory_systems.doc_routes",
     "rsimem.memory_systems.hermes_native",
     "rsimem.memory_systems.memq",
     "rsimem.memory_systems.outcome_lessons",

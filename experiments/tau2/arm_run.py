@@ -145,6 +145,11 @@ def parse_tasks(spec: str, total: int) -> list[int]:
 def build_method(name: str, state_dir: Path, channels: str, arm_name: str = "arm"):
     """The one place an arm's method is chosen -- by the run layer, not by a slot.
 
+    ``doc-routes`` is the retrieval-targeted one: instead of prose about what to do, it keeps
+    which part of the corpus a kind of request needed, learned from the searches past episodes
+    ran.  It exists because on this benchmark every failure was retrieval-bound while a method
+    that wrote plausible procedure changed nothing.
+
     ``outcome-lessons`` is the method the L axis is about: it keeps a list of lessons and
     updates it from the episode outcomes, and ``--channels`` says what its updater is shown
     while doing so.  Declaring ``update_process_memory`` is the whole experiment: with it
@@ -158,6 +163,27 @@ def build_method(name: str, state_dir: Path, channels: str, arm_name: str = "arm
         from rsimem.hosts.hermes.hermes_tau2_host import memory_contribution
 
         return memory_contribution()
+    if name == "doc-routes":
+        from rsimem.evaluation.ledger import MemoryLedgerObserver
+        from rsimem.memory_systems.doc_routes import doc_route_contribution
+
+        def route_observer(case_id: str):
+            return MemoryLedgerObserver(
+                run_id=f"{arm_name}",
+                variant=arm_name,
+                trace_id=case_id,
+                episode_id=case_id,
+                session_id=case_id,
+                task_id=case_id,
+                stage="tau2",
+                execution_mode="arm",
+                output_path=state_dir / "ledger" / f"{case_id}.jsonl",
+            )
+
+        return doc_route_contribution(
+            state_dir=state_dir / "routes", observer_factory=route_observer
+        )
+
     if name == "outcome-lessons":
         from rsimem.evaluation.ledger import MemoryLedgerObserver
         from rsimem.memory_systems.outcome_lessons import outcome_lesson_contribution
