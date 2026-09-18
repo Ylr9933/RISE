@@ -2745,11 +2745,15 @@ def cmd_evolve(args: argparse.Namespace) -> None:
     shared_cold_episode_results: dict[int, dict] = {}  # episode index → graded result
     shared_cold_trace_paths: dict[int, Path] = {}      # episode index → .jsonl path
     # The shared cold pre-pass is explicitly no-persistence.  It runs before
-    # the paired variant loop, so scope native semantic policy here as well.
+    # the paired variant loop, so scope every semantic policy here as well --
+    # both the native one and the static one, which have the same requirement
+    # and are therefore the same bug when only one of them is scoped.
     _rsimem_saved_hermes_policy = sequence.hermes.rsimem_hermes_adamem_policy_source_path
+    _rsimem_saved_static_policy = sequence.hermes.rsimem_adamem_policy_source_path
 
     if persistence_backend is not None and any(ep.shared_cold_run for ep in sequence.episodes):
         sequence.hermes.rsimem_hermes_adamem_policy_source_path = ""
+        sequence.hermes.rsimem_adamem_policy_source_path = ""
         cold_base_dir = trace_root / "shared_cold"
         _reset_runtime_dir(cold_base_dir)
         print("\n=== Shared Cold Baseline Pre-pass ===")
@@ -2915,16 +2919,28 @@ def cmd_evolve(args: argparse.Namespace) -> None:
             shared_cold_trace_paths[_sc_index] = _sc_trace_path
     # ── end shared cold pre-pass ─────────────────────────────────────────────────
     sequence.hermes.rsimem_hermes_adamem_policy_source_path = _rsimem_saved_hermes_policy
+    sequence.hermes.rsimem_adamem_policy_source_path = _rsimem_saved_static_policy
 
     # RSIMem: a policy that edits semantic memory is meaningless in the
-    # ``without_persistence`` variant, and ``build_hermes_extra_body`` correctly
-    # refuses to build one ("Hermes-native AdaMem policy requires native semantic
-    # memory").  Both variants share this ``sequence`` object, so the paired
-    # control would abort before running.  Scope the policy to the variants that
-    # actually have a semantic store rather than weakening the validation.
+    # ``without_persistence`` variant, and both policy builders correctly refuse to
+    # build one there -- ``build_hermes_extra_body`` for the native policy and the
+    # static writeback configuration for ``rsimem_adamem_policy_source_path``.  Both
+    # variants share this ``sequence`` object, so the paired control would abort
+    # before running.  Scope every semantic policy to the variants that actually
+    # have a semantic store rather than weakening the validation.
+    #
+    # The native policy was scoped first and the static one was missed, which is why
+    # a run on the static path died in the suffix's without-persistence variant with
+    # "AdaMem policy requires enabled static semantic writeback" (see
+    # docs/agent_coordination.md R26).  Both are set from the same save points, so a
+    # future policy needs an entry in all three places: the save, the cold-pass
+    # clear, and here.
     for variant_label, persistence_enabled in variants:
         sequence.hermes.rsimem_hermes_adamem_policy_source_path = (
             _rsimem_saved_hermes_policy if persistence_enabled else ""
+        )
+        sequence.hermes.rsimem_adamem_policy_source_path = (
+            _rsimem_saved_static_policy if persistence_enabled else ""
         )
         variant_dir = trace_root / variant_label if len(variants) > 1 else trace_root
         variant_dir.mkdir(parents=True, exist_ok=True)

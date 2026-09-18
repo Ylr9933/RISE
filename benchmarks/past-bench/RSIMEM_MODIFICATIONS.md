@@ -131,3 +131,33 @@ rule (R2/R7): the rule is preserved and now applies to the calls that can actual
 retried: previously such an episode was reported usage-incomplete with the retry excluded
 from nothing, and now it reports a complete total over its successful calls. Rows produced
 before this date must not be aggregated together with rows produced after it.
+
+## 2026-09-18 — the static AdaMem policy is scoped to persistence-enabled variants too
+
+**File:** `src/past_bench/cli.py` (`cmd_evolve`; the save at the shared cold pre-pass, the
+clear inside it, and the per-variant scope before the paired variant loop)
+**Tests:** `tests/hosts/test_paired_protocol_policy_scoping.py` (three cases added)
+
+**What was wrong.** A semantic-memory policy is meaningless in the
+`without_persistence` variant, and both builders correctly refuse it there — the native one
+via `build_hermes_extra_body` ("Hermes-native AdaMem policy requires native semantic
+memory") and the static one via the same function ("AdaMem policy requires enabled static
+semantic writeback"). Both variants share one `sequence` object, so the paired control
+aborts unless the policy is scoped per variant.
+
+That scoping was added for the **native** policy only
+(`rsimem_hermes_adamem_policy_source_path`). The **static** policy
+(`rsimem_adamem_policy_source_path`) was left unscoped, so a run on the static path — which
+is what the AdaMem B2 condition uses — died in the suffix's `without_persistence` variant
+**after** the prefix had run and the update had already been paid for. Observed on
+2026-09-18: one family, `EP01_prior_case_recall`, prefix complete and the policy update
+activated, then `ValueError: AdaMem policy requires enabled static semantic writeback`.
+
+**What changed.** The static policy is now saved, cleared for the shared cold pre-pass, and
+scoped per variant exactly as the native one is. A comment records that a future policy
+needs all three touch points, and the source guard test asserts all three so a two-thirds
+fix fails in the suite rather than after a paid run.
+
+**Scope.** This decides which variants carry a policy; it does not weaken either
+validation, and it does not touch task definitions, answer keys, grading criteria,
+rewards, or the persistence-control semantics. The natively scoped behaviour is unchanged.
