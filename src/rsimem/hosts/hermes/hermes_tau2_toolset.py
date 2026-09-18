@@ -29,7 +29,7 @@ those are the parts that must match tau2's own semantics exactly (a wrong
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Mapping, Protocol, Sequence
 
 #: The toolset name hermes sees.  A custom toolset is created under this name so a run
@@ -278,6 +278,35 @@ def register_tau2_toolset(
     return tuple(names)
 
 
+def _record_augmentation(
+    executed: list[ExecutedCall] | None, tool: str, augmented: str
+) -> None:
+    """Make the episode's record hold what the agent actually read.
+
+    The trajectory is built from the *environment's* responses, so a result the port
+    augmented on its way to the model would leave the record describing a narrower context than
+    the model had -- and an analysis asking "did the documents arrive" would look in the one
+    place they are missing.  Replacing the last entry keeps the two identical, which is also
+    what tau2's replay assumes: it re-runs the model's calls against the environment and
+    compares the *database*, and a read-only search changes nothing there.
+    """
+
+    if not executed:
+        return
+    entry = executed[-1]
+    if entry.name != tool:
+        return
+    response = entry.response
+    try:
+        augmented_response = response.model_copy(update={"content": augmented})
+    except AttributeError:
+        try:
+            augmented_response = replace(response, content=augmented)
+        except TypeError:
+            return
+    executed[-1] = ExecutedCall(tool_call=entry.tool_call, response=augmented_response)
+
+
 def _forwarder(
     environment: _Environment,
     name: str,
@@ -349,6 +378,7 @@ def _forwarder(
             if extra:
                 state["searches"] += 1
                 result = f"{result}\n\n{extra}"
+                _record_augmentation(executed, name, result)
         return result
 
     call.__name__ = f"tau2_{name}"

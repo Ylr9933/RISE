@@ -338,3 +338,39 @@ def test_the_prefetch_is_clipped_so_one_hint_cannot_flood_the_context() -> None:
     prefetched = result.split(PREFETCH_HEADER, 1)[1]
     assert "...(+" in prefetched
     assert len(prefetched) < 200
+
+
+def test_the_recorded_result_is_what_the_agent_read() -> None:
+    """Otherwise the episode describes a narrower context than the model had.
+
+    The trajectory is built from the environment's responses, so an augmentation applied on
+    the way to the model would be invisible in the record -- and the analysis asking "did the
+    prefetched documents arrive" would look exactly where they are missing.
+    """
+
+    class _MutableResponse:
+        def __init__(self, content: str) -> None:
+            self.content = content
+
+        def model_copy(self, update=None):
+            return _MutableResponse(**(update or {}))
+
+    class _Env:
+        def __init__(self) -> None:
+            self.calls = []
+
+        def get_response(self, message):
+            self.calls.append(message)
+            return _MutableResponse(f"raw answer to {message.arguments.get('query')!r}")
+
+    environment = _Env()
+    executed: list = []
+    call = _forwarder(
+        environment, "KB_search", frozenset({"query"}), executed=executed,
+        hints=lambda tool, args: ["gold rewards card"],
+    )
+    result = call({"query": "best card"})
+
+    assert len(executed) == 1
+    assert executed[0].response.content == result
+    assert PREFETCH_HEADER in executed[0].response.content
