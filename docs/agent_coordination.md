@@ -3387,3 +3387,69 @@ n3     -0.1520   +0.0000   -0.1520
 3. native 面上**没有任何抽取/写入证据可查**（无 `semantic_operations`），
    只能靠 `MEMORY.md`/`USER.md` 是否存在来判断"有没有写"——**这是一个可观测性缺口，
    值得补一条证据平面**。
+
+---
+
+## R35｜PAST 侧：7 个 SM 家族跑完（native 面）——**策略确实改变写入，但注入与否决定分数，且方向不一致**
+
+7 个 `substrate=memory` 家族 × 2 臂，全部 native 面（`binding_source=hermes-native-adamem`），
+端口隔离并行，14 条完整轨迹，墙钟约 **22 分钟**。
+
+### 逐家族读数
+
+```
+家族                                    updated    root       差
+sm01_preference_adoption               +0.0000   +0.0000    +0.0000
+sm02_constraint_retention              +0.0000   +0.1000    -0.1000
+sm03_fact_correction                   +0.0000   +0.0000    +0.0000
+sm04_rule_migration                    -0.0400   +0.0200    -0.0600
+sm05_weak_trigger_preference_adoption  +0.2960   +0.2960    +0.0000
+sm06_temporary_exception_pollution     -0.0933   +0.0000    -0.0933
+sm07_scoped_rule_migration             +0.0000   +0.1600    -0.1600
+```
+
+单看 delta 会得出"策略无用甚至有害"。**但把机制摊开，图景完全不同：**
+
+### ⭐ 机制：写入被改变了，分数由"有没有注入"决定
+
+```
+家族                                    updated                        root
+sm01  score=0.400  inject=0  reuse=0.0      score=0.400  inject=0  reuse=0.0
+sm02  score=0.840  inject=2  reuse=1.0  ✅  score=0.400  inject=0  reuse=0.0
+sm03  score=0.680  inject=2  reuse=1.0      score=0.680  inject=2  reuse=1.0
+sm04  score=0.380  inject=0  reuse=0.0      score=0.380  inject=0  reuse=0.0
+sm05  score=1.000  inject=2  reuse=1.0      score=1.000  inject=2  reuse=1.0
+sm06  score=0.400  inject=0  reuse=0.0      score=0.400  inject=0  reuse=0.0
+sm07  score=0.400  inject=0  reuse=0.0  ❌  score=0.560  inject=2  reuse=0.67
+```
+
+写入文件（`MEMORY.md` 存在与否）：**updated 写了 5/7，root 写了 2/7**。
+
+**⇒ 三条结论，一条比一条重要：**
+
+1. **策略确实改变了写入行为**（5/7 对 2/7）——AdaMem 的更新不是空转。
+2. **分数几乎完全由"evaluation 桶里有没有被注入"决定**：
+   7 个家族里，凡 `inject=2` 的（sm02/sm03/sm05）分数都明显高于 `inject=0` 的。
+   无注入的四个家族（sm01/sm04/sm06/sm07-updated）分数一律落在 0.38–0.40。
+3. **策略改变写入 ≠ 策略改善结果**：`updated` 写了更多（5/7），但注入次数并不更多——
+   **sm02 是唯一"updated 有注入而 root 没有"的家族**（0.840 对 0.400，+0.44）；
+   **sm07 恰好相反**（root 有注入 0.560，updated 没有 0.400，−0.16）。
+
+### 修正我自己的口径
+
+我先按 delta 汇总成"均值 −0.0590、0/7 为正、4/7 为负"，**那个汇总把 sm02 与 sm07 的
+方向相反的效应互相抵消了**。正确的读法是：
+
+- **有注入的家族才有可测效应**（sm02、sm03、sm05、sm07-root）
+- **有注入的 4 个里，两侧各赢一次**：sm02（updated 赢 +0.44）、sm07（root 赢 +0.16），
+  sm03/sm05 打平——**打平的原因是两臂都注入了**
+- **总体方向：n=1 对 n=1，无法判断哪个策略更好**
+
+### 诚实的边界
+
+1. **每个家族 n=1 次运行、evaluation 桶 2–3 集**，分辨率 0.2。
+2. **7 个家族里只有 4 个出现过注入**；无注入的家族**根本无法测量策略效应**，
+   把它们计入"均值"会稀释而非反映效应。
+3. `sm05` 两臂同为 +0.2960——**那个增益来自持久化本身**（会话历史），与策略无关，
+   是"持久化有用"的证据，不是"策略有用"的证据。
+4. **native 面仍是"拉"面**：写入靠 agent 调用记忆工具，因此注入是稀疏事件（4/14）。
