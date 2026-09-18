@@ -245,6 +245,15 @@ def main() -> int:
              "measurement is train with the same --state-dir, then this.",
     )
     parser.add_argument(
+        "--retrieval-config",
+        default=os.environ.get("TAU2_RETRIEVAL_CONFIG") or None,
+        help="how a knowledge domain exposes its corpus (banking_knowledge).  Use tau2's own "
+             "variants; the offline ones are no_knowledge, full_kb, golden_retrieval, bm25, "
+             "bm25_grep, grep_only -- anything with embeddings or a shell needs keys or a "
+             "sandbox this campaign does not have.  'golden_retrieval' hands the task its "
+             "required documents and is the oracle ceiling; 'no_knowledge' is the floor",
+    )
+    parser.add_argument(
         "--max-steps",
         type=int,
         # tau2's own runner defaults to 100.  A lower cap is an apparatus-imposed failure:
@@ -287,7 +296,11 @@ def main() -> int:
 
         selection_digest = hashlib.sha256(selection_path.read_bytes()).hexdigest()
     adapter = Tau2BenchmarkAdapter(
-        root, args.domain, selection=selection, max_turns=args.max_steps
+        root,
+        args.domain,
+        selection=selection,
+        max_turns=args.max_steps,
+        retrieval_variant=args.retrieval_config,
     )
 
     # ``base`` is not a contract role; a run that wants it must say so through train.
@@ -383,6 +396,7 @@ def main() -> int:
                 else ({"task_ids": args.task_ids, "note": "explicit task list"} if args.task_ids else None)
             ),
             "max_steps": args.max_steps,
+            "retrieval_config": args.retrieval_config,
             "state_dir": str(state_dir),
         },
     )

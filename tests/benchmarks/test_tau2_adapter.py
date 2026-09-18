@@ -20,9 +20,10 @@ from rsimem.benchmarks.tau2.adapter import (
     Tau2AdapterError,
     Tau2BenchmarkAdapter,
     criterion_summary,
+    environment_kwargs,
     score_digest,
 )
-from rsimem.run_contract import AdapterStatus, BenchmarkSplit
+from rsimem.run_contract import AdapterStatus, BenchmarkSplit, BenchmarkTaskRequest
 
 DATA_ROOT = Path(__file__).resolve().parents[2] / "benchmarks" / "tau2-bench"
 pytestmark = pytest.mark.skipif(
@@ -292,3 +293,63 @@ def test_action_checks_use_their_own_field_name() -> None:
         )
     )
     assert summary == {"ACTION": "2/2"}
+
+
+# -- how a knowledge domain is handed its corpus ----------------------------------------
+
+
+def test_a_domain_without_a_corpus_gets_no_constructor_arguments() -> None:
+    """airline, retail and telecom build an environment from nothing; passing them a variant
+    would be a TypeError at best and a silent no-op at worst."""
+
+    assert environment_kwargs(retrieval_variant=None, task=object()) == {}
+    assert environment_kwargs(retrieval_variant="", task=None) == {}
+
+
+def test_the_variant_and_the_task_travel_together() -> None:
+    """``golden_retrieval`` inlines *that task's* required documents, so it needs both.
+
+    The variant is the independent variable of the knowledge-domain comparison; a run that
+    silently dropped it would execute every arm under tau2's default and write a results file
+    claiming otherwise.
+    """
+
+    task = object()
+    assert environment_kwargs(retrieval_variant="golden_retrieval", task=task) == {
+        "retrieval_variant": "golden_retrieval",
+        "task": task,
+    }
+
+
+def test_a_variant_asked_of_a_domain_that_cannot_express_it_is_refused(monkeypatch) -> None:
+    """The refusal has to name the variant, because nothing else would show it was dropped.
+
+    Driven through a fake tau2 registry so the check runs in the lean environment too: what is
+    being pinned is the adapter's decision, not tau2's constructor.
+    """
+
+    import sys
+    import types
+
+    adapter = _adapter("airline", retrieval_variant="no_knowledge")
+    request = adapter.enumerate_cases(BenchmarkSplit.TRAIN)[0]
+
+    def constructor(**_kwargs):
+        raise TypeError("get_environment() got an unexpected keyword argument 'retrieval_variant'")
+
+    tau2 = types.ModuleType("tau2")
+    registry_module = types.ModuleType("tau2.registry")
+    registry_module.registry = types.SimpleNamespace(
+        get_tasks_loader=lambda domain: (lambda _ignored: [types.SimpleNamespace(id="0")]),
+        get_env_constructor=lambda domain: constructor,
+    )
+    user_package = types.ModuleType("tau2.user")
+    user_module = types.ModuleType("tau2.user.user_simulator")
+    user_module.UserSimulator = object
+    monkeypatch.setitem(sys.modules, "tau2", tau2)
+    monkeypatch.setitem(sys.modules, "tau2.registry", registry_module)
+    monkeypatch.setitem(sys.modules, "tau2.user", user_package)
+    monkeypatch.setitem(sys.modules, "tau2.user.user_simulator", user_module)
+
+    with pytest.raises(Tau2AdapterError, match="takes no retrieval variant"):
+        adapter.materialize(request)

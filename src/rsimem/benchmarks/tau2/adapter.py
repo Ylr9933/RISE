@@ -87,11 +87,18 @@ class Tau2BenchmarkAdapter:
         max_turns: int = 100,
         tool_budget: int = 64,
         final_score_digest_provider: Callable[[BenchmarkTaskRequest], str] | None = None,
+        retrieval_variant: str | None = None,
     ) -> None:
         self.root = Path(benchmark_root).expanduser().resolve()
         self.domain = str(domain)
         if not self.domain.strip():
             raise Tau2AdapterError("tau2 adapter requires a domain")
+        #: How a knowledge domain exposes its corpus (``banking_knowledge`` only).  Part of the
+        #: *benchmark* rather than of a host or a method: tau2 ships the variants itself, along
+        #: with the one that hands a task's required documents over outright
+        #: (``golden_retrieval``), so the ladder from "no corpus" to "the corpus you needed" is
+        #: the benchmark's own and can be used as it stands.  ``None`` means tau2's default.
+        self.retrieval_variant = retrieval_variant or None
         self._domain_dir = self.root / "data" / "tau2" / "domains" / self.domain
         if not self._domain_dir.is_dir():
             raise Tau2AdapterError(
@@ -292,7 +299,21 @@ class Tau2BenchmarkAdapter:
         )
         if task is None:
             raise Tau2AdapterError(f"task {task_id!r} is not in domain {self.domain!r}")
-        environment = tau2_registry.get_env_constructor(self.domain)()
+        constructor = tau2_registry.get_env_constructor(self.domain)
+        kwargs = environment_kwargs(retrieval_variant=self.retrieval_variant, task=task)
+        try:
+            environment = constructor(**kwargs)
+        except TypeError as error:
+            if not kwargs:
+                raise
+            # A retrieval variant was asked for and this domain cannot express it.  Refusing
+            # loudly matters more than usual here: the variant is the independent variable of
+            # the knowledge-domain comparison, and silently dropping it would run every arm as
+            # tau2's default while the results file claimed otherwise.
+            raise Tau2AdapterError(
+                f"domain {self.domain!r} takes no retrieval variant, but "
+                f"{self.retrieval_variant!r} was requested ({error})"
+            ) from error
         return Tau2Case(
             request=request,
             environment=environment,
@@ -516,11 +537,29 @@ def criterion_summary(reward_info: Any) -> dict[str, str]:
     return summary
 
 
+def environment_kwargs(
+    *, retrieval_variant: str | None, task: Any = None
+) -> dict[str, Any]:
+    """The keyword arguments a domain's environment constructor needs, or none at all.
+
+    Kept as a function rather than inlined because the two domains differ in a way that has to
+    stay visible: airline, retail and telecom build an environment from nothing, while
+    ``banking_knowledge`` must be told *how its corpus is exposed* and, for the variant that
+    inlines them, *which task's documents* to inline.  Passing those to a domain that does not
+    accept them would be a silent no-op at best; the caller checks.
+    """
+
+    if not retrieval_variant:
+        return {}
+    return {"retrieval_variant": str(retrieval_variant), "task": task}
+
+
 __all__ = [
     "Tau2AdapterError",
     "Tau2BenchmarkAdapter",
     "Tau2Case",
     "criterion_summary",
+    "environment_kwargs",
     "load_selection",
     "score_digest",
 ]
