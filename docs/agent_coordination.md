@@ -3088,3 +3088,24 @@ iso_root     eval_near:  fact_extraction = none/no_durable_fact
 2. **n = 1 个 family、2 个 evaluation 集**；`eval_far` 从 0.40 到 1.00 是单次观测。
 3. 两臂 `pass_rate` 均为 0——引用时必须区分分数与通过率。
 4. `hermes_home/prefix/memories/` 为空是**正常的**，不是缺陷；R31 把它当成异常是误判。
+
+### 复现 banking 判定表的三条命令（写下来，避免手抄数字）
+
+```bash
+# 1. 分数（配对 + McNemar + 回归哨兵）
+.scratch/w10/.venv/bin/python experiments/tau2/compare_arms.py \
+    .scratch/pilots/bank_bm25.jsonl .scratch/pilots/bank_frozen_<arm>.jsonl
+
+# 2. 必需文档召回 + 失败是检索型还是应用型
+.scratch/w10/.venv/bin/python experiments/tau2/knowledge_report.py --results \
+    .scratch/pilots/bank_bm25.jsonl .scratch/pilots/bank_frozen_<arm>.jsonl
+
+# 3. 过程量：检索次数（compare_events）与"有没有按提示去检索"（route_following）
+.scratch/w10/.venv/bin/python experiments/tau2/compare_events.py \
+    .scratch/pilots/bank_bm25.jsonl .scratch/pilots/bank_frozen_<arm>.jsonl
+.scratch/w10/.venv/bin/python experiments/tau2/route_following.py \
+    --results .scratch/pilots/bank_frozen_<arm>.jsonl
+```
+
+四条读数（分数 / 召回 / 努力量 / 跟随度）互相独立，**任何一条单独为真都不构成结论**；
+四条的对照永远是**同一批 held-out 20 题上的 `bank_bm25.jsonl`**。
