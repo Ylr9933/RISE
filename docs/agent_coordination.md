@@ -2818,3 +2818,64 @@ SM01（5 集 × 2 变体）墙钟 ≈ 21 分钟。
 **若冻结阶段同样没有差异**，那么本 campaign 的结论就是一句很硬的话：
 **在一个上界 89%、现实档 56%、失败全部是信息型、且信息确实用得到的域上，
 一个从经验中学习的记忆系统，既不改善分数、也不改善检索命中——问题不在基准，在方法。**
+
+---
+
+## R30｜PAST 侧：方案 B 落地并跑通，读数干净但**前缀记忆不同源**是一个必须说清的混淆
+
+用户拍板方案 B（与数据集自身的规划保持一致：序列不动，只换治理 suffix 的策略）。
+`--suffix-policy {updated,root}` 已贯通 `run_trajectory` → `run_replicate_batch` →
+`run_replicate_attempt` → formal CLI，默认 `updated`（既有行为不变）。
+
+### 两臂读数（SM01，AdaMem B2，同一序列同一 cutover）
+
+```
+臂          eval_near(with)  eval_far(with)   eval_near(wo)  eval_far(wo)    delta
+updated          0.4000          0.8400          0.4000        0.4000      +0.2200
+root             0.4000          0.4000          0.4000        0.4000      +0.0000
+```
+
+**`root` 臂的 delta 精确为 0.0000**——而 `updated` 臂 +0.2200。两臂的自描述都正确：
+`root` 写 `binding_source=static-writeback-root-declared` / `reason_code=suffix_policy_declared_root`，
+并如实记下 `update_outcome=updated` 与候选版本号（**更新照跑，只是不治理 suffix**）；
+`updated` 写 `binding_source=adamem` 且带 artifact/binding 摘要。
+
+### ⭐ 机制差异（这才是这条读数的价值）
+
+两臂在 evaluation 桶的**记忆检索完全相同**，差别只在**注入**：
+
+```
+updated  eval_far:  query=2 retrieved=2  mutation=4  injected=1   → score 0.84
+root     eval_far:  query=2 retrieved=2  mutation=1  injected=0   → score 0.40
+```
+
+⇒ **不是"检索不到"，是"没有可注入的东西"**：`root` 臂在这一集只提交 1 次记忆变更，
+`updated` 臂提交 4 次并因此有一条记忆被注入 prompt。
+这与 R29 的结论一致——**AdaMem 的算子在 suffix 上确实改变了抽取行为**，
+而 `root` 臂把这个行为关掉后，差距归零。
+
+### ⚠️ 必须声明的混淆：两臂的前缀记忆**不是同一份**
+
+| 臂 | learn 集产出的 `USER.md` |
+| --- | --- |
+| `updated` | **250 字节** |
+| `root` | **232 字节** |
+
+**原因**：抽取是一次 LLM 调用（`StaticSemanticPolicy.ingest` 里的
+`completion_client.complete`），**同样的输入与同样的 root 策略也会产出不同的事实文本**。
+所以"两个独立 run 只差 suffix 策略"这个前提**只对配置成立，对前缀记忆不成立**。
+
+⇒ 本轮的 +0.22 **方向可信、量值不可引用**。要真正隔离算子，需要让两臂
+**消费同一份前缀记忆**（先跑一次 prefix 并冻结，再让两个 suffix 臂指向它），
+而这正是 `materialize_phase_manifest` 的 `initial_home_fixture_dir` 已经支持的形状。
+
+### 装置教训（我的操作失误）
+
+首次两臂并行用了**同一个 `--port-offset`**，`ServiceIdentityError: Service 'notes' port 10105
+is occupied` 让 `learn_b` 变成 `infra_blocked=True`，prefix 因此缺一条 usage 被验收正确拒绝。
+**教训**：并行臂必须给不同 `--port-offset`（本轮改为 1000 / 3000）。
+验收器在这里表现正确——它拒绝的是一个**真的**不完整的 phase，不是误报。
+
+### 成本
+
+单臂（5 集 × 2 变体）墙钟 **约 19 分钟**；两臂并行（不同端口）约 19 分钟。
