@@ -2570,3 +2570,28 @@ airline 的墙是能力墙（oracle 也修不动），banking 的差距是信息
 理由：banking 一集要 ~4 分钟（agent 平均 ~40 次 KB 检索），40 题 × 3 臂 ≈ 9 小时，
 而**更新预算本来就该是一个显式参数**，不该由"跑到哪算哪"决定。
 冻结时把 `describe_arm` 的产物摘要与 lesson store 一并归档，写进 provenance。
+
+### R36 附：训练早期（3 次更新 = 9 条 lesson）的产物长什么样
+
+L1 臂在 banking 上写出的头 9 条（**逐字，未挑选**）：
+
+> - When a customer asks for the best card for a specific purchase, search for active promotions
+>   and bonuses on each candidate card before comparing base reward rates.
+> - Check the current date early so you can filter out expired or not-yet-active promotional
+>   offers before recommending a card.
+> - Before recommending a card for a specific purchase, verify the merchant's category code and
+>   any exclusion lists to confirm the actual earning rate rather than assuming…
+> - **Confirm which tool actually queries the relevant table (e.g., cash-back disputes vs.
+>   general disputes) before concluding that no records exist.**
+> - When a customer-facing tool reports success but the backend lookup returns nothing, treat the
+>   discrepancy as a system issue and escalate rather than re-running the same…
+> - Before promising to apply a correction, verify the authorizing record exists in the system of
+>   record rather than trusting the customer's report of an in-app confirmation.
+
+**为什么这正是要看到的东西**：这些不是"知识"（政策事实），而是**到哪儿去找、先查哪张表、
+哪个工具查哪个表**——即 R28 里那条机制假设所说的"路由/程序"。而在 airline/retail，
+这类东西**benchmark 已经直接写进 system prompt 了**，所以记忆在那里没有活干。
+
+同时注意第 4 条："confirm which tool actually queries the relevant table (cash-back disputes
+vs. general disputes)" —— 这是**从失败里学到的工具选择**，不是从文档里抄的结论。
+口径红线（R35）因此仍然成立：lesson 里没有出现任何任务专属的事实或文档结论。
