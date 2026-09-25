@@ -1,0 +1,22 @@
+diff --git a/domains/coding/adapter.py b/domains/coding/adapter.py
+index 45de6db..17024c2 100644
+--- a/domains/coding/adapter.py
++++ b/domains/coding/adapter.py
+@@ -175,7 +175,16 @@ class CodingDomain(Domain):
+                "--jobs-dir", str(jobs)]
+         if ids is not None and set(ids) != set(self._tasks):
+             for t in ids:
+-                cmd += ["-i", f"terminal-bench/{t}"]
++                # RISE modification: upstream builds this filter as
++                # f"terminal-bench/{t}", hardcoding the dataset name as a prefix.
++                # Harbor matches the filter against `task_id.get_name()`, which is
++                # the bare task name, so the prefixed form matches nothing and the
++                # run dies with "No tasks matched the filter(s)
++                # ['terminal-bench/extract-elf', ...]. There are 89 tasks
++                # available in this dataset. Example task names:
++                # ['adaptive-rejection-sampler', ...]". The dataset is already
++                # chosen by `-d`; the filter names the task.
++                cmd += ["-i", t]
+         env = {**os.environ, "RRSI_CODING_ROOT": str(root / "domains" / "coding"),
+                "RRSI_CODING_VENV": str((HERE / ".venv").resolve()),
+                "MODEL": CFG.get("policy_model", "vertex_ai/gemini-3.5-flash")}

@@ -10,7 +10,10 @@ what is needed to reproduce our runs:
 tools/rrsi/
 ├── patches/
 │   ├── 0001-rise-provider-and-extract-json.patch      # transport + correctness fix
-│   └── 0002-rise-harbor-registry-and-policy-provider.patch
+│   ├── 0002-rise-harbor-registry-and-policy-provider.patch
+│   └── 0003-rise-per-task-filter.patch
+├── make_tb21_registry.py                              # regenerates the pin
+├── run.sh                                             # the working invocation
 ├── tb21_registry.json                                 # Terminal-Bench 2.1, pinned
 ├── test_extract_json.py                               # regression test for patch 0001
 └── SETUP.md
@@ -29,6 +32,7 @@ reproduce our file byte-for-byte:
 | --- | --- | --- | --- |
 | 0001 | `rrsi/llm.py` | `44099451d4fc21c123f2d0b89604d4948ff8d2a12f72b8509c7da23779eae910` | `2ec31e1a29801b654adc07edb91bb160346717b83245d7377ecc5cc12b21f61d` |
 | 0002 | `domains/coding/scripts/run_eval.sh` | `841b3a6d0039a65c9caef80193b457a8ce59fa75cd4a507202ad1e22ed3a633e` | `6e56d42104a3a64a0a5961e0be96e76d9a0a0983bad68a1e8783546e530120c3` |
+| 0003 | `domains/coding/adapter.py` | see patch (`45de6db` blob) | `609cb2002834b6d61616de236664ddb1863de00e8ebbbebbc3aaa155432a5080` |
 
 Provenance: `https://github.com/google-research/rrsi`. The patches were written
 against `e4d1a7a` and are **verified against `be50316`** (the upstream head at
@@ -162,6 +166,7 @@ git checkout e4d1a7a
 RISE=/path/to/this/repo
 git apply --verbose "$RISE/tools/rrsi/patches/0001-rise-provider-and-extract-json.patch"
 git apply --verbose "$RISE/tools/rrsi/patches/0002-rise-harbor-registry-and-policy-provider.patch"
+git apply --verbose "$RISE/tools/rrsi/patches/0003-rise-per-task-filter.patch"
 
 # verify patch 0001 -- 15 checks, all of which should pass
 python3 "$RISE/tools/rrsi/test_extract_json.py" /path/to/rrsi

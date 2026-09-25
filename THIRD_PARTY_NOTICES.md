@@ -24,13 +24,14 @@ only in this repository.
 
 ### Local modifications
 
-Two patches, both verified to apply cleanly to the pinned commit and to
+Three patches, all verified to apply cleanly to the pinned commit and to
 reproduce our files byte-for-byte.
 
 | Patch | File | Upstream SHA-256 | Patched SHA-256 |
 | --- | --- | --- | --- |
 | `0001-rise-provider-and-extract-json.patch` | `rrsi/llm.py` | `44099451d4fc21c123f2d0b89604d4948ff8d2a12f72b8509c7da23779eae910` | `2ec31e1a29801b654adc07edb91bb160346717b83245d7377ecc5cc12b21f61d` |
 | `0002-rise-harbor-registry-and-policy-provider.patch` | `domains/coding/scripts/run_eval.sh` | `841b3a6d0039a65c9caef80193b457a8ce59fa75cd4a507202ad1e22ed3a633e` | `6e56d42104a3a64a0a5961e0be96e76d9a0a0983bad68a1e8783546e530120c3` |
+| `0003-rise-per-task-filter.patch` | `domains/coding/adapter.py` | see patch (`45de6db` blob) | `609cb2002834b6d61616de236664ddb1863de00e8ebbbebbc3aaa155432a5080` |
 
 1. **Transport substitution (a disclosed deviation, not a reproduction).**
    Upstream reaches Claude Opus 4.8 through `AnthropicVertex`, which requires a
@@ -73,12 +74,22 @@ reproduce our files byte-for-byte.
 3. **`run_eval.sh`: the Vertex guard, the dataset name, and the registry.**
    The `VERTEXAI_PROJECT` guard (`${VERTEXAI_PROJECT:?...}`) aborted the run on
    any other provider; it now applies only when `VERTEXAI_PROJECT` is set. The
-   dataset default becomes `terminal-bench@2.1` because upstream's
-   `terminal-bench/terminal-bench-2-1` contains no `@`, so harbor treats the
-   whole string as a dataset name and never matches it. `--registry-path` is now
-   passed explicitly from `RISE_TB21_REGISTRY`.
+   dataset default becomes `terminal-bench@terminal-bench-2-1`. `--registry-path`
+   is now passed explicitly from `RISE_TB21_REGISTRY`, and `POLICY_LLM_KWARGS`
+   can extend the policy's LiteLLM kwargs. Note that this file's `DATASET`
+   *default* is not the effective value: `adapter.py` always passes
+   `CFG["dataset"]`, so the live setting is `domains/coding/rrsi.json`.
 
-No baseline, benchmark, search-loop or domain-adapter code is modified.
+4. **`adapter.py`: the per-task include filter.** Upstream builds it as
+   `f"terminal-bench/{t}"`, hardcoding the dataset name as a prefix. Harbor
+   matches a filter against `task_id.get_name()`, which is the bare task name, so
+   the prefixed form matches nothing and every smoke or held-out run died at
+   dataset resolution: *"No tasks matched the filter(s)
+   ['terminal-bench/extract-elf', ...]. There are 89 tasks available in this
+   dataset."* Full-set runs are unaffected, which is why only those paths broke.
+   The filter is now the bare task name.
+
+No baseline, benchmark or search-loop code is modified.
 
 The upstream work is provided under the Apache License 2.0; see
 `third_party/rrsi/LICENSE` for the full text.
