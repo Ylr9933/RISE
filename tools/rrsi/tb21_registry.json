@@ -1,7 +1,7 @@
 [
  {
   "name": "terminal-bench",
-  "version": "2.1",
+  "version": "terminal-bench-2-1",
   "description": "Terminal-Bench 2.1 (89 tasks), pinned to the TB2.1 fixes.",
   "tasks": [
    {

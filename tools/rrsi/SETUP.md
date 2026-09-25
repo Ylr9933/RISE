@@ -30,8 +30,94 @@ reproduce our file byte-for-byte:
 | 0001 | `rrsi/llm.py` | `44099451d4fc21c123f2d0b89604d4948ff8d2a12f72b8509c7da23779eae910` | `2ec31e1a29801b654adc07edb91bb160346717b83245d7377ecc5cc12b21f61d` |
 | 0002 | `domains/coding/scripts/run_eval.sh` | `841b3a6d0039a65c9caef80193b457a8ce59fa75cd4a507202ad1e22ed3a633e` | `6e56d42104a3a64a0a5961e0be96e76d9a0a0983bad68a1e8783546e530120c3` |
 
-Provenance: `https://github.com/google-research/rrsi` at commit `e4d1a7a`,
-Apache License 2.0, Copyright 2026 Google LLC. See `THIRD_PARTY_NOTICES.md`.
+Provenance: `https://github.com/google-research/rrsi`. The patches were written
+against `e4d1a7a` and are **verified against `be50316`** (the upstream head at
+the time of writing): only documentation changed between the two, and
+`rrsi/llm.py` still hashes to the value recorded above. Apache License 2.0,
+Copyright 2026 Google LLC. See `THIRD_PARTY_NOTICES.md`.
+
+## Environment adaptations (not patches)
+
+Four things have to be adjusted locally that are *not* code changes, and are
+kept here rather than in `patches/` because a patch should be a change to the
+subject's behaviour, not a change to how this host is set up.
+
+**Docker Hub must be reachable, and here it is not.** This is the one blocker
+that stops a run outright on a mainland-China host, and it is worth stating
+plainly because the failure looks like a harness problem rather than a network
+one. Every Terminal-Bench task runs in its own image (`alexgshaw/<task>:<date>`),
+which harbor pulls per probe. Without access, `smoke` fails with:
+
+```
+Docker compose command failed for environment extract-elf ... Return code: 1
+Image alexgshaw/extract-elf:20251031 Error failed to resolve reference
+"docker.io/alexgshaw/extract-elf:20251031": failed to do request: Head
+"https://registry-1.docker.io/v2/alexgshaw/extract-elf/manifests/20251031":
+dial tcp 108.160.169.186:443: i/o timeout
+```
+
+Note the shape: the dataset resolved, all 89 tasks were found, compose started,
+and only the **image fetch** failed. Nothing upstream of the pull is broken.
+
+Pulling *through* a mirror by rewriting the reference does not work either, and
+the reason is worth knowing before spending time on it. `docker pull
+hub.rat.dev/alexgshaw/extract-elf:20251031` reports success and stores the image
+under the **Docker Hub** name, not the mirror name, so `docker images` shows
+nothing matching `hub.rat.dev/...` and the retag step has nothing to act on. The
+blobs it needs still resolve to `registry-1.docker.io`.
+
+The supported fix is a registry mirror at the daemon level, which applies to
+every pull regardless of the platform harbor asks for:
+
+```bash
+sudo tee /etc/docker/daemon.json <<'JSON'
+{ "registry-mirrors": ["https://docker.1ms.run", "https://hub.rat.dev"] }
+JSON
+sudo systemctl restart docker
+```
+
+Mirrors verified reachable from this host (a `hello-world` pull each):
+`docker.1panel.live`, `hub.rat.dev`, `docker.1ms.run`, `docker.m.daocloud.io`.
+`dockerproxy.net` and `docker.xuanyuan.me` failed.
+
+**Restarting the daemon is not free.** On this host it interrupts long-running
+services — check `docker ps` and each container's restart policy first. It does
+not delete anything: containers keep their state and `unless-stopped` services
+come back on their own.
+
+**harbor >= 0.20, in this repo's own venv.** `domains/coding/README.md` asks for
+`harbor>=0.18`, but the vendored `harbor_terminus2` imports
+`harbor.llms.litellm_config`, which does not exist in 0.1.45. Install a current
+harbor into `domains/coding/.venv` as the instance README describes:
+
+```bash
+python3 -m venv domains/coding/.venv
+domains/coding/.venv/bin/pip install "harbor>=0.20" docker
+export RRSI_CODING_VENV="$PWD/domains/coding/.venv"
+export RRSI_CODING_PYTHON="$RRSI_CODING_VENV/bin/python"
+```
+
+`RRSI_CODING_PYTHON` is separate from `RRSI_CODING_VENV` and easy to miss: the
+former drives the compile and constructor checks in `adapter.smoke`
+(`adapter.py:57`), the latter is where `run_eval.sh` finds the `harbor`
+executable. Upstream defaults both to `domains/coding/.venv`.
+
+**The docker shim.** `domains/coding/bin/docker` wraps `sudo -E -n docker`, and
+`run_eval.sh` puts that directory first on `PATH`. `-n` means non-interactive, so
+on a host where `sudo` wants a password every Docker call fails. If the invoking
+user is already in the `docker` group the hop is unnecessary:
+
+```bash
+printf '#!/bin/sh\nexec /usr/bin/docker "$@"\n' > domains/coding/bin/docker
+chmod +x domains/coding/bin/docker
+```
+
+This is a local edit to a vendored file, so it does not travel with the patches.
+Check `docker info` works without `sudo` before changing it.
+
+**`domains/coding/rrsi.json` is a run configuration.** `policy_model` and
+`policy_label` name the frozen policy for this environment. Changing them is
+expected per run; they are not part of `patches/`.
 
 ## What the patches change
 
