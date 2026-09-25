@@ -1,0 +1,337 @@
+diff --git a/rrsi/llm.py b/rrsi/llm.py
+index eff7605..9e029e8 100644
+--- a/rrsi/llm.py
++++ b/rrsi/llm.py
+@@ -25,28 +25,50 @@
+ # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ # See the License for the specific language governing permissions and
+ # limitations under the License.
+-"""Claude client for the three search roles (proposer, analyst, critic).
++"""Client for the three search roles (proposer, analyst, critic).
+ 
+-Claude Opus 4.8 via AnthropicVertex, round-robin over the configured GCP
+-projects with retry-and-rotate on failure. `cache_prefix` sends a large stable
+-leading block (constitution + harness source) as its own ephemeral-cached
+-content block so repeated turns pay to read it once.
++## RISE modification (2026-09-25)
++
++Upstream talks to Claude Opus 4.8 through `AnthropicVertex`, which requires a
++GCP project. This checkout has no Vertex access, so the transport is swapped for
++any OpenAI-compatible endpoint and the *model* is configurable. Everything else
++-- the round-robin over endpoints with retry-and-rotate, `extract_json`, the
++`json_only` suffix, `MAX_TOKENS`, and the `cache_prefix` hint -- is unchanged.
++
++This is a **disclosed deviation from the paper**, not a reproduction of it:
++the paper's search roles are Claude Opus 4.8, and ours are not. Any result
++produced here must be reported with that caveat.
++
++Configuration (environment):
++    RISE_SEARCH_MODEL     model id, e.g. `gpt-6-luna`
++    RISE_SEARCH_BASE_URL  comma-separated OpenAI-compatible base URLs
++    RISE_SEARCH_API_KEY   comma-separated keys, paired with the URLs above
++
++`RRSI_VERTEX_PROJECTS` / `RRSI_SEARCH_MODEL` remain the fallbacks so an
++unmodified upstream run is not silently redirected.
+ """
+ 
+ from __future__ import annotations
+ 
+ import itertools
++import json
+ import os
+ import re
+ import threading
+ import time
+ 
+-MODEL = os.environ.get("RRSI_SEARCH_MODEL", "claude-opus-4-8")
+-_PROJECTS = [
+-    {"project_id": p.strip(), "region": os.environ.get("RRSI_VERTEX_REGION", "global")}
+-    for p in os.environ.get("RRSI_VERTEX_PROJECTS", "").split(",")
+-    if p.strip()
++MODEL = os.environ.get("RISE_SEARCH_MODEL") or os.environ.get(
++    "RRSI_SEARCH_MODEL", "claude-opus-4-8")
++
++#: Upstream round-robins over GCP projects; we keep the same mechanism over
++#: endpoints, which is what makes retry-and-rotate work when one is rate-limited.
++_ENDPOINTS = [
++    {"base_url": u.strip(),
++     "api_key": (os.environ.get("RISE_SEARCH_API_KEY", "").split(",") + [""])[i].strip()}
++    for i, u in enumerate(os.environ.get("RISE_SEARCH_BASE_URL", "").split(","))
++    if u.strip()
+ ]
++_PROJECTS = _ENDPOINTS  # backwards-compatible alias for `len(_PROJECTS)` below
+ MAX_TOKENS = 20_000
+ 
+ _clients: dict = {}
+@@ -57,68 +79,236 @@ _JSON_SUFFIX = ("\n\nOutput ONLY a single valid JSON object. No prose before or
+ 
+ 
+ def _client_for(idx: int):
+-    from anthropic import AnthropicVertex
+-    if not _PROJECTS:
+-        raise RuntimeError("set RRSI_VERTEX_PROJECTS to a comma-separated list of GCP "
+-                           "projects with Claude on Vertex AI enabled")
++    """An OpenAI-compatible client for endpoint `idx`.
++
++    RISE modification: was `AnthropicVertex(**_PROJECTS[idx])`. Kept lazy and
++    cached per endpoint so the round-robin in `generate` is unchanged.
++    """
++    from openai import OpenAI
++    if not _ENDPOINTS:
++        raise RuntimeError(
++            "set RISE_SEARCH_BASE_URL (and RISE_SEARCH_API_KEY) to one or more "
++            "comma-separated OpenAI-compatible endpoints, or RRSI_VERTEX_PROJECTS "
++            "on an unmodified upstream checkout")
+     with _clients_lock:
+         c = _clients.get(idx)
+         if c is None:
+-            c = AnthropicVertex(**_PROJECTS[idx])
++            ep = _ENDPOINTS[idx]
++            c = OpenAI(base_url=ep["base_url"], api_key=ep["api_key"] or "unset")
+             _clients[idx] = c
+         return c
+ 
+ 
++def _first_json_value(t: str) -> str | None:
++    """The first substantial, parseable JSON value in `t`, or None.
++
++    **Objects are tried before arrays**, and that ordering is the whole point.
++    A reply opening with prose that contains brackets --
++    `"Looking at step[1], I propose:"` -- has an array-looking token at position
++    17 and the real object at position 34. Upstream took `min(t.find("{"),
++    t.find("["))`, i.e. the earliest of the two, which selected `[1]` and
++    returned the two-character string `[1]`; the caller's `json.loads` then
++    succeeded on it and the parse error surfaced somewhere unrelated.
++
++    The cost of preferring objects is that `[{"a": 1}]` reduces to its inner
++    object. That is accepted deliberately: every search role is under a contract
++    to emit an object (`_JSON_SUFFIX`), no caller wants a bare array, and no
++    heuristic separates "prose bracket" from "intended array" without
++    reintroducing the defect above. Truncation is left to
++    `_close_brace_fallback`, which is string-aware.
++    """
++    dec = json.JSONDecoder()
++    for ch in ("{", "["):
++        i = t.find(ch)
++        while i != -1:
++            try:
++                _, end = dec.raw_decode(t[i:])
++                return t[i:i + end]
++            except ValueError:
++                i = t.find(ch, i + 1)
++    return None
++
++
++def _repair_truncated(t: str) -> str:
++    """Close a value the model was cut off inside.
++
++    String-aware, unlike upstream's `rfind("}")`. One scan tracks whether it is
++    inside a JSON string, the container stack, and `keep` -- the end of the last
++    point at which the structure was still well-formed, where a point after a
++    `:` is well-formed only if that value actually arrived. Everything past
++    `keep` is an unfinished key, an unfinished value, or trailing punctuation,
++    so it is dropped and the open containers are closed innermost-first.
++
++    The distinction that matters: a string is a *value* only when a `:` precedes
++    it. In `{"a": 1, "b":` the trailing `"b"` is a key with no value, and a
++    quote-aware-but-role-blind repair keeps it -- yielding `{"a": 1, "b"}`,
++    which the caller's `json.loads` then rejects for having a key with no value.
++    """
++    stack: list[str] = []
++    in_str = False
++    esc = False
++    str_start = -1
++    at_value = False   # a `:` was consumed and its value has not completed
++    keep = 0
++
++    for i, c in enumerate(t):
++        if in_str:
++            if esc:
++                esc = False
++            elif c == "\\":
++                esc = True
++            elif c == '"':
++                in_str = False
++                if at_value:
++                    keep = i + 1
++                    at_value = False
++            continue
++        if c == '"':
++            in_str, str_start = True, i
++        elif c == ":":
++            at_value = True
++        elif c in "{[":
++            stack.append(c)
++        elif c in "}]":
++            if stack:
++                stack.pop()
++            keep = i + 1
++            at_value = False
++        elif c == ",":
++            keep = i + 1
++            at_value = False
++        elif not c.isspace():
++            at_value = False  # a literal; `keep` advances once it is complete
++            nxt = t[i + 1] if i + 1 < len(t) else ""
++            if nxt == "" or nxt in ",}]" or nxt.isspace():
++                keep = i + 1
++
++    if in_str and str_start != -1 and not at_value:
++        keep = min(keep, str_start)
++    t = t[:keep].rstrip()
++    while t.endswith((",", ":")):
++        t = t[:-1].rstrip()
++    return t + "".join("}" if o == "{" else "]" for o in reversed(stack))
++
++
++def _close_brace_fallback(t: str) -> str:
++    """Best-effort repair for a genuinely truncated value."""
++    t = t.strip()
++    if t[:1] not in ("{", "["):
++        return t
++    if t.endswith("}" if t[0] == "{" else "]"):
++        return t
++    return _repair_truncated(t)
++
++
+ def extract_json(text: str) -> str:
++    """Pull the JSON object/array out of a model reply.
++
++    RISE modification (correctness fix, provider-independent).
++
++    Upstream picked the opener with
++    `min([i for i in (t.find("{"), t.find("[")) if i != -1])` -- the *earliest*
++    of `{` and `[`. A reply that opens with prose containing a bracket is
++    therefore cut from the bracket onward. Reproduced live with
++    `gpt-6-luna` on the real proposer prompt: the model prefixed its object with
++    `"Looking at step[1], I propose:"` and `extract_json` returned the two-byte
++    string `[1]`. Upstream then closed the value with `rfind("}")`, which is
++    also not string-aware and can cut a `diff` containing braces.
++
++    Both are silent failures: `generate` returns the fragment and the caller's
++    `json.loads` raises far away. This version searches for the first *parseable*
++    value instead, preferring objects, and keeps the upstream brace-closing as a
++    fallback for replies that are genuinely truncated.
++    """
+     t = text.strip()
+     m = re.search(r"```(?:json)?\s*(.*?)```", t, re.S)
+-    if m:
+-        t = m.group(1).strip()
+-    if not t.startswith("{") and not t.startswith("["):
+-        start = min([i for i in (t.find("{"), t.find("[")) if i != -1], default=-1)
+-        if start != -1:
+-            t = t[start:]
+-    if t and t[0] == "{" and not t.endswith("}"):
+-        end = t.rfind("}")
+-        if end != -1:
+-            t = t[:end + 1]
+-    if t and t[0] == "[" and not t.endswith("]"):
+-        end = t.rfind("]")
+-        if end != -1:
+-            t = t[:end + 1]
+-    return t
++    body = m.group(1).strip() if m else t
++    found = _first_json_value(body)
++    if found is not None:
++        return found
++    # Nothing parseable. The value starts at the *earliest* opener, which is
++    # where upstream started too: a reply cut off mid-object has no parseable
++    # prefix, and taking the earliest opener is the only way to recover the
++    # fields it did emit. (`_first_json_value` prefers objects over arrays,
++    # which is right for a complete value but would skip past a truncated one
++    # that merely has an array-looking token before it.)
++    start = min([i for i in (body.find("{"), body.find("[")) if i != -1], default=-1)
++    body = body[start:] if start != -1 else body
++    return _close_brace_fallback(body.strip())
+ 
+ 
+ def generate(prompt: str, system: str | None = None, max_retries: int = 6,
+              json_only: bool = False, model: str | None = None,
+              max_tokens: int = MAX_TOKENS, cache_prefix: str | None = None) -> str:
++    """One completion from a search role.
++
++    RISE modification: the call surface is OpenAI-compatible. Two behaviour
++    changes follow from that and are worth knowing when reading a trace:
++
++    * `system` becomes a `{"role": "system"}` message rather than the Anthropic
++      top-level parameter.
++    * `cache_prefix` is passed as an Anthropic-style content block only when the
++      endpoint is Anthropic; on OpenAI-compatible endpoints it is prepended to
++      the prompt as plain text. The stable-prefix *intent* is preserved (the
++      block is byte-identical across turns), but the caching mechanism is the
++      provider's, not `cache_control`.
++    """
+     mdl = model or MODEL
+     sys_prompt = (system or "") + (_JSON_SUFFIX if json_only else "")
+-    content = ([{"type": "text", "text": cache_prefix,
+-                 "cache_control": {"type": "ephemeral"}},
+-                {"type": "text", "text": prompt}] if cache_prefix else prompt)
+-    n = len(_PROJECTS)
++    messages: list[dict] = []
++    if sys_prompt:
++        messages.append({"role": "system", "content": sys_prompt})
++    if cache_prefix and _is_anthropic():
++        messages.append({"role": "user", "content": [
++            {"type": "text", "text": cache_prefix,
++             "cache_control": {"type": "ephemeral"}},
++            {"type": "text", "text": prompt}]})
++    else:
++        messages.append({"role": "user",
++                         "content": f"{cache_prefix}\n\n{prompt}" if cache_prefix
++                         else prompt})
++
++    n = len(_ENDPOINTS)
++    if n == 0:
++        raise RuntimeError(
++            "no search endpoint configured: set RISE_SEARCH_BASE_URL")
+     start = next(_rr)
+     last_err: Exception | None = None
+     for attempt in range(max_retries):
+         idx = (start + attempt) % n
+         try:
+             client = _client_for(idx)
+-            kwargs = {"model": mdl, "max_tokens": max_tokens,
+-                      "messages": [{"role": "user", "content": content}]}
+-            if sys_prompt:
+-                kwargs["system"] = sys_prompt
+-            resp = client.messages.create(**kwargs)
+-            text = "".join(b.text for b in resp.content
+-                           if getattr(b, "type", "") == "text")
+-            if text:
+-                return extract_json(text) if json_only else text
+-            last_err = RuntimeError("empty response")
+-        except Exception as e:  # noqa: BLE001 - rotate to the other project
++            resp = client.chat.completions.create(
++                model=mdl, max_tokens=max_tokens, messages=messages)
++            text = resp.choices[0].message.content or ""
++            if not text:
++                last_err = RuntimeError("empty response")
++                time.sleep(min(2 ** attempt, 30))
++                continue
++            if json_only:
++                cleaned = extract_json(text)
++                try:
++                    json.loads(cleaned)
++                except ValueError as e:
++                    # A truncated or unrepaired reply must not reach the caller:
++                    # upstream returned the fragment and the caller's json.loads
++                    # raised far from here, which is how this stayed hidden.
++                    last_err = RuntimeError(
++                        f"unparseable JSON after extract_json: {e}; "
++                        f"raw={text[:200]!r}")
++                    time.sleep(min(2 ** attempt, 30))
++                    continue
++                return cleaned
++            return text
++        except Exception as e:  # noqa: BLE001 - rotate to the other endpoint
+             last_err = e
+             time.sleep(min(2 ** attempt, 30))
+     raise RuntimeError(f"generate failed after {max_retries} tries: {last_err}")
+ 
+ 
++def _is_anthropic() -> bool:
++    return any("anthropic" in (e["base_url"] or "").lower() for e in _ENDPOINTS)
++
++
+ if __name__ == "__main__":
+     print(generate("Reply with exactly: OK", max_tokens=16))

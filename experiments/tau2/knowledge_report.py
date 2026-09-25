@@ -37,7 +37,14 @@ from pathlib import Path
 
 sys.path.insert(0, "src")
 
-DOC_ID = re.compile(r"doc_[a-z0-9_]+")
+DOC_ID = re.compile(r"doc_[a-z0-9_()]+")
+ORDINAL = re.compile(r"_\d{3}$")
+
+
+def document_class(document_id: str) -> str:
+    """The class half of an id: the part that can transfer between tasks."""
+
+    return ORDINAL.sub("", str(document_id))
 
 #: Recalls that are not measurements.  Printed as such, because a table that silently showed
 #: 0.00 for the leg whose whole point is that it never sees a document would read as a finding.
@@ -144,6 +151,7 @@ def report(results: Path, required: dict[str, tuple[str, ...]], override: Path |
 
     recalls: list[float] = []
     handed_recalls: list[float] = []
+    class_hits: list[float] = []
     own_only: list[float] = []
     measured_rewards: list[float] = []
     retrieval_bound: list[str] = []
@@ -169,6 +177,14 @@ def report(results: Path, required: dict[str, tuple[str, ...]], override: Path |
         if handed:
             handed_recalls.append(len(wanted_set & handed) / len(wanted))
             own_only.append(len(wanted_set & own) / len(wanted))
+            # Right class, wrong document, or the wrong part of the corpus entirely?  A
+            # prefetch that reaches the right class and misses the ordinal is a ranking
+            # problem; one that reaches no required class at all never aimed at the answer.
+            wanted_classes = {document_class(doc) for doc in wanted_set}
+            handed_classes = {document_class(doc) for doc in handed}
+            class_hits.append(
+                len(wanted_classes & handed_classes) / len(wanted_classes) if wanted_classes else 0.0
+            )
         if row["reward"] != 1.0:
             (retrieval_bound if recall < 0.5 else application_bound).append(
                 f"{payload.get('task_id')}({recall:.2f})"
@@ -180,6 +196,11 @@ def report(results: Path, required: dict[str, tuple[str, ...]], override: Path |
     if handed_recalls:
         print(f"    of that, the method handed it: mean {statistics.mean(handed_recalls):.2f} "
               f"over {len(handed_recalls)} episode(s) with a prefetch")
+        if class_hits:
+            print(f"    required document *classes* the prefetch reached: "
+                  f"mean {statistics.mean(class_hits):.2f}"
+                  + ("   <- it never aimed at the right part of the corpus"
+                     if statistics.mean(class_hits) == 0 else ""))
         print(f"    the agent's own searches alone: mean {statistics.mean(own_only):.2f} "
               f"on those same episodes  "
               f"({len([v for v in own_only if v == 0.0])} of them would have found *none* "

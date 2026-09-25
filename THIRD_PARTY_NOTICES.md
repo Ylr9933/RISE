@@ -1,5 +1,88 @@
 # Third-Party Notices
 
+## RRSI: Regularized Recursive Self-Improvement of Agent Harnesses
+
+RRSI is the **subject system under study** -- the harness-evolution method whose
+gains RISE decomposes. It is *not* a dependency of the measurement layer:
+`src/rise/` reads only RRSI's output artifacts and must never import it (see
+`docs/rise_architecture.md`, rule R2, enforced by
+`tests/quality/test_rise_boundaries.py`).
+
+Because that coupling is files-and-nothing-else, **RRSI is not vendored**. This
+repository holds only the patches that make it runnable here, plus the dataset
+pin and setup instructions, in `tools/rrsi/` (68 KB rather than a second copy of
+the tree). See `tools/rrsi/SETUP.md`.
+
+- Repository: `https://github.com/google-research/rrsi`
+- Commit: `e4d1a7a` (`Update paper link and modify update entries`)
+- License: Apache License 2.0
+- Copyright: Copyright 2026 Google LLC
+
+Provenance and the local modifications are recorded here because upstream cannot
+run in our environment, so every trace we produce depends on patches that live
+only in this repository.
+
+### Local modifications
+
+Two patches, both verified to apply cleanly to the pinned commit and to
+reproduce our files byte-for-byte.
+
+| Patch | File | Upstream SHA-256 | Patched SHA-256 |
+| --- | --- | --- | --- |
+| `0001-rise-provider-and-extract-json.patch` | `rrsi/llm.py` | `44099451d4fc21c123f2d0b89604d4948ff8d2a12f72b8509c7da23779eae910` | `2ec31e1a29801b654adc07edb91bb160346717b83245d7377ecc5cc12b21f61d` |
+| `0002-rise-harbor-registry-and-policy-provider.patch` | `domains/coding/scripts/run_eval.sh` | `841b3a6d0039a65c9caef80193b457a8ce59fa75cd4a507202ad1e22ed3a633e` | `6e56d42104a3a64a0a5961e0be96e76d9a0a0983bad68a1e8783546e530120c3` |
+
+1. **Transport substitution (a disclosed deviation, not a reproduction).**
+   Upstream reaches Claude Opus 4.8 through `AnthropicVertex`, which requires a
+   GCP project; this checkout has none. The transport is replaced with any
+   OpenAI-compatible endpoint, configured through `RISE_SEARCH_MODEL`,
+   `RISE_SEARCH_BASE_URL` and `RISE_SEARCH_API_KEY` (the `RRSI_*` variables
+   remain as fallbacks so an unmodified upstream run is not silently
+   redirected). Round-robin across endpoints, retry-and-rotate, `json_only`,
+   `extract_json` and `MAX_TOKENS` are otherwise unchanged. Two consequences
+   are carried into every result produced with these patches: the search roles
+   are **not** the paper's model, and `cache_prefix` is delivered as a stable
+   plain text prefix rather than an Anthropic `cache_control` block.
+
+2. **`extract_json` correctness fix (upstream defect, provider-independent).**
+   Two bugs, both of which failed *silently* -- `generate` returned a fragment
+   and the caller's `json.loads` raised far from the cause:
+   - The start of the value was chosen with
+     `min(t.find("{"), t.find("["))`, i.e. whichever opener came *first*. A
+     reply whose prose contains a bracket was therefore cut from the bracket
+     onward. Reproduced live: a model prefixed its object with
+     `"Looking at step[1], I propose:"` and `extract_json` returned the
+     two-character string `[1]` -- which `json.loads` accepts, so the bad value
+     propagated silently.
+   - Truncated values were closed with `rfind("}")` / `rfind("]")`, which is
+     not string-aware and gives up when no closer exists yet.
+
+   The fix selects the first *parseable* value with
+   `json.JSONDecoder().raw_decode` (objects preferred over arrays), repairs
+   truncation with a string-aware scan, and -- the actual root-cause fix --
+   makes `generate` validate that a `json_only` reply parses, retrying when it
+   does not.
+
+   Regression test: `tools/rrsi/test_extract_json.py` (15 checks; run it with the
+   RRSI checkout as its argument).
+   Documented trade-off: a top-level array reduces to its inner object, because
+   no heuristic separates a prose bracket from an intended array without
+   reintroducing the first defect, and every search role is contractually
+   required to emit an object.
+
+3. **`run_eval.sh`: the Vertex guard, the dataset name, and the registry.**
+   The `VERTEXAI_PROJECT` guard (`${VERTEXAI_PROJECT:?...}`) aborted the run on
+   any other provider; it now applies only when `VERTEXAI_PROJECT` is set. The
+   dataset default becomes `terminal-bench@2.1` because upstream's
+   `terminal-bench/terminal-bench-2-1` contains no `@`, so harbor treats the
+   whole string as a dataset name and never matches it. `--registry-path` is now
+   passed explicitly from `RISE_TB21_REGISTRY`.
+
+No baseline, benchmark, search-loop or domain-adapter code is modified.
+
+The upstream work is provided under the Apache License 2.0; see
+`third_party/rrsi/LICENSE` for the full text.
+
 ## MemBase Mem0 prompt design
 
 RSIMem's local Mem0-flat prompt artifacts are rewritten from the design of
