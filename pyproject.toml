@@ -65,3 +65,13 @@ packages = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# The retired memory-experiment tests live under tests/legacy and carry the
+# `legacy` marker via tests/legacy/conftest.py. They are deselected by default so
+# a bare `pytest` reports only the suite that belongs to the current direction;
+# `pytest -m legacy` runs the archive. Markers are declared here so an
+# unregistered-marker warning cannot be mistaken for a real problem.
+addopts = "-m 'not legacy'"
+markers = [
+    # One element, so it stays on one line: TOML does not join adjacent lines.
+    "legacy: tests for the retired memory self-improvement line (src/rsimem), kept as evidence and excluded from the default run",
+]
