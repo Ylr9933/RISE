@@ -240,3 +240,7 @@ _mempro_extract/
 *txt_extract/
 .scratch/
 benchmarks/tau2-bench/data/
+
+# HarnessGrad was moved out of this repository to a sibling checkout.
+# It is the execution platform; RISE is the measurement layer and reads
+# only its artifacts. See docs/ for the contract between them.
