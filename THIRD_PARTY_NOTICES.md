@@ -24,14 +24,15 @@ only in this repository.
 
 ### Local modifications
 
-Three patches, all verified to apply cleanly to the pinned commit and to
-reproduce our files byte-for-byte.
+Four patches, all verified to apply cleanly to the pinned commit, in sequence,
+and to reproduce our files byte-for-byte.
 
 | Patch | File | Upstream SHA-256 | Patched SHA-256 |
 | --- | --- | --- | --- |
 | `0001-rise-provider-and-extract-json.patch` | `rrsi/llm.py` | `44099451d4fc21c123f2d0b89604d4948ff8d2a12f72b8509c7da23779eae910` | `2ec31e1a29801b654adc07edb91bb160346717b83245d7377ecc5cc12b21f61d` |
 | `0002-rise-harbor-registry-and-policy-provider.patch` | `domains/coding/scripts/run_eval.sh` | `841b3a6d0039a65c9caef80193b457a8ce59fa75cd4a507202ad1e22ed3a633e` | `6e56d42104a3a64a0a5961e0be96e76d9a0a0983bad68a1e8783546e530120c3` |
-| `0003-rise-per-task-filter.patch` | `domains/coding/adapter.py` | see patch (`45de6db` blob) | `609cb2002834b6d61616de236664ddb1863de00e8ebbbebbc3aaa155432a5080` |
+| `0003-rise-per-task-filter.patch` | `domains/coding/adapter.py` | see patch (`45de6db` blob) | intermediate: apply 0003+0004 |
+| `0004-rise-explicit-task-filter.patch` | `domains/coding/adapter.py` | see patch (`17024c2` blob) | `4ceba7f6d6078af76adc7abad0162ed7e7ce9ec1ed07afaaf9a7c96e5470afb7` |
 
 1. **Transport substitution (a disclosed deviation, not a reproduction).**
    Upstream reaches Claude Opus 4.8 through `AnthropicVertex`, which requires a
@@ -88,6 +89,16 @@ reproduce our files byte-for-byte.
    ['terminal-bench/extract-elf', ...]. There are 89 tasks available in this
    dataset."* Full-set runs are unaffected, which is why only those paths broke.
    The filter is now the bare task name.
+
+5. **`adapter.py`: the filter is passed even for a full task set.** Upstream
+   guarded it with `set(ids) != set(self._tasks)`, so that a full run would not
+   emit 89 separate flags. But `evolve_ids()` returns exactly `self._tasks`, so
+   that condition is **always false** on the common path -- `baseline`, and every
+   full evolve split -- and harbor received no filter at all. It therefore loaded
+   the *whole registry dataset* regardless of what `tb21_tasks.txt` said, which
+   shows up in the job config as `task_names: None`. Scoping the task list to ten
+   entries changed nothing and the baseline ran all 89. The condition is now
+   `ids is not None`, so a named task set is always named to harbor.
 
 No baseline, benchmark or search-loop code is modified.
 
