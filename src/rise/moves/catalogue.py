@@ -48,6 +48,23 @@ from rise.moves.dictionary import Dictionary, Move
 #: own search, which is the one thing the dictionary must not be able to absorb.
 LEAD_KINDS = ("harness_edit", "search_rule")
 
+#: Moves that are in the dictionary because the sources describe them, but that
+#: the platform's base harness does not implement yet. Kept as an explicit list
+#: rather than deleted, because the distinction matters for reading a result:
+#:
+#: * a mechanism **implemented but absent from the dictionary** manufactures the
+#:   unexplainable residual the decomposition is looking for;
+#: * a mechanism **in the dictionary but not implemented** measures as no effect,
+#:   which reads as "this published mechanism does not help" -- a finding about
+#:   the literature produced by a gap in the wiring.
+#:
+#: So the two lists are kept in step by test, and this one names what is still
+#: owed. See ``docs/harness_mechanism_requirements.md``.
+NOT_YET_IMPLEMENTED: tuple[str, ...] = (
+    "oldest_turn_eviction",
+    "proactive_summarization_trigger",
+)
+
 #: Leads that look like real mechanisms but whose citation has not been checked
 #: against a pinned source here. Recorded rather than guessed at: promoting one
 #: of these to a :class:`Move` requires opening the source, and the next revision
@@ -100,7 +117,7 @@ MOVES: tuple[Move, ...] = (
         provenance="pinned-code",
     ),
     Move(
-        name="conversation_summarization",
+        name="history_summary",
         coarse="context_mgmt",
         description=(
             "Replace a span of prior turns with a model-written summary, retaining "
@@ -125,7 +142,7 @@ MOVES: tuple[Move, ...] = (
     ),
     # ---------------------------------------------------- output_plumbing ---
     Move(
-        name="terminal_output_truncation",
+        name="output_truncation",
         coarse="output_plumbing",
         description=(
             "Truncate each tool result to a byte cap before it enters the "
@@ -341,6 +358,16 @@ MOVES: tuple[Move, ...] = (
         provenance="pinned-text",
     ),
 )
+
+
+def implemented_names() -> tuple[str, ...]:
+    """Dictionary entries the platform's base harness actually provides.
+
+    The roll-up below reports both partitions, because a reader comparing a
+    measured response matrix against the dictionary needs to know which rows could
+    have been measured at all.
+    """
+    return tuple(m.name for m in MOVES if m.name not in NOT_YET_IMPLEMENTED)
 
 
 def revision_1() -> Dictionary:

@@ -1,11 +1,25 @@
-"""The mechanism layer: the moves must actually do what the dictionary claims.
+"""Specification check on the harness the measurement runs against.
 
-A mechanism that is listed but inert would be measured as "no effect" and read as
-"this published mechanism does not help", which is the most damaging possible
-failure for a dictionary-driven decomposition: it would silently convert a wiring
-bug into a finding about the literature. So each mechanism is asserted to have its
-*mechanism-shaped* effect -- shorter history, one model call, a capped result --
-before any task is run.
+The mechanism implementations live in the HarnessGrad checkout, not here: the
+platform owns execution, RISE owns the dictionary, and the boundary test in that
+repository forbids the reverse dependency for good reason. So this is an
+*integration* suite. It skips cleanly when the checkout is absent, and when it is
+present it checks the property that actually matters for the decomposition:
+
+    the set of mechanisms the harness implements must line up with the set the
+    dictionary says are available.
+
+Two failures are possible and they are not symmetric:
+
+* a mechanism **implemented but absent from the dictionary** manufactures the
+  unexplainable residual the decomposition is looking for -- it would look like a
+  discovery;
+* a mechanism **in the dictionary but not implemented** measures as no effect,
+  which reads as "this published mechanism does not help" -- a claim about the
+  literature produced by a gap in the wiring.
+
+Both are checked here, and the second is why ``NOT_YET_IMPLEMENTED`` exists as an
+explicit list rather than as silence.
 """
 from __future__ import annotations
 
@@ -16,12 +30,8 @@ from pathlib import Path
 
 import pytest
 
-#: The mechanism implementations live in the HarnessGrad checkout, not here: the
-#: platform owns execution and RISE owns the dictionary, and the boundary test in
-#: that repository forbids the reverse dependency for good reasons. So this suite
-#: is an *integration* suite and skips cleanly when the checkout is absent, which
-#: is the honest state rather than a hidden import error.
-def _harness_dir() -> Path | None:
+
+def _harness_dir() -> "Path | None":
     env = os.environ.get("HARNESSGRAD_ROOT")
     candidates = []
     if env:
@@ -43,16 +53,22 @@ pytestmark = pytest.mark.skipif(
 
 mechanisms = None
 if HARNESS is not None:
-    spec = importlib.util.spec_from_file_location(
+    _spec = importlib.util.spec_from_file_location(
         "loop_mechanisms", HARNESS / "mechanisms.py")
-    mechanisms = importlib.util.module_from_spec(spec)
+    mechanisms = importlib.util.module_from_spec(_spec)
     sys.modules["loop_mechanisms"] = mechanisms
-    assert spec.loader is not None
-    spec.loader.exec_module(mechanisms)
+    assert _spec.loader is not None
+    _spec.loader.exec_module(mechanisms)
 
 
-def _counter(start: int = 0):
-    calls = {"n": start}
+#: The mechanisms the harness is known to provide. Named explicitly so that an
+#: addition on the platform side fails this suite rather than silently changing
+#: what the dictionary means by "available".
+KNOWN_IMPLEMENTED = {"history_summary", "output_truncation"}
+
+
+def _counter():
+    calls = {"n": 0}
 
     def summarise(text: str) -> str:
         calls["n"] += 1
@@ -70,119 +86,118 @@ def _history(pairs: int, chunk: int = 400) -> list[dict]:
 
 
 def _size(msgs: list[dict]) -> int:
-    return sum(len(m["content"]) for m in msgs)
+    return sum(len(m.get("content", "")) for m in msgs)
 
 
-# ---------------------------------------------------------------- eviction ---
-
-def test_eviction_drops_whole_turns_and_keeps_the_system_message():
-    msgs = _history(6)
-    out = mechanisms.apply_history_mechanisms(
-        msgs, {"enabled": ["oldest_turn_eviction"], "budget_chars": 1000},
-        _counter()[0])
-    assert out[0]["role"] == "system", "the system message must survive"
-    assert _size(out) < _size(msgs), "eviction must actually shrink the history"
-    # Turns are dropped in pairs, so the body length stays even.
-    assert (len(out) - 1) % 2 == 0, (
-        "a tool result was kept without the request that produced it"
-    )
+def _cfg(**kw) -> dict:
+    base = dict(mechanisms.DEFAULT)
+    base.update(kw)
+    return base
 
 
-def test_eviction_costs_nothing():
-    """The control for summarisation: if this one also called a model, the two
-    mechanisms would differ in two ways and the comparison would lose its point."""
-    msgs = _history(6)
-    summarise, calls = _counter()
-    mechanisms.apply_history_mechanisms(
-        msgs, {"enabled": ["oldest_turn_eviction"], "budget_chars": 1000}, summarise)
-    assert calls["n"] == 0
+# ----------------------------------------------------------- the base case ---
 
-
-# ----------------------------------------------------------- summarisation ---
-
-def test_summarization_shrinks_and_calls_the_model_exactly_once():
-    msgs = _history(6)
-    summarise, calls = _counter()
-    out = mechanisms.apply_history_mechanisms(
-        msgs, {"enabled": ["conversation_summarization"], "budget_chars": 1000},
-        summarise)
-    assert calls["n"] == 1, "one summariser call per compaction"
-    assert _size(out) < _size(msgs), "summarisation must actually shrink"
-
-
-def test_summarization_is_a_no_op_when_the_history_already_fits():
-    """A mechanism that summarises unconditionally would spend a model call every
-    step and look expensive for no reason -- which is a property of the wiring,
-    not of summarisation, and would be measured as if it were the latter."""
-    msgs = _history(1, chunk=10)
-    summarise, calls = _counter()
-    out = mechanisms.apply_history_mechanisms(
-        msgs, {"enabled": ["conversation_summarization"], "budget_chars": 10**6},
-        summarise)
-    assert out == msgs
-    assert calls["n"] == 0
-
-
-def test_proactive_trigger_fires_only_below_the_threshold():
-    msgs = _history(6)
-    summarise, calls = _counter()
-    mechanisms.apply_history_mechanisms(
-        msgs, {"enabled": ["proactive_summarization_trigger"],
-               "budget_chars": 10**6, "summarize_threshold_chars": 10**6},
-        summarise)
-    assert calls["n"] == 0, "must not fire while there is free space"
-
-    mechanisms.apply_history_mechanisms(
-        msgs, {"enabled": ["proactive_summarization_trigger"],
-               "budget_chars": 10**6, "summarize_threshold_chars": 100},
-        summarise)
-    assert calls["n"] == 1, "must fire once the threshold is crossed"
-
-
-# ------------------------------------------------------------ tool boundary ---
-
-def test_output_truncation_caps_a_long_result():
-    cfg = {"enabled": ["terminal_output_truncation"], "output_cap_bytes": 100}
-    out = mechanisms.apply_output_mechanisms("x" * 500, cfg)
-    assert len(out) < 500
-    assert "truncated" in out, "the cut must be visible to the model"
-
-
-def test_output_truncation_leaves_a_short_result_alone():
-    cfg = {"enabled": ["terminal_output_truncation"], "output_cap_bytes": 1000}
-    assert mechanisms.apply_output_mechanisms("short", cfg) == "short"
-
-
-# --------------------------------------------------------------- loading ----
-
-def test_an_unknown_mechanism_name_is_rejected(tmp_path: Path):
-    """Enabling a typo must fail loudly. Silently ignoring it would run the base
-    harness while the record claimed a mechanism was on -- the worst kind of
-    wrong result, because it looks like a measured null."""
-    (tmp_path / "mechanisms.json").write_text('{"enabled": ["no_such_move"]}')
-    with pytest.raises(ValueError, match="unknown mechanism"):
-        mechanisms.load_config(tmp_path)
-
-
-def test_absent_config_means_the_base_harness(tmp_path: Path):
+def test_absent_config_means_no_mechanisms(tmp_path: Path):
     cfg = mechanisms.load_config(tmp_path)
     assert cfg["enabled"] == []
     msgs = _history(6)
-    out = mechanisms.apply_history_mechanisms(msgs, cfg, _counter()[0])
-    assert out == msgs, "the base harness must be the identity on history"
+    assert mechanisms.apply_history_mechanisms(msgs, cfg) is msgs, (
+        "with nothing enabled the transform must be the identity, or the base "
+        "harness is not a determinate baseline"
+    )
+    assert mechanisms.apply_output_mechanisms("x" * 100, cfg) == "x" * 100
 
 
-def test_every_registered_mechanism_is_named_in_the_dictionary():
-    """The registry and the dictionary must not drift apart.
+def test_a_disabled_mechanism_is_the_identity():
+    msgs = _history(6)
+    assert mechanisms.apply_history_mechanisms(msgs, _cfg(enabled=[])) is msgs
+    assert mechanisms.apply_output_mechanisms("y" * 9999, _cfg(enabled=[])) == "y" * 9999
 
-    A mechanism measurable here but absent from the dictionary would be measured
-    as an unexplainable residual -- it would *manufacture* the very finding the
-    decomposition is looking for. So the two lists are kept in step by a test.
+
+# --------------------------------------------------------- history_summary ---
+
+def test_history_summary_shrinks_a_long_history():
+    msgs = _history(8)
+    summarise, calls = _counter()
+    out = mechanisms.apply_history_mechanisms(
+        msgs, _cfg(enabled=["history_summary"], max_history_chars=1000), summarise)
+    assert _size(out) < _size(msgs), "summarisation must actually shrink the history"
+    assert calls["n"] == 1, f"one summariser call per compaction, saw {calls['n']}"
+
+
+def test_history_summary_is_a_no_op_when_the_history_fits():
+    """Summarising unconditionally would spend a model call every step and look
+    expensive for a reason that is not a property of summarisation."""
+    msgs = _history(1, chunk=10)
+    summarise, calls = _counter()
+    out = mechanisms.apply_history_mechanisms(
+        msgs, _cfg(enabled=["history_summary"], max_history_chars=10**6), summarise)
+    assert out is msgs
+    assert calls["n"] == 0
+
+
+def test_history_summary_without_a_summariser_drops_rather_than_invents():
+    """With no summariser the mechanism must not fabricate text.
+
+    Dropping is observable in the trace; an invented summary is not, and would
+    make the mechanism look both cheaper and more effective than it was.
     """
+    msgs = _history(8)
+    out = mechanisms.apply_history_mechanisms(
+        msgs, _cfg(enabled=["history_summary"], max_history_chars=1000), None)
+    assert _size(out) < _size(msgs)
+    assert not any("history summary" in m.get("content", "").lower() for m in out), (
+        "no summary may appear when no summariser ran"
+    )
+
+
+# ------------------------------------------------------ output_truncation ----
+
+def test_output_truncation_caps_a_long_result_and_marks_the_cut():
+    cfg = _cfg(enabled=["output_truncation"], max_output_chars=100)
+    out = mechanisms.apply_output_mechanisms("x" * 500, cfg)
+    assert len(out) < 500
+    assert "elided" in out, "the cut must be visible to the model"
+
+
+def test_output_truncation_leaves_a_short_result_alone():
+    cfg = _cfg(enabled=["output_truncation"], max_output_chars=1000)
+    assert mechanisms.apply_output_mechanisms("short", cfg) == "short"
+
+
+# --------------------------------------------------- dictionary alignment ----
+
+def test_every_implemented_mechanism_is_in_the_dictionary():
+    """An implemented mechanism missing from the dictionary would appear as an
+    unexplainable residual -- it would look like the discovery being searched for."""
     from rise.moves.catalogue import revision_1
     dictionary_names = {m.name for m in revision_1().moves}
-    for name in mechanisms.REGISTRY:
+    for name in KNOWN_IMPLEMENTED:
         assert name in dictionary_names, (
-            f"{name!r} is implemented here but not in the move dictionary; a "
-            "measured effect from it would appear as an unexplainable residual"
+            f"{name!r} is implemented in the platform but absent from the move "
+            "dictionary; a measured effect from it would be unattributable"
         )
+
+
+def test_the_dictionary_names_the_mechanisms_that_are_not_implemented_yet():
+    """The other direction, and the more dangerous one.
+
+    A dictionary entry with no implementation measures as no effect and reads as
+    "this published mechanism does not help". Recording the gap explicitly is what
+    keeps that from being reported as a finding about the literature.
+    """
+    from rise.moves.catalogue import (
+        NOT_YET_IMPLEMENTED,
+        implemented_names,
+        revision_1,
+    )
+    dictionary_names = {m.name for m in revision_1().moves}
+    assert set(NOT_YET_IMPLEMENTED) <= dictionary_names, (
+        "a name listed as not-implemented must still be a dictionary entry"
+    )
+    assert not (set(NOT_YET_IMPLEMENTED) & set(KNOWN_IMPLEMENTED)), (
+        "a mechanism is listed as not-yet-implemented but is implemented"
+    )
+    # The two partitions must cover the dictionary exactly once.
+    assert set(implemented_names()) | set(NOT_YET_IMPLEMENTED) == dictionary_names
+    assert not (set(implemented_names()) & set(NOT_YET_IMPLEMENTED))

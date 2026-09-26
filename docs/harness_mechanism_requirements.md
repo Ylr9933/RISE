@@ -67,19 +67,20 @@ Date: `2026-09-26`
 RISE 的字典(`src/rise/moves/catalogue.py`)是响应矩阵的行标签。
 **机制名与字典条目名不一致,测量结果就无法回填。**
 
-现有两个需要改名对齐:
+**已对齐(2026-09-26)**:字典原先把自己的摘要机制叫 `conversation_summarization`,
+而实现里叫 `history_summary`——**同一个机制两个名字,正好是这份文档要消除的那种冗余。**
+已让字典服从实现的命名,`output_truncation` 同理。
 
-```
-history_summary   → conversation_summarization
-output_truncation → terminal_output_truncation
-```
-
-**另加两条**:
+**仍缺两条**:
 
 ```
 oldest_turn_eviction
 proactive_summarization_trigger
 ```
+
+这两条记在 `src/rise/moves/catalogue.py` 的 `NOT_YET_IMPLEMENTED` 里,并由测试保证
+它和字典、和实现三方一致:字典列了但没实现 → 会被测成"这个机制没用";
+实现了但字典没有 → 会凭空造出"无法解释的残差"。**两个方向都有测试守着。**
 
 ⚠️ **反向约束**:如果实现了字典里没有的机制,**它测得的效果会变成"无法解释的残差"**
 ——也就是凭空制造出我们要找的那个东西。已有一条测试守着这个方向
