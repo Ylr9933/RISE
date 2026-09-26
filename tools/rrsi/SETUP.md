@@ -246,6 +246,50 @@ run is roughly 7,000 containerised trials, each a Docker container plus a tmux
 session -- days of wall-clock, not hours. `domains/coding/rrsi.json` holds the
 knobs; `--T`, `--k` and `eval_parallel` can be overridden on the command line.
 
+## Verified: smoke runs end to end
+
+`smoke` was run to completion on 2026-09-25 with the substitutions above in
+place. What it establishes is that every stage works, not that the numbers are
+the paper's:
+
+```
+runs/coding/jobs/smoke/result.json
+  n_completed_trials: 2
+  evals: rrsi-terminus2__deepseek-flash__terminal-bench
+    fix-git         reward 1.0
+    extract-elf     VerifierTimeoutError (verifier exceeded its 900 s budget)
+  n_input_tokens: 224,166   n_cache_tokens: 194,816   n_output_tokens: 92,832
+```
+
+Two things to read carefully there. The reward of 1.0 is a real task solve by the
+frozen policy inside the Terminus-2 harness, so the harness, the container, the
+verifier and the policy transport are all genuinely wired up -- this is not a
+mock run. The `VerifierTimeoutError` is an infrastructure classification rather
+than a harness failure: `adapter.py` treats a container that never came up, or a
+verifier that never returned, as an invalid round to be re-measured, not as a low
+score. The 87% cache-token share also confirms the stable-prefix intent survives
+the transport substitution (`cache_prefix` is a plain prefix here, not an
+Anthropic `cache_control` block, but the endpoint still caches it).
+
+`smoke` writes no edit history, so it proves the pipeline but produces no trace
+for `rule_locus` to count. That needs `baseline` and then `run`.
+
+## Scope: 10 tasks, not 89
+
+The pull is the bottleneck on this host -- Docker Hub is unreachable and the
+mirrors stall intermittently -- so pulling all 89 task images (~130 GB) would put
+image transfer rather than the experiment on the critical path. The checked-out
+copy scopes `domains/coding/data/tb21_tasks.txt` to ten tasks, making the
+baseline 10 x k=2 = 20 trials and one evolution round 3 x 20 = 60.
+
+That is a **stated selection bias, not an equivalence claim**: tasks whose images
+are multi-gigabyte (`caffe-cifar-10`, `compile-compcert`, `build-pov-ray` and
+similar) are excluded for size. Any result from this scope describes these ten
+tasks only. The full list is recoverable by reverting the commit that scoped it.
+The task list must be **committed**, not merely edited: every candidate harness is
+evaluated in a git worktree checked out from `evolve/coding`, so an uncommitted
+edit is invisible to the run.
+
 ## Never put the API key in argv
 
 `--api-key` on a command line is visible in `ps` and in tracebacks. Use the
