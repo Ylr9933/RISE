@@ -168,6 +168,39 @@ class MatrixResult:
         return m
 
 
+def measure_invariants(tasks: list[Task] | None = None) -> MatrixResult:
+    """The matrix with rows of the form ``<mechanism>@<invariant>``.
+
+    One number per mechanism was the mistake that produced a rank-1 matrix, and the
+    fix is not a better scalar but a vector. Making each invariant its own *row*
+    rather than folding it into a per-cell vector has two advantages: the existing
+    axis analysis applies unchanged, and the analysis then answers a second question
+    for free -- whether the invariants themselves are separate axes, or whether
+    "presence" and "order" are two names for the same behaviour.
+
+    ``None`` (not measurable for that task) is recorded as *unmeasured* rather than
+    as zero, so a task that plants no repeats does not read as "every mechanism
+    destroyed the repeats".
+    """
+    from rise.probe.invariants import signature
+
+    tasks = tasks if tasks is not None else build_all()
+    result = MatrixResult(tasks=[t.task_id for t in tasks])
+
+    for task in tasks:
+        for config in standard_mechanisms(task):
+            transformed = config.apply(task.history)
+            sig = signature(transformed, task)
+            for inv, value in sig.items():
+                if value is None:
+                    continue
+                row = f"{config.name}@{inv}"
+                if row not in result.mechanisms:
+                    result.mechanisms.append(row)
+                result.rows.setdefault(row, {})[task.task_id] = value
+    return result
+
+
 def measure(tasks: list[Task] | None = None) -> MatrixResult:
     """Apply every mechanism to every task and record the destroyed fraction."""
     tasks = tasks if tasks is not None else build_all()

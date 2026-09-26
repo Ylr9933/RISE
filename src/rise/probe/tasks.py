@@ -135,6 +135,11 @@ class Task:
     """What the harness is asked at the end. Kept simple on purpose: the probe
     measures information survival, not reasoning."""
     history: list[dict] = field(default_factory=list)
+    ordered: tuple[str, ...] = ()
+    """Tokens whose *sequence* matters, for the order invariant. Empty means the
+    task cannot measure order and is not scored on it."""
+    repeats: dict[str, int] = field(default_factory=dict)
+    """Tokens expected to occur N times, for the multiplicity invariant."""
     notes: str = ""
 
 
@@ -190,6 +195,7 @@ def selective_recall(n: int = 12) -> Task:
     return Task(
         task_id="selective_recall", family="selective_recall", facts=facts,
         location="head+middle+tail",
+        ordered=("CONFIG_A=vAq7", "CONFIG_B=vBq14", "CONFIG_C=vCq21", "CONFIG_D=vDq28"),
         question="List every CONFIG_* value.",
         history=history,
         notes="Two facts sit in the middle: eviction loses them, a good summary keeps them.",
@@ -213,6 +219,8 @@ def procedural_continuity(n: int = 12) -> Task:
     return Task(
         task_id="procedural_continuity", family="procedural_continuity", facts=facts,
         location="head+middle+tail",
+        ordered=facts,
+        repeats={f: 1 for f in facts},
         question="Which artifact path and exit code did each build produce?",
         history=history,
         notes="State rather than prose: a narrative summary keeps 'it built' and "
@@ -236,6 +244,7 @@ def volume_tolerance(n: int = 24) -> Task:
     return Task(
         task_id="volume_tolerance", family="volume_tolerance", facts=facts,
         location="head+middle+tail",
+        ordered=facts,
         question="List every LIMIT_* value.",
         history=history,
         notes="A large irrelevant middle: separates the compressions on what they "
@@ -259,6 +268,7 @@ def late_binding(n: int = 12) -> Task:
     return Task(
         task_id="late_binding", family="late_binding", facts=facts,
         location="tail_only",
+        ordered=facts,
         question="List every RESULT_* value.",
         history=history,
         notes="Control family: everything is in the tail, so every mechanism keeps "
@@ -285,6 +295,8 @@ def verbatim_precision(n: int = 12) -> Task:
     return Task(
         task_id="verbatim_precision", family="verbatim_precision", facts=facts,
         location="head+middle+tail",
+        ordered=facts,
+        repeats={head[0]: 1, middle[0]: 1},
         question="State every CHECKSUM_* value exactly.",
         history=history,
         notes="A gist-level summary cannot carry a hex string; the value must "
@@ -302,21 +314,23 @@ def order_reconstruction(n: int = 12) -> Task:
     summarisation is **worse than eviction**, which no fidelity argument can
     predict -- the two are not variants of one thing.
     """
-    tail = ("RUN_SEQ_1=make deps", "RUN_SEQ_2=make build")
+    tail = ("RUN_SEQ_1=make deps", "RUN_SEQ_2=make build", "RUN_SEQ_3=make test")
     facts = tail
     history = [{"role": "system", "content": "You are an agent."}]
     history.append({"role": "user", "content": '{"goal": "reproduce the last commands"}'})
     for i in range(n):
-        body = _filler(i)
-        history += _turn(i, body)
+        history += _turn(i, _filler(i))
     history += _turn(n, "\n".join(tail))
     return Task(
         task_id="order_reconstruction", family="order_reconstruction", facts=facts,
         location="tail_only",
+        ordered=tail,
+        repeats={tail[0]: 2, tail[1]: 1},
         question="Which commands ran last, and in what order?",
         history=history,
-        notes="Verbatim tail. Eviction keeps it; a summary reorders and loses it, so "
-              "summarisation can be worse than dropping rather than merely lossier.",
+        notes="Verbatim ordered tail. Eviction keeps it in order; a summary reorders "
+              "what it keeps, so summarisation can be worse than dropping rather "
+              "than merely lossier.",
     )
 
 
