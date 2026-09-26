@@ -64,7 +64,12 @@ if HARNESS is not None:
 #: The mechanisms the harness is known to provide. Named explicitly so that an
 #: addition on the platform side fails this suite rather than silently changing
 #: what the dictionary means by "available".
-KNOWN_IMPLEMENTED = {"history_summary", "output_truncation"}
+# The platform's REGISTERED tuple is the authority. This is NOT a second
+# hand-written list: an earlier version was, and it made both direction checks
+# vacuous -- adding an unpublished mechanism to the platform still passed,
+# because the test compared a constant against itself. Reading the platform's own
+# declaration is what makes the check real.
+KNOWN_IMPLEMENTED = frozenset(getattr(mechanisms, "REGISTERED", ()))
 
 
 def _counter():

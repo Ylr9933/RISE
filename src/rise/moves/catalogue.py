@@ -60,10 +60,12 @@ LEAD_KINDS = ("harness_edit", "search_rule")
 #:
 #: So the two lists are kept in step by test, and this one names what is still
 #: owed. See ``docs/harness_mechanism_requirements.md``.
-NOT_YET_IMPLEMENTED: tuple[str, ...] = (
-    "oldest_turn_eviction",
-    "proactive_summarization_trigger",
-)
+#: Empty as of 2026-09-26: the platform implemented the last two, so the gap
+#: this list records is closed. It stays as a named, empty list rather than being
+#: deleted -- the *mechanism* by which a dictionary entry with no implementation
+#: is prevented from being reported as "this published mechanism does not help"
+#: is this list, not its current contents.
+NOT_YET_IMPLEMENTED: tuple[str, ...] = ()
 
 #: Leads that look like real mechanisms but whose citation has not been checked
 #: against a pinned source here. Recorded rather than guessed at: promoting one
