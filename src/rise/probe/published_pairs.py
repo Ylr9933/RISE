@@ -160,8 +160,14 @@ RRSI: tuple[Pair, ...] = (
 
 ALL: tuple[Pair, ...] = HARNESSX + AHE + RRSI
 
-#: Years represented in `ALL`. One, which is why the temporal prediction cannot be tested
-#: on this corpus and the analysis refuses to try.
+#: Years represented in the hand-transcribed `ALL` subset.
+#:
+#: **One, which is why that subset cannot test the temporal prediction.** The full corpus
+#: at ``data/published/pairs_raw.json`` spans four years and can. This constant describes
+#: only the rows transcribed here, and an earlier version of the analysis read it as a
+#: property of the corpus -- concluding the temporal question was unanswerable when a
+#: wider collection already made it answerable. Anything that needs the full span must
+#: load the corpus rather than consult this.
 YEARS_PRESENT: tuple[int, ...] = tuple(sorted({p.year for p in ALL}))
 
 #: Rows the collection rule excludes, kept so the sample's cost is visible. A
