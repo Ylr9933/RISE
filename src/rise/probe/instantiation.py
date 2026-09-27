@@ -63,9 +63,26 @@ FROZEN_POLICY = "deepseek-flash"
 #: The suite. 89 tasks, and the local registry that exposes it without a git fetch.
 SUITE = "terminal-bench"
 SUITE_VERSION = "2.1"
-N_TASKS = 89
+TB2_TASKS = 89
 REGISTRY = "tools/rrsi/tb21_registry.json"
 REGISTRY_PIN = "7131e4375048a0e408a8fb404b5f499d726b695b"
+
+#: The pool the split is drawn from. Not the 89 tasks on their own: `probe.pool` shows a
+#: single 89-task suite requires 56 per cent of its tasks to be placeable, and the
+#: effective-band finding says not to assume that. With AppWorld's test splits the
+#: requirement falls to 7.4 per cent, and AppWorld also ships a real train and
+#: test-and-challenge split that Terminal-Bench does not.
+#:
+#: Read from `probe.pool` rather than retyped, so a change to the pool analysis cannot leave
+#: this module planning a run against a pool the analysis has rejected. It did, before this:
+#: `n_tasks` was the literal 89 while `gaps` was already reporting that 89 was too shallow.
+def _pool_tasks() -> int:
+    from rise.probe.pool import recommend
+
+    return recommend().tasks
+
+
+N_TASKS = _pool_tasks()
 
 #: Held-in versus held-out. The split is imposed because the benchmark ships none, and the
 #: held-out size is set to the smallest count `sampling` says can be read at this attempt
@@ -244,13 +261,14 @@ class Instantiation:
         needed = self.held_out + 20
         problems.append(
             f"the split needs {needed} placeable tasks ({self.held_out} held-out plus 20 "
-            f"held-in) out of {self.n_tasks}, so {REQUIRED_PLACEABLE_FRACTION:.0%} of the "
-            "pool must land in the placeable middle of the band. `selection` shows the "
-            "effective band is roughly 20-60 per cent, not the nominal 10-70, because a "
-            "task near an edge cannot be shown to be inside it at any affordable attempt "
-            "count -- so this holds only if the benchmark's tasks cluster mid-band. If the "
-            "calibration pass returns fewer than "
-            f"{needed}, the response is a second task source rather than a bigger budget"
+            f"held-in) out of a {self.n_tasks}-task pool, so "
+            f"{REQUIRED_PLACEABLE_FRACTION:.1%} of it must land in the placeable middle of "
+            "the band. `selection` shows the effective band is roughly 20-60 per cent, not "
+            "the nominal 10-70, because a task near an edge cannot be shown to be inside it "
+            "at any affordable attempt count -- so this holds only if the pool's tasks "
+            "cluster mid-band, which is a property of the sources and not of the design. If "
+            f"the calibration pass returns fewer than {needed}, the response is a further "
+            "task source rather than a bigger budget"
         )
         problems.append(
             f"{self.suite} ships no held-out split -- its authors state a private test set "

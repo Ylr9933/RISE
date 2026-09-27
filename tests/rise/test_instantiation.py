@@ -119,11 +119,10 @@ def test_the_pool_requirement_follows_from_the_effective_band():
     """`selection` established that the effective band is roughly 20-60 per cent, not the
     nominal 10-70, because a task near an edge cannot be shown to be inside it at any
     affordable attempt count. So the split needs a fraction of the pool to land in the
-    placeable middle, and the requirement is stated rather than assumed: it holds only if
-    the benchmark's tasks cluster mid-band, which is a property of the benchmark."""
+    placeable middle, and the requirement is stated rather than assumed."""
     from rise.probe.instantiation import REQUIRED_PLACEABLE_FRACTION
-    assert REQUIRED_PLACEABLE_FRACTION == pytest.approx(50 / 89, abs=1e-9)
-    assert 0.5 < REQUIRED_PLACEABLE_FRACTION < 0.6
+    assert REQUIRED_PLACEABLE_FRACTION == pytest.approx(50 / 674, abs=1e-9)
+    assert REQUIRED_PLACEABLE_FRACTION < 0.10
     gaps = Instantiation().gaps()
     assert any("placeable" in g for g in gaps)
-    assert any("second task source rather than a bigger budget" in g for g in gaps)
+    assert any("further task source rather than a bigger budget" in g for g in gaps)
