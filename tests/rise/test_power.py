@@ -23,6 +23,7 @@ from rise.probe.power import (
     MainOutcome,
     PowerReport,
     PowerVerdict,
+    RepairDepth,
     gate,
     interpret,
     render,
@@ -222,3 +223,48 @@ def test_rendering_an_unmeasured_score_says_unmeasured_rather_than_zero():
     which is the opposite conclusion."""
     text = render(PowerReport(deficit=_deficit(), ablated_frozen=30.0))
     assert "unmeasured" in text
+
+
+def test_a_deep_ablation_is_refused_because_recovery_would_test_capacity():
+    """The control's one real weakness: in condition C the loop repairs the generator using
+    the generator we just degraded. A deep ablation makes a failure to recover unreadable
+    between the instrument having no sensitivity and a degraded proposer being unable to
+    propose its own fix -- and the second says nothing about an intact system, which is the
+    thing the paper is about."""
+    deep = Deficit(name="ablated", what="removed", depth=RepairDepth.DEEP)
+    assert not deep.usable
+    assert "tests capacity instead of sensitivity" in deep.why_unusable()
+    assert PowerReport(deficit=deep, intact_frozen=42.0, ablated_frozen=30.0).verdict \
+        is PowerVerdict.UNUSABLE
+
+
+def test_the_useful_direction_for_a_power_check_is_a_shallow_repair():
+    """Deliberately the opposite of a harder test: sensitivity is what is being
+    established, and difficulty would only add a confound."""
+    assert Deficit(name="a", what="b").depth is RepairDepth.SHALLOW
+    assert Deficit(name="a", what="b").usable
+    assert Deficit(name="a", what="b", depth=RepairDepth.MODERATE).usable
+
+
+def test_a_failure_to_recover_says_which_of_the_two_readings_is_live():
+    """Both readings refuse to license a negative result, so the verdict is the same --
+    but only the sensitivity reading is answered by strengthening the pipeline, and only
+    the capacity reading by making the ablation shallower."""
+    shallow = interpret(MainOutcome.NULL, _report(ablated_editable=30.0))
+    assert "points at propagation rather than at the proposer's capacity" in shallow.licence
+    assert "unreadable" in shallow.licence
+
+    deep = interpret(MainOutcome.NULL, _report(
+        ablated_editable=30.0,
+        deficit=Deficit(name="ablated", what="removed",
+                        depth=RepairDepth.MODERATE)))
+    assert "ambiguous" in deep.licence
+    assert "shallower ablation" in deep.licence
+    assert not deep.is_evidence_of_absence
+
+
+def test_the_depth_is_carried_into_the_record_and_the_readout():
+    report = _report(deficit=Deficit(name="ablated", what="removed",
+                                     depth=RepairDepth.MODERATE))
+    assert report.as_dict()["depth"] == "moderate"
+    assert "repair:    moderate" in render(report)

@@ -95,15 +95,50 @@ RECOVERY_TOLERANCE = 0.5
 NEGLIGIBLE_DEFICIT = 0.5
 
 
+class RepairDepth(str, Enum):
+    """How far the ablation is from a repair the degraded loop could itself propose.
+
+    This is the control's one genuine weakness and it has to be designed around rather than
+    noted. In condition C the loop is asked to repair the generator *using* the generator
+    that was just degraded, so a failure to recover is ambiguous:
+
+        sensitivity reading   the pipeline cannot detect generator-level improvement
+        capacity reading      a degraded proposer cannot propose its own fix
+
+    The second says nothing about an intact system, which is the thing the paper is about,
+    so a control that invites it is not a power check. The way to keep the readings apart
+    is to make the ablation **shallow**: the closer the degraded state is to a repair the
+    degraded loop could express, the less room there is for the capacity reading, and the
+    more a failure to recover means the improvement does not propagate.
+
+    The direction is deliberately the opposite of what a harder test would suggest. For a
+    power check, an easy recovery is the *good* design: sensitivity is what is being
+    established, and difficulty would only add a confound.
+    """
+
+    SHALLOW = "shallow"
+    """The original is in the tree, and the repair is one edit the loop already proposes
+    the shape of. A failure to recover is about propagation, not capacity."""
+
+    MODERATE = "moderate"
+    """The repair is expressible but has to be constructed. A failure to recover is mostly
+    about propagation, with some capacity ambiguity."""
+
+    DEEP = "deep"
+    """The repair requires reconstructing something the loop can no longer see. A failure
+    to recover is uninformative, and this ablation should not be used as the control."""
+
+
 @dataclass(frozen=True)
 class Deficit:
     """A degradation to install in the generator layer, defined before the run.
 
     Deliberately carries no cost: a cost cannot be known until conditions A and B have
     run, and a deficit whose cost an author supplies is a number about a different layer.
-    What must be settled in advance is *what* is degraded and that the undegraded state
-    remains reachable by an edit, because an ablation the loop cannot undo makes recovery
-    impossible and the control vacuous.
+    What must be settled in advance is *what* is degraded, that the undegraded state
+    remains reachable by an edit, and how shallow the repair is -- because an ablation the
+    loop cannot undo makes recovery impossible, and a deep one makes a failure to recover
+    uninterpretable.
 
     `reachable_back` is a property of how the ablation is made, not of the loop: the
     original component must survive in a form the loop can restore -- kept in the tree,
@@ -113,17 +148,24 @@ class Deficit:
     name: str
     what: str
     reachable_back: bool = True
+    depth: RepairDepth = RepairDepth.SHALLOW
 
     @property
     def usable(self) -> bool:
         if not self.reachable_back:
             return False
-        return True
+        return self.depth is not RepairDepth.DEEP
 
     def why_unusable(self) -> str:
         if not self.reachable_back:
             return (f"{self.name}: the undegraded generator is not reachable by an edit, "
                     "so no recovery is possible and the control cannot fire")
+        if self.depth is RepairDepth.DEEP:
+            return (f"{self.name}: the ablation is deep, so a failure to recover it "
+                    "cannot be told from a degraded proposer being unable to propose its "
+                    "own fix -- and the second reading says nothing about an intact "
+                    "system. Make the repair shallow or the control tests capacity "
+                    "instead of sensitivity")
         return f"{self.name}: usable"
 
 
@@ -232,13 +274,31 @@ class PowerReport:
         return (PowerVerdict.RECOVERED if self.touched_generator
                 else PowerVerdict.COMPENSATED)
 
+    def why_not_recovered(self) -> str:
+        """The two readings a failure to recover leaves open, and which is live.
+
+        Both readings refuse to license a negative main result, so the verdict is the same
+        either way -- but the reason recorded matters, because only the sensitivity reading
+        is answered by strengthening the pipeline and the capacity reading is answered by
+        making the ablation shallower.
+        """
+        if self.deficit.depth is RepairDepth.SHALLOW:
+            return ("the repair was one edit away and visible in the tree, so a failure to "
+                    "recover points at propagation rather than at the proposer's capacity")
+        return ("the ablation was not shallow, so a failure to recover is ambiguous "
+                "between the pipeline not detecting generator-level improvement and the "
+                "degraded proposer being unable to propose its own fix. Only the first is "
+                "about the instrument; the second says nothing about an intact system, "
+                "and the remedy is a shallower ablation rather than a stronger loop")
+
     @property
     def detects_generator_improvement(self) -> bool:
         """Whether a main null from the same pipeline may be read as negative evidence."""
         return self.verdict is PowerVerdict.RECOVERED
 
     def as_dict(self) -> dict:
-        return {"deficit": self.deficit.name, "cost": self.cost,
+        return {"deficit": self.deficit.name, "depth": self.deficit.depth.value,
+                "cost": self.cost,
                 "recovered": self.recovered,
                 "recovery_fraction": self.recovery_fraction,
                 "touched_generator": self.touched_generator,
@@ -382,10 +442,11 @@ def interpret(main: MainOutcome, power: PowerReport) -> Reading:
         return Reading(
             main=main, power=power,
             licence=(f"unreadable: the loop did not recover a {power.cost:.1f}-point "
-                     "deficit we installed ourselves, so it has not been shown able to "
-                     "detect generator-level improvement and the main null is not negative "
-                     "evidence. Report the null as unreadable, and either strengthen the "
-                     "loop or widen the deficit until recovery is demonstrable"),
+                     "deficit we installed ourselves. "
+                     f"{_cap(power.why_not_recovered())}. Either way the pipeline has "
+                     "not been shown able to detect generator-level improvement, so the "
+                     "main null is not negative evidence and must be reported as "
+                     "unreadable"),
             blocked_on="the instrument's sensitivity was never demonstrated",
         )
 
@@ -422,6 +483,7 @@ def render(report: PowerReport) -> str:
     lines = [
         f"deficit control: {report.verdict.value}",
         f"  deficit:   {report.deficit.name} -- {report.deficit.what}",
+        f"  repair:    {report.deficit.depth.value}",
         f"  cost:      {_fmt(report.cost)}   (A intact frozen {_fmt(report.intact_frozen)}"
         f" minus B ablated frozen {_fmt(report.ablated_frozen)})",
         f"  recovered: {_fmt(report.recovered)}   (C ablated editable "
@@ -439,6 +501,15 @@ def render(report: PowerReport) -> str:
     for c in report.caveats:
         lines.append(f"  caveat: {c}")
     return "\n".join(lines)
+
+
+def _cap(sentence: str) -> str:
+    """Uppercase the first letter and nothing else.
+
+    `str.capitalize()` would lowercase the rest of the sentence, which turns the name of a
+    reading into a common noun in the middle of a recorded conclusion.
+    """
+    return sentence[:1].upper() + sentence[1:] if sentence else sentence
 
 
 def _fmt(value: float | None) -> str:
