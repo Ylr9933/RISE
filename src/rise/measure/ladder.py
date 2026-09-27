@@ -10,7 +10,13 @@ and the order is the method:
 
     reachability    free        can REFUTE improvement outright
     headroom        published   can make completion SUFFICIENT
+    compounding     two runs    can REFUTE improvement if nothing carries over
     efficacy        a run       can distinguish improving search from fixed recipe
+
+Compounding sits between headroom and efficacy because it is a *necessary* condition
+that can be checked more cheaply than efficacy: a method whose second run finds nothing
+the first had not cannot be improving, whatever its efficacy trajectory would have
+looked like. A null there closes the case without analysing any trajectory.
 
 Each rung is only reached if the one below it did not settle the question, which means
 a claim can be killed at the cheapest possible point. Most of the recorded field dies
@@ -30,6 +36,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
+from rise.measure.compounding import CompoundingReport
 from rise.measure.discriminators import Surface, reachability
 from rise.measure.efficacy import EfficacyTrajectory
 from rise.measure.headroom import Signature
@@ -38,6 +45,7 @@ from rise.measure.headroom import Signature
 class Rung(str, Enum):
     REACHABILITY = "reachability"
     HEADROOM = "headroom"
+    COMPOUNDING = "compounding"
     EFFICACY = "efficacy"
 
 
@@ -84,6 +92,7 @@ class Verdict:
 
 def evaluate(*, surface: Surface | None = None,
              headroom: Signature | None = None,
+             compounding: CompoundingReport | None = None,
              efficacy: EfficacyTrajectory | None = None) -> Verdict:
     """Run the ladder, cheapest rung first, and stop as soon as one settles it.
 
@@ -117,7 +126,36 @@ def evaluate(*, surface: Surface | None = None,
                 evidence=headroom.as_dict(),
             )
 
-    # Rung 3 -- does the search itself improve? Needs a run.
+    # Rung 3 -- does anything carry over between runs? A null refutes.
+    if compounding is not None:
+        if compounding.verdict == "source_exhausted":
+            return Verdict(
+                outcome=Outcome.REFUTED,
+                stopped_at=Rung.COMPOUNDING,
+                reasoning=(
+                    "the second run found nothing the first had not "
+                    f"(signal {compounding.signal:+.2f} against a control arm). Whatever "
+                    "the gain came from was not replenished, so the method does not "
+                    "improve its own reach -- and this needed no dictionary and no claim "
+                    "about the literature."
+                ),
+                evidence=compounding.as_dict(),
+            )
+        if compounding.verdict == "no_gain_to_explain":
+            return Verdict(
+                outcome=Outcome.UNREADABLE,
+                stopped_at=Rung.COMPOUNDING,
+                reasoning=(
+                    "the full-budget run gained nothing, so there is no source to "
+                    "exhaust and the comparison is void rather than negative"
+                ),
+                evidence=compounding.as_dict(),
+            )
+        # `carries_over` is necessary and not sufficient -- a method can carry a longer
+        # list of memorised tricks -- so it settles nothing. The ladder records it and
+        # continues to efficacy.
+
+    # Rung 4 -- does the search itself improve? Needs a run and its trajectory.
     if efficacy is not None and efficacy.rounds >= 5:
         return Verdict(
             outcome=(Outcome.UNEXPLAINED
@@ -132,7 +170,10 @@ def evaluate(*, surface: Surface | None = None,
                    "the search does not improve while the score may, which is the "
                    "completion reading")
             ),
-            evidence=efficacy.as_dict(),
+            evidence={
+                **efficacy.as_dict(),
+                "compounding": compounding.as_dict() if compounding else None,
+            },
         )
 
     # Nothing settled it. Name the missing rung rather than guessing.
@@ -141,6 +182,8 @@ def evaluate(*, surface: Surface | None = None,
         missing.append(Rung.REACHABILITY)
     if headroom is None or headroom.n < 3:
         missing.append(Rung.HEADROOM)
+    if compounding is None:
+        missing.append(Rung.COMPOUNDING)
     if efficacy is None or efficacy.rounds < 5:
         missing.append(Rung.EFFICACY)
     return Verdict(

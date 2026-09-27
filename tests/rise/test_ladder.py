@@ -6,6 +6,12 @@ ordering exists to prevent.
 """
 from __future__ import annotations
 
+from rise.measure.compounding import (
+    COMPLETION_WORLD,
+    IMPROVEMENT_WORLD,
+    RunRecord,
+    analyse as analyse_compounding,
+)
 from rise.measure.headroom import HARNESSX_TABLE4, Observation, fit
 from rise.measure.ladder import Outcome, Rung, evaluate
 from rise.measure.discriminators import Surface, Layer
@@ -80,6 +86,46 @@ def test_a_flat_search_with_a_rising_score_reads_as_completion():
     v = evaluate(surface=_surface(True), efficacy=_completion_world())
     assert v.outcome is Outcome.COMPLETION_SUFFICIENT
     assert "does not improve" in v.reasoning
+
+
+def test_a_source_exhausted_verdict_refutes_at_the_third_rung():
+    """Carry-over is a *necessary* condition, so its absence settles the question
+    without analysing any efficacy trajectory -- which is what puts compounding below
+    efficacy in the ladder and is the whole reason it is worth measuring."""
+    r = analyse_compounding(*COMPLETION_WORLD.arms())
+    v = evaluate(surface=_surface(True), compounding=r, efficacy=_search_world())
+    assert v.outcome is Outcome.REFUTED
+    assert v.stopped_at is Rung.COMPOUNDING
+
+
+def test_carry_over_does_not_settle_anything_because_it_is_not_sufficient():
+    """A carry-over verdict is evidence and not a conclusion: a method can carry a
+    longer list of memorised tricks. The ladder must therefore continue to efficacy
+    rather than stopping at a positive."""
+    r = analyse_compounding(*IMPROVEMENT_WORLD.arms())
+    v = evaluate(surface=_surface(True), compounding=r, efficacy=_search_world())
+    assert v.stopped_at is Rung.EFFICACY
+    assert v.outcome is Outcome.UNEXPLAINED
+
+
+def test_compounding_evidence_travels_with_an_efficacy_verdict():
+    """A verdict reached at the last rung should still show what the cheaper rungs
+    found, or a reader cannot tell whether they were run."""
+    r = analyse_compounding(*IMPROVEMENT_WORLD.arms())
+    v = evaluate(surface=_surface(True), compounding=r, efficacy=_search_world())
+    assert v.as_dict()["evidence"]["compounding"]["verdict"] == "carries_over"
+
+
+def test_a_void_compounding_comparison_is_unreadable_not_a_refutation():
+    """No gain in the full-budget run means there is no source to exhaust. Reporting
+    that as 'no carry-over' would turn a void experiment into a finding."""
+    void = analyse_compounding(
+        RunRecord("full", 50.0, 50.0, 1000),
+        RunRecord("inherited", 50.0, 50.0, 1000, carried_state=True),
+        RunRecord("fresh", 50.0, 50.0, 1000))
+    v = evaluate(surface=_surface(True), compounding=void)
+    assert v.outcome is Outcome.UNREADABLE
+    assert "void rather than negative" in v.reasoning
 
 
 def test_missing_evidence_is_unreadable_not_unexplained():
