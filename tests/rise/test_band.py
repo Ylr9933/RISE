@@ -14,11 +14,26 @@ from rise.measure.band import (
     measure,
 )
 from rise.measure.corpus import load_corpus
+from rise.measure import units as rise_units
 
 
 def _row(baseline: float, gain: float, suite: str = "S") -> dict:
-    return {"baseline": baseline, "evolved": baseline + gain, "suite": suite,
-            "system": "X", "model": "m"}
+    """A row on a declared percentage scale.
+
+    The unit has to be declared because `measure` refuses mixed rows, and that refusal is
+    the point of `measure.units`: these tests check the band *mechanism*, which is sound on
+    rows whose unit is known, and they must not silently re-assert the corpus finding that
+    depended on rows whose unit was not.
+    """
+    row = {"baseline": baseline, "evolved": baseline + gain, "suite": suite,
+           "system": "X", "model": "m", "source": "synthetic", "benchmark": suite,
+           "metric": "pass rate (%)"}
+    rise_units.DECLARED[_key(row)] = rise_units.Unit.PERCENT
+    return row
+
+
+def _key(row: dict) -> str:
+    return f"{row['source']}|{row['benchmark']}|{row['metric']}"
 
 
 def test_the_band_beats_a_line():
@@ -77,15 +92,41 @@ def test_the_chance_floor_is_named():
 @pytest.mark.skipif(not __import__("pathlib").Path(
     "data/published/pairs_raw.json").is_file(),
     reason="corpus not present")
-def test_the_corpus_reproduces_the_published_numbers():
-    """The result as measured on the real corpus, asserted so it cannot drift."""
+def test_the_corpus_is_refused_because_its_baselines_have_no_recorded_unit():
+    """This test used to assert the band finding on the real corpus. It now asserts the
+    opposite, and the change is the finding.
+
+    164 of 995 rows sit on a 0-1 scale, 95 declare nothing, and 7 are not rates at all --
+    and the band comparison is in per cent. So the old result measured the corpus's
+    recording convention. Re-running it with a text-derived rescaling gives an out-of-band
+    mean of +44.44 points, which is not credible, so neither version can be quoted."""
     r = measure(load_corpus())
-    assert r.n_inside + r.n_outside == 559
-    assert r.mean_inside > 2 * r.mean_outside
-    assert r.fraction_moving_inside > 2 * r.fraction_moving_outside
-    assert r.r_squared_linear < 0.01
-    assert 0.05 < r.r_squared_binary < 0.3, r.r_squared_binary
-    assert r.band_beats_a_line
+    assert r.n_inside == 0 and r.n_outside == 0, "the comparison must not run"
+    assert r.caveats, "and it must say why"
+    assert "do not declare a unit" in r.caveats[0]
+    assert not r.band_beats_a_line
+
+
+def test_the_corpus_audit_counts_the_rows_that_cannot_enter_the_comparison():
+    """The counts behind the withdrawal, so they cannot drift either."""
+    audit = rise_units.audit(load_corpus())
+    assert audit.total == 559
+    assert not audit.comparable
+    assert audit.unresolved > 300
+    assert audit.other >= 5, ("rows measured in runtime, tokens or an unbounded reward must "
+                              "be declared non-rates and excluded, not rescaled")
+
+
+def test_a_text_derived_unit_would_be_wrong_in_both_directions():
+    """Why the audit is a person reading each source rather than a parser. `(0-100)`
+    contains `0-1`, and `F1` is a fraction on one row and a percentage on the next, so a
+    substring rule misreads rows both ways -- and a rescaling that is wrong in both
+    directions cannot be repaired by being careful."""
+    assert rise_units.unit_of({"source": "s", "benchmark": "b",
+                               "metric": "nine-benchmark average score (0-100)"
+                               }) is rise_units.Unit.UNDECLARED
+    assert rise_units.unit_of({"source": "s", "benchmark": "b", "metric": "answer F1"
+                               }) is rise_units.Unit.UNDECLARED
 
 
 def test_an_empty_sample_is_not_a_band_result():

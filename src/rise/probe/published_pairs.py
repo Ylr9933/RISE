@@ -184,14 +184,43 @@ DELTA_ONLY: tuple[dict, ...] = (
 #: Rows where the source's own arithmetic does not close. Recorded rather than silently
 #: reconciled, because which number is authoritative is the authors' decision and not a
 #: transcriber's: a meta-analysis that quietly picks one is no longer reporting on what was
-#: published. None of these is large enough to move a fit; all of them would be invisible
-#: without the check.
+#: published. The first entry is a 0.1-point arithmetic slip, invisible without the check.
+#: The second is not an error at all but a version ambiguity: the same benchmark name is
+#: live in two revisions that do not contain the same domains, so "which number is
+#: authoritative" has no answer until the revision is named.
 SOURCE_INCONSISTENCIES: tuple[dict, ...] = (
-    {"source": "harnessx.txt:881-899, Table 4",
+    {"kind": "arithmetic_slip",
+     "source": "harnessx.txt:881-899, Table 4",
      "row": "SWE-bench Verified / GPT-5.4",
      "printed_delta": 18.2,
      "delta_from_printed_scores": 18.1,
      "impact": "one row by 0.1; the fifteen-row mean rounds to +14.5 either way"},
+    {"kind": "version_ambiguity",
+     "source": "arXiv:2607.16621v1 Tables 1, 3 and 7, against EvoAgentBench",
+     "row": "the domain list: the source reports five domains, and that is correct",
+     "printed": ["Information Retrieval (BrowseComp-Plus)",
+                 "Mathematical Reasoning (OmniMath)",
+                 "Software Engineering (SWE-Bench)",
+                 "Code Implementation (LiveCodeBench)",
+                 "Knowledge Work (GDPVal)"],
+     "also_live": ["Web Research (BrowseComp-Plus)",
+                   "Algorithmic Reasoning (LiveCodeBench)",
+                   "Software Engineering (SWE-Bench Verified)",
+                   "Knowledge Work (GDPVal)"] + ["four domains"],
+     "impact": (
+         "EvoAgentBench exists in two live revisions and they are not the same benchmark. "
+         "The HuggingFace dataset (EverMind-AI/EvoAgentBench, revision 3ac46d86) carries "
+         "five domains with 1006 train / 367 test, and the source paper's own section 5.1 "
+         "names those same five. The peer-facing paper (arXiv:2607.05202) and the public "
+         "runner repo describe four domains, drop OmniMath, narrow SE to SWE-Bench "
+         "Verified, and report 528 / 267. **The rows here are the five-domain revision, "
+         "so they are not a transcription error and must not be reconciled against the "
+         "four-domain one.** What it does affect is this project's use of them: the "
+         "domains are the strata a calibrated task set would sample on, and a stratified "
+         "design built from these rows would have a Reasoning stratum whose underlying "
+         "benchmark the four-domain revision does not contain. Any citation of these "
+         "numbers has to name the revision"
+     )},
 )
 
 

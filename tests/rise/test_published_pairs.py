@@ -69,9 +69,26 @@ def test_the_sources_own_arithmetic_is_checked_not_assumed():
     printed* rather than about what it should have said."""
     from rise.probe.published_pairs import SOURCE_INCONSISTENCIES
     assert SOURCE_INCONSISTENCIES, "the check found nothing, which would be surprising"
-    for row in SOURCE_INCONSISTENCIES:
+    slips = [r for r in SOURCE_INCONSISTENCIES if r["kind"] == "arithmetic_slip"]
+    assert slips, "the 18.2/18.1 row must stay recorded"
+    for row in slips:
         assert row["printed_delta"] != row["delta_from_printed_scores"]
         assert row["impact"], "an inconsistency must say whether it matters"
+
+
+def test_a_version_ambiguity_is_not_filed_as_a_transcription_error():
+    """EvoAgentBench is live in two revisions with different domain lists, and the rows
+    here are the five-domain one. Filing that as an error would invite a later reader to
+    'fix' the corpus against the four-domain revision, which would delete a stratum the
+    source actually measured."""
+    from rise.probe.published_pairs import SOURCE_INCONSISTENCIES
+    ambiguous = [r for r in SOURCE_INCONSISTENCIES if r["kind"] == "version_ambiguity"]
+    assert len(ambiguous) == 1
+    row = ambiguous[0]
+    assert len(row["printed"]) == 5 and len(row["also_live"]) == 5
+    assert "must not be reconciled" in row["impact"]
+    assert "name the revision" in row["impact"]
+    assert "printed_delta" not in row
 
 
 def test_the_printed_mean_gain_is_reproduced():

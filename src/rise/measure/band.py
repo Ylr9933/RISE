@@ -60,6 +60,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from rise.measure.units import audit as audit_units
+from rise.measure.units import to_percent as unit_to_percent
+from rise.measure.units import unit_of
+
 #: The band in which gains concentrate, in percent. Chosen from the binned means rather
 #: than fitted, and reported as a range because the boundaries are not sharp: the 0-10 bin
 #: already shows a median gain of +0.26 while the 10-20 bin shows +6.70.
@@ -119,8 +123,20 @@ def _median(xs: list[float]) -> float:
 
 def measure(rows: list[dict], *, band: tuple[float, float] = WORKABLE_BAND,
             move_threshold: float = 5.0) -> BandResult:
-    """Compare the binary band reading against the linear one on the same rows."""
-    pairs = [(float(r["baseline"]), float(r["evolved"]) - float(r["baseline"]))
+    """Compare the binary band reading against the linear one on the same rows.
+
+    Refuses to run on rows whose unit is undeclared. This comparison is in per cent and the
+    corpus records no unit, so running it over mixed rows measures the corpus's recording
+    convention and reports it as a finding about harnesses -- which is what happened. See
+    `measure.units` for the counts and for why the unit cannot be recovered from the metric
+    string.
+    """
+    audit = audit_units(rows)
+    if not audit.comparable:
+        return BandResult(caveats=[audit.why_not()])
+
+    pairs = [(unit_to_percent(r.get("baseline"), unit_of(r)),
+              unit_to_percent(r.get("evolved"), unit_of(r)) - unit_to_percent(r.get("baseline"), unit_of(r)))
              for r in rows]
     if not pairs:
         return BandResult(caveats=["no rows"])

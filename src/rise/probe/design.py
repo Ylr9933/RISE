@@ -38,19 +38,32 @@ would matter is the third one -- a system whose editable surface reaches its own
 generator and still shows a headroom-shaped, non-compounding gain. That would say the
 obstacle is not reachability, which nobody has shown either way.
 
-## One rule was corrected before any run, and the reason is recorded
+## The headroom rule was wrong twice, and the second error was the serious one
 
-The headroom rule was written as `r-squared >= 0.5 with slope < 0` and read one-sidedly:
-a *low* fit counted as evidence that editing the machinery does something headroom
-cannot explain. That reading is unavailable if the sample could not have fitted well
-when completion is the whole truth, and at the sample size the calibration pass
-produces it often could not -- under exact completion, with a residual spread of 20
-points, a fixed 0.5 threshold fails about six times in ten at n=12.
+The rule was first written as `r-squared >= 0.5 with slope < 0`, read one-sidedly: a
+*low* fit counted as evidence that editing the machinery does something headroom cannot
+explain. That reading needs the sample to have been able to produce a high fit when
+completion is the truth, and at the sample size the calibration pass produces it often
+could not -- under exact completion, with a residual spread of 20 points, a fixed 0.5
+threshold fails about six times in ten at n=12. So the fit is now read against two
+references, and returns partial or unreadable rather than a verdict when they overlap.
 
-So the rule now reads the fit against two references -- what random pairing produces,
-and what the completion form produces at the observed noise -- and returns partial or
-unreadable rather than a verdict when the two cannot be told apart. This is a repair
-made before the run, not after it, and `measure.reference` carries the numbers.
+Fixing the threshold exposed the deeper error, which is about the rule's logic rather
+than its number. **Completion does not predict a headroom-shaped gain.** A harness fix
+that removes a systematic formatting error helps every task by roughly the same amount,
+whether the task sits at 13% or 65%; that is better elicitation of capability the model
+already had, and it is flat in the baseline. Headroom capture is one *particular* model
+of elicitation -- collect the unused remainder -- and the field's own numbers reject it:
+within the workable band the published gains are flat, about 10 to 17 points at every
+baseline decile, against the 87-to-35 gradient pure completion predicts.
+
+So a partial or flat fit is not evidence against the completion reading. It is the
+expected shape of it. The rung can therefore establish only that headroom capture is
+*sufficient* when the fit reaches the completion form, and a departure from that form
+licenses nothing -- least of all the claim this paper exists to test. What separates the
+two readings is whether the system's gains come from improving its own search, which is
+what the efficacy and compounding rungs ask, not how the gains are distributed across
+baselines.
 """
 
 from __future__ import annotations
@@ -156,12 +169,18 @@ DECISIONS: tuple[Decision, ...] = (
         quantity="headroom fit within the suite, read against two references "
                  "(measure.reference): a permutation null and the completion form",
         threshold="the observed r-squared reaches the completion form's bulk and clears "
-                  "the permutation bulk. Between the two is partial -- headroom present "
-                  "and insufficient. Overlapping references are unreadable",
-        supports="completion is a sufficient reading of the arm's gain",
-        falsifies="a partial fit in the +GENERATOR arm where the PRODUCT-only arm reaches "
-                  "the completion form would be the first evidence that editing the "
-                  "machinery does something headroom cannot explain",
+                  "the permutation bulk. This rung is one-sided: reaching it is evidence "
+                  "that headroom capture accounts for the gain, and not reaching it is "
+                  "evidence of nothing",
+        supports="headroom capture is a SUFFICIENT account of the arm's gain -- the only "
+                 "thing this rung can establish",
+        falsifies="nothing. A partial or flat fit does not argue against completion: the "
+                  "field's own within-band gains are flat (about 10 to 17 points at every "
+                  "baseline from 10% to 70%, against the 87-to-35 gradient pure completion "
+                  "predicts), and a harness fix that helps everywhere equally is better "
+                  "elicitation without being headroom capture. The rung was written with "
+                  "the opposite falsifier, which would have turned the expected result "
+                  "into the paper's central claim",
     ),
     Decision(
         quantity="difference in efficacy drift between arms",
