@@ -73,22 +73,106 @@ def _resolved_attempts(logs: pathlib.Path) -> int | None:
 
     Read rather than recomputed: a script that decided success itself would be scoring the
     agent, and the design lists scoring as the platform's.
+
+    The schema was read off a real run rather than guessed. The first draft looked for an
+    `n_resolved` field that does not exist, which would have reported every task as zero
+    successes -- indistinguishable from a harness that cannot do any of them, and the most
+    expensive possible way to be wrong about a calibration pass.
     """
-    for path in sorted(logs.rglob("results.json")):
+    for path in sorted(logs.rglob("result.json")):
         try:
             data = json.loads(path.read_text())
         except Exception:  # noqa: BLE001
             continue
         if not isinstance(data, dict):
             continue
-        for key in ("n_resolved", "resolved", "n_passed"):
-            if isinstance(data.get(key), int):
-                return data[key]
-        trials = data.get("trials")
-        if isinstance(trials, list):
-            return sum(1 for t in trials
-                       if isinstance(t, dict) and t.get("resolved") is True)
+        evals = (data.get("stats") or {}).get("evals") or {}
+        for payload in evals.values():
+            rewards = ((payload or {}).get("reward_stats") or {}).get("reward") or {}
+            if not isinstance(rewards, dict):
+                continue
+            total = 0
+            for value, trials in rewards.items():
+                try:
+                    solved = float(value) > 0.0
+                except (TypeError, ValueError):
+                    solved = False
+                if solved:
+                    total += len(trials) if isinstance(trials, list) else 1
+            return total
     return None
+
+
+def outcomes_by_task(logs: pathlib.Path) -> dict[str, dict]:
+    """Per-task outcome from a job directory: reward, or the error that prevented one.
+
+    Three outcomes, kept apart because they call for different responses and look identical
+    in an aggregate:
+
+        reward > 0     the harness solved it
+        reward == 0    the harness ran and did not solve it
+        error          the trial never produced a score
+
+    **The third must not become the second.** An environment timeout or a killed agent
+    recorded as a zero is a task the harness "cannot do", which is exactly the reading the
+    calibration exists to avoid -- a pool would shrink because Docker was slow, and the
+    shortfall would be reported as a property of the harness.
+
+    The schema was read off a real run rather than guessed: rewards live under
+    `stats.evals.<key>.reward_stats.reward`, and an errored trial has `reward: null` with an
+    `exception_info`. The first draft looked for an `n_resolved` field that does not exist.
+    """
+    out: dict[str, dict] = {}
+    for path in sorted(logs.rglob("result.json")):
+        try:
+            data = json.loads(path.read_text())
+        except Exception:  # noqa: BLE001
+            continue
+        if not isinstance(data, dict):
+            continue
+
+        name = data.get("task_name")
+        if isinstance(name, str) and name:
+            exception = data.get("exception_info") or {}
+            reward = data.get("reward")
+            entry = out.setdefault(name, {"rewards": [], "errors": []})
+            if reward is None and exception:
+                entry["errors"].append(str(exception.get("exception_type") or "unknown"))
+            elif reward is not None:
+                entry["rewards"].append(float(reward))
+
+        evals = (data.get("stats") or {}).get("evals") or {}
+        for payload in evals.values():
+            rewards = ((payload or {}).get("reward_stats") or {}).get("reward") or {}
+            for value, trials in rewards.items():
+                for trial in (trials if isinstance(trials, list) else []):
+                    task = str(trial).split("__")[0]
+                    entry = out.setdefault(task, {"rewards": [], "errors": []})
+                    try:
+                        entry["rewards"].append(float(value))
+                    except (TypeError, ValueError):
+                        entry["errors"].append("unparseable reward")
+
+        exceptions = (data.get("stats") or {}).get("evals") or {}
+        for payload in exceptions.values():
+            for kind, trials in ((payload or {}).get("exception_stats") or {}).items():
+                for trial in (trials if isinstance(trials, list) else []):
+                    task = str(trial).split("__")[0]
+                    entry = out.setdefault(task, {"rewards": [], "errors": []})
+                    entry["errors"].append(str(kind))
+    return out
+
+
+def summary(outcomes: dict[str, dict]) -> dict:
+    """The pilot's landing points, with errors reported as errors rather than as zeros."""
+    solved = {t: max(v["rewards"]) for t, v in outcomes.items() if v["rewards"]}
+    errored = {t: v["errors"] for t, v in outcomes.items() if v["errors"]}
+    return {"n_tasks": len(outcomes),
+            "n_scored": sum(1 for v in outcomes.values() if v["rewards"]),
+            "n_errored": len(errored),
+            "solved": solved,
+            "errored": errored,
+            "mean_reward_of_scored": (sum(solved.values()) / len(solved)) if solved else None}
 
 
 def run_harbor(*, task: str, attempts: int, registry: pathlib.Path, dataset: str,
