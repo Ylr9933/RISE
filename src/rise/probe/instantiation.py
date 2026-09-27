@@ -77,6 +77,13 @@ HELD_IN_TASKS = N_TASKS - HELD_OUT_TASKS
 #: Rounds of the evolution loop. Five is the efficacy floor from `probe.calibration`.
 ROUNDS = 5
 
+#: The placeable fraction of a pool a split of this size requires, given that `selection`
+#: keeps only tasks whose interval fits inside the band and the effective band is roughly
+#: 20-60 per cent rather than the nominal 10-70. A pool that misses this holds only if its
+#: tasks happen to cluster in the placeable middle, which is a property of the benchmark and
+#: not of the design.
+REQUIRED_PLACEABLE_FRACTION = (HELD_OUT_TASKS + 20) / N_TASKS
+
 #: The path the deficit ablates. Declared here rather than inferred from the deficit's
 #: prose so that `probe.layers` can check it is a generator-layer path: the ablation and the
 #: manipulation must vary the same layer, or the recovery test prices a change to a layer
@@ -222,6 +229,17 @@ class Instantiation:
         if not self.deficit.usable:
             problems.append(f"the deficit is not a fair test: "
                             f"{self.deficit.why_unusable()}")
+        needed = self.held_out + 20
+        problems.append(
+            f"the split needs {needed} placeable tasks ({self.held_out} held-out plus 20 "
+            f"held-in) out of {self.n_tasks}, so {REQUIRED_PLACEABLE_FRACTION:.0%} of the "
+            "pool must land in the placeable middle of the band. `selection` shows the "
+            "effective band is roughly 20-60 per cent, not the nominal 10-70, because a "
+            "task near an edge cannot be shown to be inside it at any affordable attempt "
+            "count -- so this holds only if the benchmark's tasks cluster mid-band. If the "
+            "calibration pass returns fewer than "
+            f"{needed}, the response is a second task source rather than a bigger budget"
+        )
         problems.append(
             f"{self.suite} ships no held-out split -- its authors state a private test set "
             "is out of scope -- so the "
