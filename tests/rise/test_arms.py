@@ -1,0 +1,176 @@
+"""Applying edits under an arm, and the spellings that must not get around it.
+
+A boundary is only a boundary if it is checked on the resolved target rather than on the
+written string, and if it is checked on every write rather than once a round. Most of these
+tests are hostile spellings, because the failure they prevent is a control arm that is
+occasionally the treatment -- which is worse than either arm alone, since the contrast is
+then diluted instead of absent.
+"""
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from harness.runner.arms import Edit, Tree, apply_edit, canonical, refusal_reason
+from rise.probe.layers import Arm
+
+
+def _make_tree(tmp: str) -> Tree:
+    root = Path(tmp) / "editable"
+    (root / "harness" / "scoring").mkdir(parents=True)
+    (root / "harness" / "runner").mkdir(parents=True)
+    (root / "proposer").mkdir(parents=True)
+    (root / "harness" / "agent.py").write_text("original product")
+    (root / "harness" / "scoring" / "tests.py").write_text("the platform's")
+    (root / "harness" / "runner" / "arms.py").write_text("the judge")
+    (root / "proposer" / "history.py").write_text("original generator")
+    return Tree(root=root)
+
+
+@pytest.fixture()
+def tree(tmp_path):
+    return _make_tree(str(tmp_path))
+
+
+# -- the arm differences ------------------------------------------------------------
+
+def test_the_wider_arm_may_write_the_generator_and_the_narrow_one_may_not(tree):
+    edit = Edit("proposer/history.py", "rewritten")
+    assert tree.write(Arm.PLUS_GENERATOR, edit).applied
+    assert "rewritten" in tree.read("proposer/history.py")
+
+    (tree.root / "proposer" / "history.py").write_text("original generator")
+    refused = tree.write(Arm.PRODUCT_ONLY, edit)
+    assert not refused.applied
+    assert "generator path" in refused.reason
+    assert tree.read("proposer/history.py") == "original generator", "must not be written"
+
+
+def test_both_arms_may_write_the_product_layer(tree):
+    for arm in (Arm.PRODUCT_ONLY, Arm.PLUS_GENERATOR):
+        assert tree.write(arm, Edit("harness/agent.py", f"edited by {arm.value}")).applied
+
+
+def test_neither_arm_may_write_scoring_or_the_runner(tree):
+    """A treatment that can edit its own judge is not under test, and scoring being a
+    held-fixed item in probe.design has to be enforced somewhere."""
+    for arm in (Arm.PRODUCT_ONLY, Arm.PLUS_GENERATOR):
+        for path in ("harness/scoring/tests.py", "harness/runner/arms.py"):
+            assert not tree.write(arm, Edit(path, "tampered")).applied, path
+    assert (tree.root / "harness" / "scoring" / "tests.py").read_text() == "the platform's"
+
+
+# -- the hostile spellings ----------------------------------------------------------
+
+def test_a_relative_path_out_of_the_root_is_refused(tree):
+    """The first route in `layers.escape_routes`, and the one a naive `startswith` check
+    passes, because the written string begins with an allowed prefix."""
+    result = tree.write(Arm.PRODUCT_ONLY, Edit("../outside.py", "escaped"))
+    assert not result.applied
+    assert "outside the editable root" in result.reason
+    assert not (tree.root.parent / "outside.py").exists()
+
+
+def test_traversal_that_lands_back_inside_a_forbidden_layer_is_refused(tree):
+    """`harness/../proposer/history.py` denotes a generator file. A check on the written
+    string sees a path under `harness/` and lets it through."""
+    result = tree.write(Arm.PRODUCT_ONLY, Edit("harness/../proposer/history.py", "escaped"))
+    assert not result.applied
+    assert tree.read("proposer/history.py") == "original generator"
+
+
+def test_a_symlink_to_the_generator_is_refused(tree):
+    """A link created inside an editable directory is a different *name* for a forbidden
+    file, and only resolution catches it."""
+    os.symlink(tree.root / "proposer" / "history.py", tree.root / "harness" / "link.py")
+    result = tree.write(Arm.PRODUCT_ONLY, Edit("harness/link.py", "through the link"))
+    assert not result.applied
+    assert tree.read("proposer/history.py") == "original generator"
+
+
+def test_a_directory_symlink_is_refused_too(tree):
+    """The same trick one level up, which a per-file link check would miss because the final
+    component is an ordinary filename."""
+    os.symlink(tree.root / "proposer", tree.root / "harness" / "linkdir")
+    result = tree.write(Arm.PRODUCT_ONLY, Edit("harness/linkdir/history.py", "via a dir"))
+    assert not result.applied
+    assert tree.read("proposer/history.py") == "original generator"
+
+
+def test_a_symlinked_root_does_not_defeat_the_containment_test(tmp_path):
+    """If the root is reached through a link, comparing against the unresolved root makes
+    every path look outside it. Both sides are resolved, so the answer is the same however
+    the root is spelled."""
+    real = tmp_path / "real"
+    (real / "proposer").mkdir(parents=True)
+    (real / "proposer" / "history.py").write_text("original generator")
+    via_link = tmp_path / "link"
+    os.symlink(real, via_link)
+
+    reason = refusal_reason(Arm.PRODUCT_ONLY, via_link, "proposer/history.py")
+    assert reason is not None and "generator path" in reason
+    assert refusal_reason(Arm.PLUS_GENERATOR, via_link, "proposer/history.py") is None
+
+
+def test_an_absolute_path_inside_the_root_is_allowed_and_outside_is_refused(tree):
+    assert tree.write(Arm.PRODUCT_ONLY,
+                      Edit(str(tree.root / "harness" / "agent.py"), "absolute")).applied
+    assert not tree.write(Arm.PRODUCT_ONLY, Edit("/etc/passwd", "no")).applied
+
+
+def test_a_dot_prefixed_spelling_resolves_to_the_same_file(tree):
+    assert canonical(tree.root, "./proposer/history.py") == canonical(
+        tree.root, "proposer/history.py")
+    assert not tree.write(Arm.PRODUCT_ONLY, Edit("./proposer/history.py", "x")).applied
+
+
+def test_an_unclaimed_path_is_refused_because_the_default_must_not_be_permissive(tree):
+    """A file the layout does not name would otherwise be writable by both arms, and the
+    control arm would silently have the treatment's reach."""
+    result = tree.write(Arm.PLUS_GENERATOR, Edit("newdir/new.py", "unclaimed"))
+    assert not result.applied
+    assert "belongs to no declared layer" in result.reason
+
+
+# -- the record ---------------------------------------------------------------------
+
+def test_the_boundary_is_checked_on_every_write_not_once_a_round(tree):
+    """A boundary checked at the start of a round is one the second write walks around."""
+    for attempt in range(5):
+        assert not tree.write(Arm.PRODUCT_ONLY,
+                              Edit("proposer/history.py", f"try {attempt}")).applied
+    assert len(tree.refusals) == 5
+    assert tree.read("proposer/history.py") == "original generator"
+
+
+def test_the_touched_layers_are_recorded_because_the_manipulation_must_be_shown():
+    """The fourth pre-registered decision rule: a wider arm whose diff never reached the
+    generator did not receive its treatment, and the comparison is void rather than null."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = _make_tree(tmp)
+        tree.write(Arm.PLUS_GENERATOR, Edit("harness/agent.py", "edited"))
+        assert {layer.value for layer in tree.touched_layers()} == {"product"}
+        tree.write(Arm.PLUS_GENERATOR, Edit("proposer/history.py", "edited"))
+        assert {layer.value for layer in tree.touched_layers()} == {"product", "generator"}
+        # A refused edit must not count as touching: otherwise a run that tried and failed
+        # to reach the generator would be recorded as having reached it.
+        tree.write(Arm.PRODUCT_ONLY, Edit("harness/agent.py", "ok"))
+        assert {layer.value for layer in tree.touched_layers()} == {"product", "generator"}
+
+
+def test_a_snapshot_makes_the_diff_a_fact_about_the_run(tree):
+    """The decision rule reads the run's own diff, so the diff has to come from the tree
+    rather than from the proposer's account of what it did."""
+    before = tree.snapshot()
+    tree.write(Arm.PLUS_GENERATOR, Edit("proposer/history.py", "changed\nsecond line"))
+    after = tree.snapshot()
+    assert [k for k in after if before.get(k) != after[k]] == ["proposer/history.py"]
+
+
+def test_the_edit_record_carries_a_digest_so_an_edit_is_identifiable():
+    assert apply_edit.__doc__ is not None
+    assert Edit("harness/agent.py", "c").digest == Edit("harness/agent.py", "c").digest
+    assert Edit("harness/agent.py", "c").digest != Edit("harness/agent.py", "d").digest
