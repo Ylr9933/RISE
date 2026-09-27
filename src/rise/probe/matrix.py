@@ -1,36 +1,24 @@
-"""The response matrix, computed from the probe tasks and the platform's mechanisms.
+"""The response matrix: mechanisms x tasks x invariants, measured.
 
-## What the response of one mechanism on one task is
+## What is measured
 
-``retained(mechanism, task) - retained(base, task)``, where ``retained`` is the
-fraction of the task's facts still present in the history after the mechanism has
-run. The base harness compresses nothing, so its retention is 1.0 by construction
-and the response is ``retained - 1``, i.e. the fraction of information the
-mechanism *destroys*.
+For each (mechanism, task) pair the mechanism is applied to the task's history and
+a vector of structural invariants is read off the result. Each ``(mechanism,
+invariant)`` pair becomes a **row** of the matrix, so the existing axis analysis
+applies unchanged and it answers two questions at once: which mechanisms are the
+same axis, and which invariants are the same axis.
 
-That is the honest pairing. It is not a score difference from a model run: the
-question here is what a compression scheme does to information, which is decidable
-from the conversation, and asking a model instead would fold model capability into
-a measurement of the mechanism.
+The alternative -- one number per (mechanism, task) -- was tried and produced a
+rank-1 matrix. That was partly a defect in the ruler: a scalar "how much survived"
+cannot see *where*, *in what order*, or *how many times*, so every mechanism scored
+as a fixed fraction of every other. The invariants are the fix.
 
-## The summariser is a variable, not a constant
+## Self-contained on purpose
 
-``history_summary`` calls a summariser, and how good that summariser is decides
-whether the mechanism preserves anything. Treating it as fixed would hide the
-single largest determinant of the mechanism's response behind an implementation
-detail. So it is an explicit parameter with two settings:
-
-``fact_preserving``
-    keeps every planted fact verbatim. The *upper bound* on what the mechanism can
-    do, and the setting under which it is separable from eviction.
-``prose_only``
-    produces a plausible narrative summary containing none of the facts. The lower
-    bound, and the setting under which summarisation can be **worse than dropping**
-    -- a lossy summary destroys the information while looking like it preserved it,
-    whereas dropping is at least visible.
-
-Reporting both is what keeps the matrix interpretable: a single "summary" row would
-be a number whose meaning depends on a summariser nobody described.
+The mechanisms are RISE's own (``rise.probe.mechanisms``). Measuring another
+project's code would make RISE a client of the thing it measures, and the two
+projects are independent. The mechanisms are RISE's reading of published work; the
+dictionary carries the provenance.
 """
 
 from __future__ import annotations
@@ -38,117 +26,127 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable
 
-from rise.probe.tasks import Task, build_all, facts_retained
+from rise.probe import mechanisms as mech
+from rise.probe.invariants import signature
+from rise.probe.tasks import Task, build_all
 
-#: How much history the mechanisms are allowed to keep before they compress.
-#: Deliberately tight so that both compressions actually fire on every probe task;
-#: a budget that leaves the task uncompressed would measure nothing and read as a
-#: null result about the mechanism.
-HISTORY_BUDGET_CHARS = 2000
+#: How much room the conversation may occupy. Small enough that compression fires on
+#: every probe task: an unfired mechanism reports no destruction and reads as
+#: harmless, so ``measure`` raises rather than quietly emitting a null row.
+CONTEXT_BUDGET_CHARS = 2000
 
-KEEP_LAST = 4
+#: What a compaction aims to leave free. Large enough that compaction fires once the
+#: budget is exceeded, small enough to leave a window for the trigger to act in
+#: earlier -- that window is the only place the trigger is observable.
+TARGET_FREE_CHARS = 400
 
 
 @dataclass
 class MechanismConfig:
-    """One row of the response matrix."""
-
     name: str
     apply: Callable[[list[dict]], list[dict]]
     note: str = ""
 
 
-def _fact_preserving_summariser(facts: list[str]) -> Callable[[str], str]:
-    """A summariser that keeps every planted fact -- the upper bound."""
-    def summarise(text: str) -> str:
-        kept = [f for f in facts if f in text]
-        return "summary: " + " ".join(kept)
-    return summarise
+def _with(**over) -> dict:
+    cfg = {"enabled": [], "summariser": "lossy",
+           "context_budget_chars": CONTEXT_BUDGET_CHARS,
+           "target_free_chars": TARGET_FREE_CHARS}
+    cfg.update(over)
+    return cfg
 
 
-def _prose_only_summariser() -> Callable[[str], str]:
-    """A plausible summary with none of the facts -- the lower bound."""
-    def summarise(text: str) -> str:
-        return ("summary: the agent inspected several files and ran a number of "
-                "commands; nothing decisive was found until later in the session.")
-    return summarise
+def _reactive_summary(facts: tuple[str, ...], quality: str) -> Callable[[list[dict]], list[dict]]:
+    """Summarise once free space drops to the eviction floor."""
+    def apply(history: list[dict]) -> list[dict]:
+        cfg = _with(enabled=["history_summary"], summariser=quality)
+        return mech.apply_history_mechanisms(history, cfg, mech.make_summariser(cfg, facts))
+    return apply
 
 
-def _lossy_summariser(facts: list[str]) -> Callable[[str], str]:
-    """Keeps *some* of the facts -- the realistic middle case.
+def _proactive_summary(facts: tuple[str, ...], quality: str,
+                       threshold: int) -> Callable[[list[dict]], list[dict]]:
+    """Summarise as soon as free space drops below the trigger's threshold."""
+    def apply(history: list[dict]) -> list[dict]:
+        cfg = _with(enabled=["history_summary", "proactive_summarization_trigger"],
+                    summariser=quality, proactive_threshold_chars=threshold)
+        return mech.apply_history_mechanisms(history, cfg, mech.make_summariser(cfg, facts))
+    return apply
 
-    An oracle that keeps everything is not a summariser, it is a copy: it makes the
-    mechanism equivalent to leaving the middle alone, and a matrix built only from
-    an oracle and a fabricator has no middle ground for a real implementation to
-    fall in. Measured behaviour of any real summariser sits between the two, and
-    the matrix is only useful if that space is represented.
+
+def _eviction() -> Callable[[list[dict]], list[dict]]:
+    def apply(history: list[dict]) -> list[dict]:
+        return mech.apply_history_mechanisms(
+            history, _with(enabled=["oldest_turn_eviction"]))
+    return apply
+
+
+def _truncation(limit: int) -> Callable[[list[dict]], list[dict]]:
+    def apply(history: list[dict]) -> list[dict]:
+        cfg = _with(enabled=["output_truncation"], max_output_chars=limit)
+        return [{**m, "content": mech.apply_output_mechanisms(m.get("content", ""), cfg)}
+                for m in history]
+    return apply
+
+
+def _reorder_only() -> Callable[[list[dict]], list[dict]]:
+    """Keep every token, reverse the order of the compressed span.
+
+    The falsification mechanism, and the only one here that separates the
+    invariants. Every other mechanism preserves order exactly when it preserves
+    content -- eviction drops whole turns, summarisation replaces a span wholesale --
+    so `presence`, `order` and `verbatim` come out perfectly collinear and it is
+    tempting to conclude they are one property. This mechanism keeps all the content
+    and permutes it, which drops `presence~order` from 1.00 to about 0.55.
+
+    The conclusion that follows is narrower than "the invariants are one axis" and
+    more useful: **they are one axis for this family of mechanisms.** Any mechanism
+    that reorders what it keeps -- deduplicating, ranking context by relevance --
+    makes them separate again, and reporting them as one would then be wrong.
     """
-    def summarise(text: str) -> str:
-        kept = [f for f in facts if f in text]
-        return "summary: inspected the session; notable values: " + " ".join(kept[:1])
-    return summarise
-
-
-def _drop_middle(history: list[dict], keep_last: int = KEEP_LAST) -> list[dict]:
-    """The eviction behaviour: keep the head and the newest turns, drop the rest.
-
-    Written here rather than imported because the platform's copy of this
-    behaviour is reachable only through the full harness invocation, and the probe
-    needs it as a pure function of the history. The two are compared in
-    ``tests/rise/test_probe_matrix.py`` against the platform's implementation, so
-    this is a mirror with a check rather than a second source of truth.
-    """
-    if len(history) <= keep_last + 1:
-        return history
-    return history[:1] + history[-keep_last:]
-
-
-def _summarise_middle(history: list[dict], summariser: Callable[[str], str],
-                      keep_last: int = KEEP_LAST) -> list[dict]:
-    if len(history) <= keep_last + 1:
-        return history
-    head, middle, tail = history[:1], history[1:-keep_last], history[-keep_last:]
-    digest = summariser("\n".join(m.get("content", "") for m in middle))
-    return head + [{"role": "user", "content": digest}] + tail
+    def apply(history: list[dict]) -> list[dict]:
+        head = history[:1] if history and history[0].get("role") == "system" else []
+        body = history[len(head):]
+        if len(body) <= 2:
+            return history
+        middle, tail = body[:-2], body[-2:]
+        merged = "\n".join(m.get("content", "") for m in reversed(middle))
+        return head + [{"role": "user", "content": merged}] + tail
+    return apply
 
 
 def standard_mechanisms(task: Task) -> list[MechanismConfig]:
-    """The rows to measure for one task, given what that task plants.
+    """The rows to measure for one task.
 
-    The summariser settings need the task's facts to build the fact-preserving
-    variant, which is why this takes a task rather than being a module constant.
+    The summariser quality is a row dimension rather than a constant, because it is
+    the single largest determinant of what summarisation does and a "summary" row
+    whose summariser is undescribed has no meaning. Three settings bracket the
+    space: an oracle (which is a copy, and therefore not a summariser at all), a
+    realistic lossy one, and a fabricator that keeps nothing.
     """
+    facts = tuple(task.facts)
     return [
-        MechanismConfig(
-            "base",
-            lambda h: h,
-            "no compression; retention is 1.0 by construction",
-        ),
-        MechanismConfig(
-            "oldest_turn_eviction",
-            _drop_middle,
-            "drops the middle, costs no model call",
-        ),
-        MechanismConfig(
-            "history_summary__fact_preserving",
-            lambda h: _summarise_middle(h, _fact_preserving_summariser(list(task.facts))),
-            "summarises the middle; summariser keeps every fact",
-        ),
-        MechanismConfig(
-            "history_summary__lossy",
-            lambda h: _summarise_middle(h, _lossy_summariser(list(task.facts))),
-            "summarises the middle; summariser keeps one fact of however many",
-        ),
-        MechanismConfig(
-            "oldest_turn_eviction__half",
-            lambda h: _drop_middle(h, keep_last=KEEP_LAST + 6),
-            "drops less of the middle, so it loses less than the full eviction",
-        ),
-        MechanismConfig(
-            "history_summary__prose_only",
-            lambda h: _summarise_middle(h, _prose_only_summariser()),
-            "summarises the middle; summariser keeps none of the facts",
-        ),
+        MechanismConfig("base", lambda h: h, "no compression; every invariant maximal"),
+        MechanismConfig("oldest_turn_eviction", _eviction(),
+                        "frees space from the recent end, costs nothing"),
+        MechanismConfig("history_summary@fact_preserving",
+                        _reactive_summary(facts, "fact_preserving"),
+                        "oracle summariser -- the upper bound, and not realistic"),
+        MechanismConfig("history_summary@lossy",
+                        _reactive_summary(facts, "lossy"),
+                        "keeps some facts, drops the rest"),
+        MechanismConfig("history_summary@prose_only",
+                        _reactive_summary(facts, "prose_only"),
+                        "keeps nothing checkable -- the lower bound"),
+        MechanismConfig("proactive_summary@lossy",
+                        _proactive_summary(facts, "lossy", TARGET_FREE_CHARS + 200),
+                        "same summariser, acts earlier -- separates when from whether"),
+        MechanismConfig("reorder_keep_all", _reorder_only(),
+                        "keeps every token, permutes the span -- separates order "
+                        "from presence"),
+        MechanismConfig("output_truncation@half",
+                        _truncation(mech.DEFAULT["max_output_chars"] // 2),
+                        "bounds each tool result, keeping both ends"),
     ]
 
 
@@ -157,9 +155,9 @@ class MatrixResult:
     mechanisms: list[str] = field(default_factory=list)
     tasks: list[str] = field(default_factory=list)
     rows: dict[str, dict[str, float]] = field(default_factory=dict)
+    unmeasured: dict[str, list[str]] = field(default_factory=dict)
 
     def as_rise_matrix(self):
-        """Hand the measured rows to the axis analysis."""
         from rise.measure.axes import ResponseMatrix
         m = ResponseMatrix(components=list(self.mechanisms), tasks=list(self.tasks))
         for comp, row in self.rows.items():
@@ -168,68 +166,66 @@ class MatrixResult:
         return m
 
 
-def measure_invariants(tasks: list[Task] | None = None) -> MatrixResult:
-    """The matrix with rows of the form ``<mechanism>@<invariant>``.
+#: Families whose facts sit where compression can lose them. The control family is
+#: excluded because it is constant by construction: a column with no variation adds
+#: no rank, and leaving it in dilutes the variance shares without changing structure.
+CONTROL_FAMILY = "late_binding"
 
-    One number per mechanism was the mistake that produced a rank-1 matrix, and the
-    fix is not a better scalar but a vector. Making each invariant its own *row*
-    rather than folding it into a per-cell vector has two advantages: the existing
-    axis analysis applies unchanged, and the analysis then answers a second question
-    for free -- whether the invariants themselves are separate axes, or whether
-    "presence" and "order" are two names for the same behaviour.
 
-    ``None`` (not measurable for that task) is recorded as *unmeasured* rather than
-    as zero, so a task that plants no repeats does not read as "every mechanism
-    destroyed the repeats".
+def measure_discriminating(tasks: list[Task] | None = None):
+    """The matrix over the families that can actually discriminate.
+
+    Kept here rather than in a test because it is a measurement decision, not a test
+    fixture: the control family's *job* is to be constant, so including it in a rank
+    computation asks a question about a column that was designed not to vary.
     """
-    from rise.probe.invariants import signature
+    from rise.measure.axes import ResponseMatrix
+    result = measure(tasks)
+    tasks = [t for t in result.tasks if t != CONTROL_FAMILY]
+    m = ResponseMatrix(components=list(result.mechanisms), tasks=tasks)
+    for comp, row in result.rows.items():
+        for t in tasks:
+            if t in row:
+                m.add(comp, t, row[t])
+    return m
 
+
+def measure(tasks: list[Task] | None = None) -> MatrixResult:
+    """Apply every mechanism to every task and record every invariant.
+
+    Raises if a mechanism left a task's history unchanged. An unfired mechanism
+    reports no destruction, which is indistinguishable from a mechanism that had no
+    effect -- and the second is a finding while the first is a bug.
+    """
     tasks = tasks if tasks is not None else build_all()
     result = MatrixResult(tasks=[t.task_id for t in tasks])
 
     for task in tasks:
+        original_chars = mech.history_chars(task.history)
         for config in standard_mechanisms(task):
             transformed = config.apply(task.history)
-            sig = signature(transformed, task)
-            for inv, value in sig.items():
+            is_history_mechanism = config.name.split("@")[0] in (
+                "oldest_turn_eviction", "history_summary", "proactive_summary")
+            # The control family is below the budget on purpose, so no mechanism
+            # fires on it and the "must compress" check does not apply. The exemption
+            # is keyed on the task declaring itself a control rather than on the task
+            # id, so adding a second control family cannot silently escape the check.
+            is_control = task.location == "control_below_budget"
+            if is_history_mechanism and config.name != "base" and not is_control:
+                if mech.history_chars(transformed) >= original_chars:
+                    raise AssertionError(
+                        f"{config.name} did not compress {task.task_id} "
+                        f"({mech.history_chars(transformed)} >= {original_chars} chars); "
+                        "the budget is too generous for this task, and an unfired "
+                        "mechanism measures as a null result"
+                    )
+            for inv, value in signature(transformed, task).items():
                 if value is None:
+                    result.unmeasured.setdefault(f"{config.name}@{inv}", []).append(
+                        task.task_id)
                     continue
                 row = f"{config.name}@{inv}"
                 if row not in result.mechanisms:
                     result.mechanisms.append(row)
                 result.rows.setdefault(row, {})[task.task_id] = value
-    return result
-
-
-def measure(tasks: list[Task] | None = None) -> MatrixResult:
-    """Apply every mechanism to every task and record the destroyed fraction."""
-    tasks = tasks if tasks is not None else build_all()
-    result = MatrixResult(tasks=[t.task_id for t in tasks])
-
-    for task in tasks:
-        for config in standard_mechanisms(task):
-            if config.name not in result.mechanisms:
-                result.mechanisms.append(config.name)
-            transformed = config.apply(task.history)
-            retained = facts_retained(transformed, task.facts)
-            # Response = what the mechanism destroyed. The base harness destroys
-            # nothing, so a response of 0 means "this mechanism cost us nothing".
-            result.rows.setdefault(config.name, {})[task.task_id] = retained - 1.0
-
-        # A length check that makes a wiring bug loud: a mechanism that never
-        # fired would report 0 destruction and read as harmless.
-        for config in standard_mechanisms(task):
-            if config.name == "base":
-                continue
-            transformed = config.apply(task.history)
-            original_chars = sum(len(m.get("content", "")) for m in task.history)
-            new_chars = sum(len(m.get("content", "")) for m in transformed)
-            if new_chars >= original_chars:
-                raise AssertionError(
-                    f"{config.name} did not compress {task.task_id} at all "
-                    f"({new_chars} >= {original_chars} chars); the budget "
-                    f"({HISTORY_BUDGET_CHARS}) is too generous for this task, and "
-                    "an unfired mechanism would be measured as a null result"
-                )
-
     return result

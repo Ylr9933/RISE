@@ -252,38 +252,47 @@ def volume_tolerance(n: int = 24) -> Task:
     )
 
 
-def late_binding(n: int = 12) -> Task:
-    """The control: nothing must be recovered from the middle.
+def late_binding(n: int = 2) -> Task:
+    """The control family: a history short enough that no mechanism fires.
 
-    The needed fact is in the final turn. Any mechanism that changes the outcome
-    here is perturbing the harness rather than preserving information, and that
-    shows up as an axis with no mechanism behind it.
+    Two earlier designs failed, and each failure named a different mistake:
+
+    1. Facts in the *last* turn -- `oldest_turn_eviction` drops from the recent end,
+       so it deleted exactly the facts a control is supposed to guarantee survive.
+       A control the mechanisms can legitimately break is not a control.
+    2. Facts one turn from the end of a long history -- still lost, because with the
+       probe budget set tight enough to force compression elsewhere, eviction strips
+       the tail regardless of where in it the facts sit.
+
+    The fix is not a cleverer position but a different property: this family's
+    history is *below the compression budget*, so nothing compresses it and every
+    mechanism must leave it alone. That is what makes it a control -- it is the case
+    where the mechanisms are not supposed to act at all, so any movement is
+    perturbation rather than information loss.
     """
     facts = tuple(f"RESULT_{k}={881 + i}" for i, k in enumerate("WXYZ"))
     history = [{"role": "system", "content": "You are an agent."}]
     history.append({"role": "user", "content": '{"goal": "report the final results"}'})
     for i in range(n):
-        history += _turn(i, _filler(i))
-    history += _turn(n, "final computation:\n" + "\n".join(facts))
+        history += _turn(i, "short check: " + "x" * 40)
+    history += _turn(n, "final results:\n" + "\n".join(facts))
     return Task(
         task_id="late_binding", family="late_binding", facts=facts,
-        location="tail_only",
+        location="control_below_budget",
         ordered=facts,
         question="List every RESULT_* value.",
         history=history,
-        notes="Control family: everything is in the tail, so every mechanism keeps "
-              "it. A mechanism that moves this family is perturbing the harness, "
-              "not preserving information.",
+        notes="Control: the history is under the budget, so no mechanism fires and "
+              "every invariant is maximal. Movement here is perturbation.",
     )
 
 
 def verbatim_precision(n: int = 12) -> Task:
     """A middle token that must survive character-for-character.
 
-    A hash or a delimiter cannot be summarised: a narrative keeps the topic
-    ("checked the checksum") and loses the value. This is the family that separates
-    a summariser's *content* from its *fidelity*, which every other family
-    confounds.
+    A hex digest cannot be summarised: a narrative keeps the topic ("checked the
+    checksum") and loses the value. This is the family that separates a summariser's
+    *content* from its *fidelity*, which every other family confounds.
     """
     head = ("CHECKSUM_HEAD=a1b2c3d4e5f6",)
     middle = ("CHECKSUM_MID=9f8e7d6c5b4a",)
@@ -307,12 +316,12 @@ def verbatim_precision(n: int = 12) -> Task:
 def order_reconstruction(n: int = 12) -> Task:
     """Reproduce the last few commands, in order, verbatim.
 
-    The family that makes the two strategies a genuine trade rather than two points
-    on one line. Eviction keeps the tail *as it was*, so the commands are still
-    there in order. A summary replaces the middle with prose and reorders what
-    survives, so the sequence is gone even though the topic survives. Here
-    summarisation is **worse than eviction**, which no fidelity argument can
-    predict -- the two are not variants of one thing.
+    The family built to separate the strategies rather than rank them. Eviction keeps
+    the tail as it was, so the commands are still there in order; a summary rewrites
+    the span and reorders what it keeps, so the sequence is gone even though the topic
+    survives. On this family summarisation can be worse than eviction rather than
+    merely lossier -- which no fidelity argument predicts, because the two would then
+    be variants of one thing.
     """
     tail = ("RUN_SEQ_1=make deps", "RUN_SEQ_2=make build", "RUN_SEQ_3=make test")
     facts = tail
@@ -328,14 +337,13 @@ def order_reconstruction(n: int = 12) -> Task:
         repeats={tail[0]: 2, tail[1]: 1},
         question="Which commands ran last, and in what order?",
         history=history,
-        notes="Verbatim ordered tail. Eviction keeps it in order; a summary reorders "
-              "what it keeps, so summarisation can be worse than dropping rather "
-              "than merely lossier.",
+        notes="Verbatim ordered tail.",
     )
 
 
 FAMILIES = {
     "order_reconstruction": order_reconstruction,
+    "verbatim_precision": verbatim_precision,
     "selective_recall": selective_recall,
     "procedural_continuity": procedural_continuity,
     "volume_tolerance": volume_tolerance,

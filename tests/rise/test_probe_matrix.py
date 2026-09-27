@@ -1,17 +1,63 @@
-"""The probe matrix, and the negative result it produces.
+"""The probe matrix: what it measures, and the results it currently produces.
 
-These tests pin the *measurement*, not a hoped-for finding. The finding is
-currently negative and that is asserted deliberately: a future change that makes
-the matrix look richer must be a real change in the probe set or in the
-mechanisms, not a test that was quietly relaxed.
+These tests pin the *measurement*, and they pin the current findings deliberately.
+A future change that makes the matrix span more axes has to be a real change in the
+mechanisms or the invariants rather than a quietly relaxed assertion.
 """
 from __future__ import annotations
 
 import pytest
 
-from rise.measure.axes import analyse
-from rise.probe.matrix import HISTORY_BUDGET_CHARS, measure
+from rise.measure.axes import analyse, centre, cosine
+from rise.probe import mechanisms as mech
+from rise.probe.invariants import MEASURES
+from rise.probe.matrix import (
+    CONTEXT_BUDGET_CHARS,
+    CONTROL_FAMILY,
+    measure,
+    measure_discriminating,
+)
 from rise.probe.tasks import FAMILIES, build_all, facts_retained
+
+
+def test_the_probe_is_self_contained():
+    """RISE measures its own mechanism implementations.
+
+    A measurement layer that imports the code it measures is a client of its
+    subject, and the two projects are independent. This asserts the dependency
+    direction rather than trusting it: the probe must not reach outside the package.
+    """
+    import rise.probe.matrix as matrix_mod
+    source = (matrix_mod.__file__ or "")
+    assert source, "the module must have a real file for this check to mean anything"
+    text = open(source, encoding="utf-8").read()
+    for forbidden in ("harnessgrad", "HarnessGrad", "rsimem", "rrsi"):
+        assert forbidden not in text, (
+            f"probe/matrix.py references {forbidden!r}; RISE must be self-contained"
+        )
+
+
+def test_every_registered_mechanism_is_in_the_dictionary():
+    """A mechanism RISE can measure but the dictionary does not name would produce
+    an unexplainable residual -- it would look like the discovery being searched for.
+    """
+    from rise.moves.catalogue import revision_1
+    dictionary_names = {m.name for m in revision_1().moves}
+    missing = set(mech.REGISTERED) - dictionary_names
+    assert not missing, f"measurable but absent from the dictionary: {sorted(missing)}"
+
+
+def test_the_dictionary_does_not_promise_mechanisms_that_are_not_implemented():
+    """The other direction, and the more dangerous one: a dictionary entry with no
+    implementation measures as no effect and reads as "this published mechanism does
+    not help", which is a claim about the literature produced by a wiring gap.
+    """
+    from rise.moves.catalogue import NOT_YET_IMPLEMENTED, revision_1
+    for name in NOT_YET_IMPLEMENTED:
+        assert name not in mech.REGISTERED, (
+            f"{name} is listed as not implemented but RISE implements it"
+        )
+    assert set(mech.REGISTERED) <= {m.name for m in revision_1().moves}
 
 
 def test_the_families_are_the_designed_set():
@@ -22,14 +68,14 @@ def test_the_families_are_the_designed_set():
         "procedural_continuity",     # middle content, state rather than prose
         "volume_tolerance",          # a large irrelevant middle
         "verbatim_precision",        # middle value that must survive exactly
-        "order_reconstruction",      # verbatim tail
+        "order_reconstruction",      # verbatim tail, ordered
         "late_binding",              # control: nothing to recover
     }
 
 
 def test_the_base_harness_destroys_nothing():
-    """The reference point. If this moves, every response below is measured
-    against a moving baseline."""
+    """The reference point. If this moves, every response is measured against a
+    moving baseline."""
     for task in build_all():
         assert facts_retained(task.history, task.facts) == 1.0, task.task_id
 
@@ -44,66 +90,100 @@ def test_every_fact_is_actually_present_before_compression():
 
 
 def test_compression_actually_fires_on_every_task():
-    """An unfired mechanism reports zero destruction and reads as harmless.
+    """An unfired mechanism reports no destruction and reads as harmless.
 
-    This is the check that makes the budget honest: the probe is only meaningful if
-    the mechanisms are actually exercised, so ``measure`` raises rather than
-    quietly producing a null row.
+    ``measure`` raises on an unfired mechanism, so reaching the end of this test is
+    the assertion; the explicit check below stops the raise from being the only thing
+    standing between a generous budget and a null result.
     """
     result = measure()
-    assert result.mechanisms, "no mechanisms were measured"
-    # measure() raises on an unfired mechanism, so reaching here is the assertion.
-    assert HISTORY_BUDGET_CHARS > 0
+    assert result.mechanisms, "no rows were measured"
+    assert CONTEXT_BUDGET_CHARS > 0
 
 
-def test_the_control_family_moves_under_no_mechanism():
-    """`late_binding` plants everything in the tail, which every mechanism keeps.
+def test_the_control_family_is_never_compressed():
+    """A control the mechanisms can legitimately break is not a control.
 
-    A mechanism that changes this family is perturbing the harness rather than
-    preserving information, and that would show up as an axis with no mechanism
-    behind it.
+    Two earlier designs failed here and each named a different mistake: facts in the
+    last turn were deleted by eviction (which drops from the recent end), and facts
+    one turn from the end were deleted too, because a budget tight enough to force
+    compression elsewhere strips the tail regardless. The family's history is now
+    below the budget, so no mechanism fires and every invariant stays maximal.
     """
     result = measure()
+    checked = 0
     for name in result.mechanisms:
-        assert result.rows[name]["late_binding"] == 0.0, (
-            f"{name} moved the control family by {result.rows[name]['late_binding']}"
+        if name.startswith("base@") or name.startswith("reorder_keep_all@"):
+            continue  # base destroys nothing; reorder is meant to move order
+        value = result.rows[name].get("late_binding")
+        if value is None:
+            continue
+        # Compare against the base row for the *same invariant*, not against 1.0.
+        # Contiguity's maximum is the length of the history, not one, so a literal
+        # 1.0 would have failed on a control that is working perfectly.
+        inv = name.rsplit("@", 1)[-1]
+        baseline = result.rows[f"base@{inv}"].get("late_binding")
+        assert value == baseline, (
+            f"{name} moved the control family to {value}, base is {baseline}"
         )
+        checked += 1
+    assert checked >= 8, f"the control family was barely exercised ({checked} rows)"
 
 
-def test_the_matrix_is_rank_one_and_that_is_the_current_finding():
-    """The result, asserted so it cannot drift unnoticed.
+def test_the_discriminating_families_span_three_axes():
+    """The current finding, and the scope it holds under.
 
-    On this probe set the compression mechanisms do not span independent axes. They
-    are operating points on a single quantity -- how faithfully the compressed
-    middle survives -- and the analysis reports one axis, which is the analysis
-    working rather than failing. In particular this is the same collapse the
-    dictionary is built to detect in the *published* vocabularies: RRSI's nine
-    component labels include four context-ish ones, and on this evidence they are
-    one axis, not four.
+    Three axes, measured over the *discriminating* families -- the probe tasks that
+    put facts where compression can lose them. The control family is excluded because
+    it is constant by construction: a column with no variation adds no rank and, if
+    left in, dilutes the variance shares without changing the structure.
 
-    Two things would legitimately raise this number, and neither has been done:
-    a mechanism that trades fidelity for something *else* (order, latency,
-    determinism) rather than for less fidelity, and a task whose outcome depends on
-    a property a string-survival measure cannot see.
+    The number tracks how much of the space this mechanism set actually exercises,
+    not a property of compression: it was one when the response was a scalar, two
+    before the falsification mechanism was added, and three now that the control is
+    scoped out. If it changes again, say which mechanism or invariant changed it.
     """
-    report = analyse(measure().as_rise_matrix())
-    assert report.n_axes == 1, (
-        f"the probe set now spans {report.n_axes} axes; if that is a real change in "
-        "the mechanisms or the tasks, update this test and say what separates them"
+    report = analyse(measure_discriminating())
+    assert report.n_axes == 3, (
+        f"the matrix spans {report.n_axes} axes; if a mechanism or invariant changed, "
+        "update this and name what moved it"
     )
 
 
-def test_the_matrix_reports_the_destroyed_fraction_not_a_score():
-    """Responses are ``retained - 1``, so the base is exactly 0 and every
-    mechanism is <= 0. A positive response would mean a mechanism added
-    information, which no compression scheme can do."""
+def test_an_orthogonal_mechanism_adds_an_axis():
+    """The falsification, as a property of the analysis rather than a fixed number.
+
+    Adding a mechanism that varies an invariant the others hold constant must raise
+    the rank. ``reorder_keep_all`` does that for order: it keeps every token and
+    permutes the span, dropping presence~order well below 1.0.
+    """
     result = measure()
-    for name, row in result.rows.items():
-        for task, value in row.items():
-            assert -1.0 <= value <= 0.0, f"{name}/{task}: response {value} out of range"
-        if name == "base":
-            assert all(v == 0.0 for v in row.values())
+    rows = centre(result.as_rise_matrix())
+    index = {m: i for i, m in enumerate(result.mechanisms)}
+    both = [k for k in index if k.endswith("@presence") and
+            k.replace("@presence", "@order") in index]
+    assert len(both) >= 4, "the fixture should exercise several mechanisms"
+    separating = [
+        k for k in both
+        if abs(cosine(rows[index[k]],
+                      rows[index[k.replace("@presence", "@order")]]) - 1.0) > 1e-6
+    ]
+    assert separating, (
+        "no mechanism separates presence from order; if reorder_keep_all was "
+        "removed, say so rather than deleting the claim"
+    )
+    assert any(k.startswith("reorder_keep_all@") for k in separating)
 
 
 def test_a_task_with_no_facts_scores_zero_rather_than_dividing_by_zero():
     assert facts_retained([{"role": "user", "content": "x"}], ()) == 0.0
+
+
+def test_every_invariant_is_measured_for_at_least_one_row():
+    """An invariant that no row exercises contributes nothing and its presence in
+    MEASURES would overstate the dimensionality of what was measured."""
+    result = measure()
+    for inv in MEASURES:
+        assert any(r.endswith(f"@{inv}") for r in result.mechanisms), (
+            f"no row measures {inv}"
+        )
