@@ -78,7 +78,7 @@ MAX_TOKENS = 4096
 #: long observations would otherwise grow without limit, and the bound is stated to the model
 #: rather than applied silently: an agent that cannot see that turns were dropped will
 #: conclude it never tried something.
-HISTORY_KEPT = 24
+HISTORY_KEPT = 8
 
 #: Consecutive transport failures tolerated before the episode ends. One is worth retrying
 #: -- gateways drop connections -- but a policy that is unreachable will not become

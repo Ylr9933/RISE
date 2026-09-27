@@ -24,8 +24,8 @@ from harness.tools import ACTIONS, REQUIRED_ARGS, Action
 #: Characters of tool output kept per turn. Chosen so a full task instruction and a test
 #: failure both survive: the failures that matter are at the end of pytest output, so the
 #: tail is kept and the head is dropped, which is the opposite of the usual default.
-OBSERVATION_LIMIT = 6000
-TAIL_KEPT = 4000
+OBSERVATION_LIMIT = 2500
+TAIL_KEPT = 1800
 HEAD_KEPT = OBSERVATION_LIMIT - TAIL_KEPT
 
 
