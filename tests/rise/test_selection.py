@@ -215,3 +215,13 @@ def test_a_pool_confined_to_the_middle_says_the_band_is_narrower_than_nominal():
 
 def test_an_empty_pool_has_no_effective_band_rather_than_a_default():
     assert select([]).effective_band() is None
+
+
+def test_a_pool_smaller_than_the_held_out_request_says_the_pool_failed():
+    """A negative held-in count is nonsense in a readout, and the situation it stands for is
+    not a split that needs adjusting -- it is a pool that failed the calibration."""
+    split = allocate(_kept(7), held_out=30, minimum_held_in=20)
+    assert len(split.held_in) == 0
+    assert any("no held-in half at all" in c for c in split.caveats)
+    assert not any("leaves -" in c or "leaves -" in c for c in split.caveats), \
+        "a negative held-in count must not appear in a readout"

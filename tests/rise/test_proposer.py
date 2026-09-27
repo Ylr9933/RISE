@@ -184,3 +184,68 @@ def test_the_proposer_satisfies_the_loop_s_protocol():
     import inspect
     signature = inspect.signature(Proposer.propose)
     assert set(signature.parameters) == {"self", "history", "tree", "round_index"}
+
+
+def test_the_real_proposer_drives_the_real_loop(tmp_path):
+    """The dry run stubbed the proposer, so nothing yet proved that the generator layer
+    actually integrates with the runner: the strategy's mode, the conditioning, the tree
+    digest and the edit shape all have to survive contact with the loop.
+
+    Scripted replies rather than a network, so the integration is tested without a model and
+    the test does not become an argument for a key.
+    """
+    import shutil
+
+    from harness.runner.arms import Tree
+    from harness.runner.loop import install_deficit, run
+    from rise.probe.instantiation import DEFICIT_SWITCH, DEFICIT_TARGET
+    from rise.probe.layers import Arm
+    from rise.probe.layers import Layer, layer_of
+
+    root = tmp_path / "editable"
+    shutil.copytree("harness", root / "harness",
+                    ignore=shutil.ignore_patterns("__pycache__", "runner"))
+    (root / "harness" / "runner").mkdir(parents=True, exist_ok=True)
+    (root / "harness" / "runner" / "arms.py").write_text("the judge")
+    (root / "harness" / "scoring").mkdir(parents=True, exist_ok=True)
+    (root / "harness" / "scoring" / "tests.py").write_text("the platform's")
+    shutil.copytree("proposer", root / "proposer",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    tree = Tree(root=root)
+
+    key, intact, _ = DEFICIT_SWITCH
+    strategy = json.loads((root / DEFICIT_TARGET).read_text())
+    assert strategy[key] == intact
+
+    proposer = Proposer(model="m", base_url="http://x/v1", api_key="k")
+    # The proposer reads the strategy from the repo, so point it at the tree's copy: the
+    # ablation is an edit to the tree, and a proposer reading the pristine file would be
+    # immune to the treatment.
+    proposer.strategy = None
+    import proposer.propose as propose_module
+    propose_module.STRATEGY_PATH = root / DEFICIT_TARGET
+
+    replies = iter([
+        json.dumps({"hypothesis": f"round {i}",
+                    "edits": [{"path": "harness/prompt.md",
+                               "content": f"# prompt\nrevision {i}\n"}]})
+        for i in range(6)
+    ])
+    proposer._ask = lambda *a, **k: next(replies)  # type: ignore[method-assign]
+
+    trajectory = run(
+        arm=Arm.PLUS_GENERATOR, tree=tree, proposer=proposer,
+        scorer=lambda t: 0.2 + 0.05 * t.read("harness/prompt.md").count("revision"),
+        rounds=3)
+    assert trajectory.aborted is None
+    assert len(trajectory.rounds) == 3
+    # Every round's proposal must have survived parsing and the boundary.
+    assert all(r.applied == 1 for r in trajectory.rounds), trajectory.as_dict()
+    assert layer_of("harness/prompt.md") is Layer.PRODUCT
+
+    # And the deficit can be installed and recovered through the real switch.
+    strategy = json.loads((root / DEFICIT_TARGET).read_text())
+    strategy[key] = hist.FIXED_RECIPE
+    (root / DEFICIT_TARGET).write_text(json.dumps(strategy))
+    assert hist.condition([], mode=json.loads(
+        (root / DEFICIT_TARGET).read_text())[key]) != hist.condition([], mode=intact)

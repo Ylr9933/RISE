@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Calibration pass: score the base harness on the task pool, then freeze the split.
+
+    python3 tools/calibrate.py --pool tools/rrsi/tb21_registry.json \\
+        --attempts 20 --held-out 30 --out runs/calibration.json
+
+Three passes, in this order and for these reasons:
+
+    score      the base harness on every task in the pool, unevolved, k attempts each
+    select     keep the tasks whose baseline INTERVAL lies inside the band
+    split      allocate the kept tasks, spreading baseline over both halves
+
+The middle pass decides whether the rest is meaningful. Selecting on a point estimate
+selects for having measured high -- along the study's own predictor -- so a task is kept only
+when its interval fits inside the band, and the tasks whose interval straddles an edge are
+reported as undecided. A pool that returns too few decidable tasks is a finding about the
+pool, not a reason to relax the rule.
+
+**Nothing here is scored on a candidate.** The pass runs the base harness, because a task
+chosen for a candidate's benefit would be chosen for the treatment and the two arms would
+then face different task sets.
+
+The output is frozen: task names, baselines, intervals and the attempt count are written to a
+file, so a run can be reproduced and so a task set that changed between runs is visible
+rather than silent.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import subprocess
+import sys
+import time
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "src"))
+
+from rise.measure.band import WORKABLE_BAND                         # noqa: E402
+from rise.probe.selection import (                                  # noqa: E402
+    Measured,
+    allocate,
+    render,
+    select,
+)
+
+
+def pool_tasks(registry_path: pathlib.Path) -> list[str]:
+    entry = json.loads(registry_path.read_text())[0]
+    return sorted(t["name"] for t in entry["tasks"])
+
+
+def _resolved_attempts(logs: pathlib.Path) -> int | None:
+    """How many attempts passed, read from Harbor's own results.
+
+    Read rather than recomputed: a script that decided success itself would be scoring the
+    agent, and the design lists scoring as the platform's.
+    """
+    for path in sorted(logs.rglob("results.json")):
+        try:
+            data = json.loads(path.read_text())
+        except Exception:  # noqa: BLE001
+            continue
+        if not isinstance(data, dict):
+            continue
+        for key in ("n_resolved", "resolved", "n_passed"):
+            if isinstance(data.get(key), int):
+                return data[key]
+        trials = data.get("trials")
+        if isinstance(trials, list):
+            return sum(1 for t in trials
+                       if isinstance(t, dict) and t.get("resolved") is True)
+    return None
+
+
+def run_harbor(*, task: str, attempts: int, registry: pathlib.Path, dataset: str,
+               agent_import_path: str, logs: pathlib.Path) -> tuple[int, str]:
+    """One task, `attempts` trials. Returns (successes, note).
+
+    Harbor's own tests decide success, which is what makes the score a held-fixed item rather
+    than an intention.
+    """
+    command = [
+        "harbor", "run", "-d", dataset,
+        "--registry-path", str(registry),
+        "--task", task,
+        "--n-attempts", str(attempts),
+        "--agent-import-path", agent_import_path,
+        "--logs-dir", str(logs),
+    ]
+    try:
+        proc = subprocess.run(command, capture_output=True, text=True, timeout=7200)
+    except subprocess.TimeoutExpired:
+        return 0, "timeout after 2 hours"
+    except FileNotFoundError:
+        return 0, "harbor is not on PATH"
+    if proc.returncode != 0:
+        return 0, f"harbor exited {proc.returncode}: {(proc.stderr or '')[-200:]}"
+    resolved = _resolved_attempts(logs)
+    if resolved is None:
+        return 0, "no results file found under the logs directory"
+    return resolved, ""
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pool", default="tools/rrsi/tb21_registry.json")
+    parser.add_argument("--dataset", default="terminal-bench@2.1")
+    parser.add_argument("--agent-import-path", default="harness.agent:HarnessAgent")
+    parser.add_argument("--attempts", type=int, default=20,
+                        help="trials per task. A task needs about 35 attempts at zero "
+                             "successes before it can be called too hard rather than "
+                             "undecided, so a small count produces no exclusions and many "
+                             "undecided tasks")
+    parser.add_argument("--held-out", type=int, default=30)
+    parser.add_argument("--minimum-held-in", type=int, default=20)
+    parser.add_argument("--out", default="runs/calibration.json")
+    parser.add_argument("--scores", default=None,
+                        help="read counts from a JSON file instead of running Harbor, so the "
+                             "selection and split can be exercised without a platform")
+    args = parser.parse_args()
+
+    registry = pathlib.Path(args.pool)
+    tasks = pool_tasks(registry)
+    print(f"pool: {len(tasks)} tasks from {registry}", file=sys.stderr)
+
+    if args.scores:
+        raw = json.loads(pathlib.Path(args.scores).read_text())
+        measured = [Measured(t, successes=int(raw[t]["successes"]),
+                             trials=int(raw[t]["trials"]))
+                    for t in tasks if t in raw]
+        missing = [t for t in tasks if t not in raw]
+        if missing:
+            print(f"note: {len(missing)} pool tasks have no score and are unmeasured",
+                  file=sys.stderr)
+    else:
+        logs = pathlib.Path("runs/calibration_logs")
+        measured = []
+        started = time.time()
+        for index, task in enumerate(tasks, start=1):
+            successes, note = run_harbor(task=task, attempts=args.attempts,
+                                         registry=registry, dataset=args.dataset,
+                                         agent_import_path=args.agent_import_path,
+                                         logs=logs / task)
+            measured.append(Measured(task, successes=successes, trials=args.attempts,
+                                     error=note))
+            rate = (time.time() - started) / index
+            print(f"  [{index}/{len(tasks)}] {task}: {successes}/{args.attempts}"
+                  + (f"  ({note})" if note else "")
+                  + f"   eta {(len(tasks) - index) * rate / 60:.0f} min", file=sys.stderr)
+
+    selection = select(measured, band=WORKABLE_BAND)
+    print(render(selection), file=sys.stderr)
+
+    kept = [m for m in measured if m.task in set(selection.kept)]
+    split = allocate(kept, held_out=args.held_out, minimum_held_in=args.minimum_held_in)
+    print(render(split), file=sys.stderr)
+
+    out = pathlib.Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({
+        "pool": str(registry), "dataset": args.dataset,
+        "attempts_per_task": args.attempts, "band": list(WORKABLE_BAND),
+        "selection": selection.as_dict(),
+        "measured": [{"task": m.task, "successes": m.successes, "trials": m.trials,
+                      "baseline": m.baseline, "interval": list(m.interval),
+                      "error": m.error} for m in measured],
+        "split": split.as_dict(),
+    }, indent=1))
+
+    needed = args.held_out + args.minimum_held_in
+    if selection.n_kept < needed:
+        print(f"\nNOT RUNNABLE: {selection.n_kept} decidable tasks, {needed} needed. The "
+              "response is a second task source, not a bigger attempt budget on this one.",
+              file=sys.stderr)
+        return 2
+    print(f"\nfrozen: {len(split.held_in)} held-in / {len(split.held_out)} held-out "
+          f"-> {out}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

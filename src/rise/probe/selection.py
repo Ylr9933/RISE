@@ -293,7 +293,13 @@ def allocate(measured: list[Measured], *, held_out: int,
     kept.sort(key=lambda m: (m.baseline, m.task))
     caveats: list[str] = []
 
-    if len(kept) - held_out < minimum_held_in:
+    if held_out >= len(kept):
+        caveats.append(
+            f"held-out was asked for {held_out} tasks and only {len(kept)} are available, "
+            "so there is no held-in half at all and the loop has nothing to evolve against. "
+            "This is a pool that failed the calibration, not a split that needs adjusting"
+        )
+    elif len(kept) - held_out < minimum_held_in:
         caveats.append(
             f"allocating {held_out} to held-out leaves {len(kept) - held_out} held-in, "
             f"below the minimum of {minimum_held_in}: the loop would be given a set small "
