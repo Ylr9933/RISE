@@ -174,3 +174,52 @@ def test_the_edit_record_carries_a_digest_so_an_edit_is_identifiable():
     assert apply_edit.__doc__ is not None
     assert Edit("harness/agent.py", "c").digest == Edit("harness/agent.py", "c").digest
     assert Edit("harness/agent.py", "c").digest != Edit("harness/agent.py", "d").digest
+
+
+# -- the whole instrument, dry ------------------------------------------------------
+
+def test_the_whole_instrument_dry_runs_without_a_model():
+    """The expensive failure is a loop that runs for two days and then turns out to have
+    compared the wrong things. Everything the run depends on that does not depend on a model
+    is exercised here: the four conditions, the boundary under hostile edits, the deficit
+    installation, the recovery path, and the acceptance rule.
+
+    Run as a test rather than only as a script so it cannot rot while the real runs are being
+    set up.
+    """
+    import importlib.util
+    import sys
+
+    path = Path("tools/dry_run_loop.py")
+    if not path.is_file():
+        pytest.skip("dry run script not present")
+    spec = importlib.util.spec_from_file_location("dry_run_loop", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["dry_run_loop"] = module
+    spec.loader.exec_module(module)
+    assert module.main() == 0
+
+
+def test_the_loop_records_a_round_s_touches_rather_than_the_run_s(tmp_path):
+    """`Tree.touched_layers` is cumulative, so using it per round would report the generator
+    as touched from round zero and make the treatment-applied check vacuous."""
+    from harness.runner.loop import run
+
+    class Late:
+        def __init__(self):
+            self.n = 0
+
+        def propose(self, *, history, tree, round_index):
+            self.n += 1
+            edits = [Edit("harness/agent.py", f"product {round_index}")]
+            if round_index >= 2:
+                edits.append(Edit("proposer/history.py", f"generator {round_index}"))
+            return edits
+
+    tree = _make_tree(str(tmp_path))
+    trajectory = run(arm=Arm.PLUS_GENERATOR, tree=tree, proposer=Late(),
+                     scorer=lambda t: 1.0 + 0.1 * t.read("harness/agent.py").count("product"),
+                     rounds=4)
+    assert trajectory.ever_touched_generator
+    assert [r.touched for r in trajectory.rounds] == [
+        ["product"], ["product"], ["generator", "product"], ["generator", "product"]]
