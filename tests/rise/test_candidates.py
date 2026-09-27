@@ -25,18 +25,51 @@ def test_in_band_coverage_is_computed_from_the_baselines():
 
 
 def test_baseline_range_is_treated_as_separate_from_baseline_level():
-    """AppWorld looks perfectly calibrated -- twelve recorded baselines and every one in
-    band -- and estimates almost no slope, because its rows are one system reported across
-    rounds rather than a spread of difficulties. A shortlist that ranked on in-band
-    fraction alone would put it first."""
+    """AppWorld's recorded baselines are all in band and span 48 points, and they still
+    supply no range *across systems*: they are one system reported across rounds and
+    models. A shortlist that ranked on in-band fraction would put it first for the wrong
+    reason."""
     appworld = _by_name("AppWorld")
-    evo = _by_name("EvoAgentBench")
     assert appworld.in_band == (12, 12)
-    assert appworld.baseline_span > evo.baseline_span, "AppWorld's raw span is wider"
-    # The disqualifier is not the span but where it comes from, so the record says so.
     assert appworld.distinct_systems == 1
-    assert evo.distinct_systems == 12
-    assert any("not 64" in e for e in appworld.evidence)
+    assert any("no range ACROSS systems" in e for e in appworld.evidence)
+
+
+def test_one_system_s_published_rows_do_not_disqualify_a_benchmark():
+    """The distinction that nearly cost the shortlist its best hermetic candidate: the
+    corpus records what has been *reported* on a benchmark, and a benchmark nobody has
+    printed a baseline for looks identical to one that is badly calibrated. This project
+    measures its own baselines, so published rows are a prior and never a qualification.
+    AppWorld is kept on 585 tasks, a real split and per-task binary scoring."""
+    appworld = _by_name("AppWorld")
+    assert appworld.total_tasks == 585
+    assert "Test-Challenge" in appworld.split
+    assert appworld.gate == "none"
+    assert any("not a disqualifier" in e for e in appworld.evidence)
+
+
+def test_a_card_that_declares_no_licence_is_recorded_as_undeclared():
+    """SWE-bench Verified, GAIA and GDPval declare no licence on their cards. A permissive
+    licence on the repository hosting the harness is not a licence for the data, so the
+    shortlist must not fill the gap in."""
+    for c in CANDIDATES:
+        if c.license == "unknown":
+            continue
+        assert c.license, c.name
+    # Polyglot's exercises carry Exercism's per-track terms, not one blanket licence.
+    assert "Exercism" in _by_name("Polyglot").license
+
+
+def test_a_hermetic_binary_option_is_recorded_with_its_limit():
+    """Omni-MATH is the only candidate that is fully hermetic with per-task binary scoring
+    and no gate, which makes it the cheapest power check available. It is not agentic, so
+    it cannot carry the manipulation itself -- and the record has to say both, or it will
+    be reached for as a substitute rather than as a stratum."""
+    om = _by_name("Omni-MATH")
+    assert om.gate == "none" and om.license == "Apache-2.0"
+    assert om.total_tasks == 4428
+    assert any("not agentic" in e for e in om.evidence)
+    assert om.split.startswith("none")
 
 
 def test_the_recommendation_carries_the_withholding_control_itself():

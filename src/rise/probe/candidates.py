@@ -22,8 +22,18 @@ Per benchmark, over primary seed-to-evolved pairs with both numbers reported:
     SWE-bench Verified, LiveCodeBench, BrowseComp-Plus, GDPval, OmniMath
                       each in band in at least one published configuration
 
-The trap is that a benchmark whose published baselines are all in band is not thereby a
-good task set. Two further things have to hold, and the corpus is where they show up:
+**What the corpus can and cannot say about a candidate.** A benchmark with no published
+baselines in the corpus is not thereby unsuitable -- the corpus records what has been
+*reported* on a benchmark, and a benchmark nobody has printed a baseline for looks
+identical to one that is badly calibrated. This project measures its own baselines in the
+calibration pass, so a candidate's published rows are a convenience and a prior, never a
+qualification. AppWorld is the case that matters: it has one system's rows here and is
+still one of the two best candidates, because it has 585 tasks across a real train and
+test-and-challenge split, per-task binary scoring, and no gate.
+
+The trap is the opposite one: a benchmark whose published baselines are all in band is not
+thereby a good task set. Two further things have to hold, and the corpus is where they show
+up:
 
 **Range, not level.** A suite whose tasks all sit at the same baseline cannot estimate a
 slope, however well calibrated that baseline is. AppWorld's recorded rows are all inside
@@ -71,6 +81,10 @@ class Candidate:
     per_task_scoring: bool | str
     split: str
     license: str = "unknown"
+    """The licence of the artefact as its own card declares it. Several cards declare none
+    -- SWE-bench Verified, GAIA and GDPval -- which is recorded as undeclared rather than
+    filled in from the repository that hosts the harness, because a permissive code licence
+    is not a data licence."""
     gate: str = "unknown"
     redistributes_tasks: bool | str = "unknown"
     distinct_systems: int = 0
@@ -206,18 +220,62 @@ CANDIDATES: tuple[Candidate, ...] = (
     ),
     Candidate(
         name="AppWorld",
-        domains=("agentic app tasks, Test-Normal and Test-Challenge",),
-        total_tasks=None,
+        domains=("agentic app tasks; Test-Normal and Test-Challenge",),
+        total_tasks=585,
         observed_baselines=(15.1, 21.6, 33.9, 34.5, 41.5, 42.4, 42.9, 46.4, 54.2, 54.8,
                             61.9, 63.7),
-        per_task_scoring="binary per task; TGC and SGC reported separately",
-        split="Test-Normal and Test-Challenge, both public",
+        per_task_scoring="binary per task -- Task Goal Completion is the fraction of tasks "
+                         "passing all state-based unit tests, so a task is pass or fail. "
+                         "Per-task reports are first-class: "
+                         "experiments/outputs/{exp}/tasks/{task_id}/evaluation/report.md",
+        split="750 tasks as 250 scenarios x 3: Train 105, Dev 60, Test-Normal 168, "
+              "Test-Challenge 417. Train and dev ship full ground truth; the test splits "
+              "ship evaluation programs only, so they can be scored locally without "
+              "submission",
+        license="Apache-2.0, with a protected part in an encrypted .bundle whose "
+                "redistribution must stay encrypted",
+        gate="none",
+        redistributes_tasks="yes -- the environment is a pip package and needs no external "
+                            "network",
         distinct_systems=1,
-        evidence=("64 in-band rows in the corpus -- but they are one system (ACE) "
-                  "reported across rounds, so the effective number of independent "
-                  "baselines is 4 models on 3 splits, not 64",
-                  "recorded here as the example of a benchmark that looks perfectly "
-                  "calibrated and supplies almost no baseline range"),
+        evidence=("arXiv:2407.18901 section 3.4 for the counts and the four splits",
+                  "12 published baselines in the corpus, every one inside the band -- but "
+                  "they are one system (ACE) reported across rounds and models, so the "
+                  "corpus supplies no range ACROSS systems",
+                  "executes LLM-written Python in-process by default, guarded by AST "
+                  "static analysis and a stdlib monkeypatch, with a Docker server mode "
+                  "available -- containment is a hard requirement for a harness that "
+                  "rewrites its own code",
+                  "the corpus rows are not a disqualifier: a benchmark's published rows "
+                  "say what has been reported on it, not what it can supply. This project "
+                  "measures its own baselines in the calibration pass, so one system's "
+                  "rows cost us a prior and not a candidate",
+                  "no published dollar cost, though the official agents carry a "
+                  "UsageTracker so a run's cost is measurable"),
+    ),
+    Candidate(
+        name="Omni-MATH",
+        domains=("competition mathematics, 33 subdomains, 10 difficulty levels",),
+        total_tasks=4428,
+        observed_baselines=(30.0, 33.9, 43.0, 44.0),
+        per_task_scoring="binary per problem -- a judge decides equivalence, and a "
+                         "rule-based evaluator was released after the paper",
+        split="none. 4,428 problems in a single set, so any held-out split has to be "
+              "defined by the experimenter and declared",
+        license="Apache-2.0",
+        gate="none",
+        redistributes_tasks="yes -- the problems are on HuggingFace and in the repo",
+        distinct_systems=1,
+        evidence=("arXiv:2410.07985; the problems are Apache-2.0 and ungated",
+                  "the only candidate here that is fully hermetic with per-task binary "
+                  "scoring and no gate: no Docker, no code execution, and the judge can "
+                  "run locally as Omni-Judge (a Llama-3-8B fine-tune, about 95 per cent "
+                  "agreement with GPT-4o) or as a rule-based evaluator",
+                  "already the Reasoning domain of EvoAgentBench, so the two candidates "
+                  "share a stratum rather than duplicating one",
+                  "not agentic: it exercises no tools and no harness behaviour, so it "
+                  "cannot carry the two-arm manipulation on its own and is only useful as "
+                  "a cheap power check or as one stratum of a multi-domain set"),
     ),
     Candidate(
         name="Polyglot (Aider)",
@@ -227,7 +285,9 @@ CANDIDATES: tuple[Candidate, ...] = (
         per_task_scoring="binary per task, unit tests",
         split="none published; the DGM screens on 10 tasks and expands to a 50-task "
               "random subset when an agent exceeds 40 per cent",
-        license="MIT",
+        license="none blanket -- the exercises are Exercism content under Exercism's "
+                "per-track open-source terms, and the polyglot repo declares no single "
+                "licence over them",
         distinct_systems=4,
         evidence=("github.com/Aider-AI/polyglot-benchmark: 225 Exercism exercises "
                   "selected as those solved by at most 3 of 7 models out of 697",
