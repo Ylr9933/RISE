@@ -77,6 +77,12 @@ HELD_IN_TASKS = N_TASKS - HELD_OUT_TASKS
 #: Rounds of the evolution loop. Five is the efficacy floor from `probe.calibration`.
 ROUNDS = 5
 
+#: The path the deficit ablates. Declared here rather than inferred from the deficit's
+#: prose so that `probe.layers` can check it is a generator-layer path: the ablation and the
+#: manipulation must vary the same layer, or the recovery test prices a change to a layer
+#: the arms do not differ over.
+DEFICIT_TARGET = "proposer/history.py"
+
 #: Upper bound on attempts per task, so the solver terminates rather than searching for a
 #: budget the machine cannot pay. Sixteen is where a thirty-task reading first separates
 #: robustly, so a suite needing more than this has too few tasks rather than too few
