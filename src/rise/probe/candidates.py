@@ -126,6 +126,36 @@ class Candidate:
 #: scored rather than what a single paper claimed about a favourable configuration.
 CANDIDATES: tuple[Candidate, ...] = (
     Candidate(
+        name="PAST-Bench",
+        domains=("memory (5 families)", "procedural reuse (8)",
+                 "information gathering (6)", "update (7)"),
+        total_tasks=204,
+        # 0-1 task scores, so these are 51, 44, 59, 53 per cent. Recorded in the corpus as
+        # 0.51 etc., which the band analysis read as under one per cent -- see units.py.
+        observed_baselines=(51.0, 44.0, 59.0, 53.0),
+        per_task_scoring="per-episode score in 0-1, so partial credit. The primary metric "
+                         "is the self-evolution gap S_with - S_without, macro-averaged "
+                         "over families",
+        split="no train/test. Instead matched persistence-ON and persistence-OFF "
+              "conditions and cold/learn/evaluate/control episode roles -- which is the "
+              "withholding manipulation this project built as measure.prior, already "
+              "implemented by the benchmark",
+        license="Apache-2.0",
+        gate="none for the data; a run needs Docker and per-model API keys, with "
+             "MiniMax-M2.7 as the default judge",
+        redistributes_tasks="yes -- the 26 families and 204 episodes are in-repo under "
+                            "self-evolve-tasks-v2/, so there is nothing extra to download",
+        distinct_systems=7,
+        evidence=("arXiv:2608.04003, github.com/Gen-Verse/PAST-Bench",
+                  "official `past-bench` CLI; per-episode output in sequence_results.json, "
+                  "sequence_summary.json and sequence_comparison.json",
+                  "its two-condition design is this project's withholding discriminator, "
+                  "run by someone else, on tasks whose baselines are in the band",
+                  "traces from an earlier line of work already exist in this workspace's "
+                  "outputs/ -- the setup cost is partly paid, though that work is not this "
+                  "project's background and may only appear in an analysis section"),
+    ),
+    Candidate(
         name="EvoAgentBench (five-domain revision)",
         domains=("Information Retrieval (BrowseComp-Plus)",
                  "Mathematical Reasoning (OmniMath)",
@@ -140,7 +170,9 @@ CANDIDATES: tuple[Candidate, ...] = (
         license="Apache-2.0",
         gate="none; the dataset is not gated",
         redistributes_tasks="no -- ships split IDs only, so BrowseComp-Plus, SWE-Bench, "
-                            "LiveCodeBench, GDPVal and OmniMath must be fetched separately",
+                            "LiveCodeBench, GDPVal and OmniMath must be fetched separately. "
+                            "The public runner repo exposes only four domains, so the "
+                            "Reasoning stratum would need its own harness",
         distinct_systems=12,
         evidence=("arXiv:2607.16621v1 section 5.1 names the five domains and the "
                   "underlying benchmarks",
@@ -160,9 +192,16 @@ CANDIDATES: tuple[Candidate, ...] = (
               "held-in/held-out language in the corpus is a partition Self-Harness "
               "imposes, not a property of the benchmark",
         distinct_systems=4,
-        evidence=("arXiv:2601.11868: single 89-task suite, canary string only",
-                  "Meta-Harness reference run: 89 tasks x 2 trials ~ $500 per iteration, "
-                  "4-6 hours at concurrency 50",
+        evidence=("arXiv:2601.11868: single 89-task suite, canary string only; the paper "
+                  "states a private test set is out of scope",
+                  "the authors' own experiment repo publishes full-89-task API costs by "
+                  "configuration: $56.57 (Codex CLI + GPT-5) to $247.56 (Terminus 2 + "
+                  "Claude Sonnet 4.5)",
+                  "Meta-Harness reference run: 89 tasks x 2 search trials ~ $500 per "
+                  "iteration, 4-6 hours at concurrency 50, and it ships a 30-task hard "
+                  "subset for bring-up",
+                  "Self-Harness partitions a 64-task subset of TB2 (excluding web and "
+                  "multimodal tasks) and gates edits on delta_in >= 0 and delta_ho >= 0",
                   "superseded by a continuous benchmark; DarwinX reports on TB 2.1"),
     ),
     Candidate(
@@ -194,7 +233,10 @@ CANDIDATES: tuple[Candidate, ...] = (
                   "selected as those solved by at most 3 of 7 models out of 697",
                   "the '50-task' figure is the DGM's internal evaluation subset, not the "
                   "benchmark size",
-                  "DGM reports 14.2% -> 30.7% on the full benchmark"),
+                  "DGM reports 14.2% -> 30.7% on the full benchmark, and its cost table "
+                  "gives $5 for a 60-task Polyglot evaluation -- the cheapest verified "
+                  "per-evaluation figure of any candidate here",
+                  "the Aider harness logs total_cost and seconds_per_case per run"),
     ),
 )
 
@@ -213,10 +255,17 @@ def census() -> dict:
 def recommended() -> Candidate:
     """The candidate the evidence favours, with the reasoning the caller can check.
 
-    Chosen on baseline range inside the band, per-task scoring, and the existence of a
-    split that evolution did not touch -- in that order, because the first is what makes
-    the fit estimable at all and the third is what keeps the result from being a
-    selection artefact.
+    PAST-Bench, on four grounds in order of weight: its baselines are in the band once the
+    0-1 scale is read correctly; its published design already implements the withholding
+    manipulation this project rebuilt, so the control is the benchmark's own rather than an
+    addition to it; its tasks are in-repo so the acquisition cost that dominates
+    EvoAgentBench does not apply; and traces from an earlier line already exist in this
+    workspace, which lowers the setup risk without contributing evidence.
+
+    EvoAgentBench is the stronger suite on coverage -- five domains, 367 test tasks, a
+    train/test split -- and is the better confirmation set. It is second because its
+    five-domain revision has no runner for the Reasoning stratum and its payloads must be
+    fetched and containerised one benchmark at a time.
     """
     return CANDIDATES[0]
 

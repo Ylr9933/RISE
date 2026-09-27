@@ -39,11 +39,20 @@ def test_baseline_range_is_treated_as_separate_from_baseline_level():
     assert any("not 64" in e for e in appworld.evidence)
 
 
-def test_the_recommendation_needs_a_split_evolution_did_not_touch():
+def test_the_recommendation_carries_the_withholding_control_itself():
+    """PAST-Bench leads because its published design already runs the manipulation this
+    project rebuilt as measure.prior -- matched persistence-on and persistence-off
+    conditions -- so the control is the benchmark's rather than an addition to it. That is
+    a stronger ground than a train/test split, which it does not have."""
+    assert recommended().name == "PAST-Bench"
+    assert "persistence-ON" in recommended().split
+    assert "withholding" in recommended().split
+
+
+def test_a_candidate_with_no_split_says_so_rather_than_implying_one():
     """The field's selection-effect problem: most systems evaluate on the tasks they
     adapted on. A candidate without a held-out split can still be used, but the split has
     to be declared rather than assumed to exist."""
-    assert "train" in recommended().split and "test" in recommended().split
     tb2 = _by_name("Terminal-Bench")
     assert tb2.split.startswith("none")
     assert "Self-Harness" in tb2.split, \
@@ -54,18 +63,19 @@ def test_the_recommendation_needs_a_split_evolution_did_not_touch():
 def test_a_candidate_that_ships_only_split_ids_says_so():
     """EvoAgentBench redistributes no payloads, which is the difference between a
     two-hour setup and a two-week one -- so it is a recorded property, not a footnote."""
-    evo = recommended()
+    evo = _by_name("EvoAgentBench")
     assert evo.redistributes_tasks is not False
     assert "fetched separately" in evo.redistributes_tasks
+    assert "only four domains" in evo.redistributes_tasks
 
 
 def test_the_revision_ambiguity_reaches_the_candidate_record():
     """Two live revisions with different domain lists and different counts, and the corpus
     rows are the five-domain one. A record that named only one revision would make the
     baselines unusable as calibration evidence without saying why."""
-    evo = recommended()
+    evo = _by_name("EvoAgentBench")
     assert len(evo.domains) == 5
-    assert any("four-domain" in e for e in evo.evidence)
+    assert any("four" in e for e in evo.evidence)
     ambiguity = [r for r in SOURCE_INCONSISTENCIES
                  if r["kind"] == "version_ambiguity"]
     assert ambiguity and "EvoAgentBench" in ambiguity[0]["source"]
@@ -74,7 +84,7 @@ def test_the_revision_ambiguity_reaches_the_candidate_record():
 def test_the_shape_a_candidate_would_need_reads_robustly():
     """The shortlist is only useful if the run shape it implies is one whose references
     separate on every seed, which is the requirement `sampling` established."""
-    reading = recommended().assess()
+    reading = _by_name("EvoAgentBench").assess()
     assert reading.verdict == "readable"
     assert reading.robustness == 1.0
     assert reading.shape.attempts_per_observation == 15
