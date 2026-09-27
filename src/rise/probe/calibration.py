@@ -49,6 +49,7 @@ from dataclasses import dataclass, field
 
 from rise.measure.band import CHANCE_BASELINE, WORKABLE_BAND
 from rise.probe.design import Design
+from rise.probe.power import RECOVERY_TOLERANCE, Deficit
 
 
 @dataclass(frozen=True)
@@ -148,10 +149,11 @@ class Readiness:
 
 
 def readiness(measured: dict[str, float] | None,
-              calibration: Calibration | None = None) -> Readiness:
+              calibration: Calibration | None = None,
+              deficit: Deficit | None = None) -> Readiness:
     """Everything that must hold before the two arms are run.
 
-    Deliberately returns the union of two independent checks rather than short-circuiting:
+    Deliberately returns the union of independent checks rather than short-circuiting:
     a caller who has a calibrated task set but an incomplete design should see both, since
     fixing one does not fix the other.
     """
@@ -165,6 +167,24 @@ def readiness(measured: dict[str, float] | None,
     else:
         result.calibration_gaps.extend(
             (calibration or Calibration(candidate_pool=len(measured))).check(measured))
+
+    if deficit is None:
+        result.calibration_gaps.append(
+            "no recoverable deficit has been defined, so a null in the +GENERATOR arm "
+            "could not be told from a pipeline that cannot detect generator-level "
+            "improvement at all; the deficit and its measured cost are a precondition, "
+            "because a control chosen after seeing the null always looks adequate"
+        )
+    elif not deficit.usable:
+        result.calibration_gaps.append(
+            f"the deficit control is not a fair test -- {deficit.why_unusable()}"
+        )
+    else:
+        result.caveats.append(
+            f"a {deficit.cost:.1f}-point deficit in {deficit.name} must be recovered by "
+            f"at least {RECOVERY_TOLERANCE:.0%}, with the generator layer touched, before "
+            "a null in the main contrast may be reported as a negative result"
+        )
 
     result.caveats.append(
         "selecting on the base harness's score rather than a candidate's, because a task "
