@@ -130,6 +130,13 @@ class Calibration:
 MIN_ROUNDS_FOR_EFFICACY = 5
 MIN_ACCEPTED_FOR_EFFICACY = 3
 
+#: Tasks needed before the headroom rung can be read at all, from `measure.reference`:
+#: the permutation and completion references separate at n=30 for a 25-point residual
+#: spread, but not at n=12 for a 15-point one. The band alone gives 12, so a task set that
+#: satisfies the calibration can still be too small to answer the question it was
+#: calibrated for -- which is the kind of gap that looks like a result.
+MIN_FOR_HEADROOM_RUNG = 30
+
 
 @dataclass
 class Readiness:
@@ -191,6 +198,17 @@ def readiness(measured: dict[str, float] | None,
             f"recovers at least {RECOVERY_TOLERANCE:.0%} of that cost with the generator "
             "layer touched; otherwise it is reported as unreadable"
         )
+
+    if measured:
+        chosen = (calibration or Calibration(candidate_pool=len(measured))).select(measured)
+        if len(chosen) < MIN_FOR_HEADROOM_RUNG:
+            result.caveats.append(
+                f"{len(chosen)} tasks clear the workable band but the headroom rung reads "
+                f"unreadably below about {MIN_FOR_HEADROOM_RUNG}: at a 20-point residual "
+                "spread the permutation null and the completion form predict overlapping "
+                "r-squared, so the fit cannot say either way. The band alone does not fix "
+                "the sample size -- more tasks or quieter ones are needed"
+            )
 
     result.caveats.append(
         "selecting on the base harness's score rather than a candidate's, because a task "

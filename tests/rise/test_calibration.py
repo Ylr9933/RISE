@@ -10,6 +10,7 @@ from rise.measure.band import CHANCE_BASELINE, WORKABLE_BAND
 from rise.probe.power import Deficit
 from rise.probe.calibration import (
     MIN_ACCEPTED_FOR_EFFICACY,
+    MIN_FOR_HEADROOM_RUNG,
     MIN_ROUNDS_FOR_EFFICACY,
     Calibration,
     readiness,
@@ -146,3 +147,20 @@ def test_the_deficit_is_required_but_its_cost_is_not_assumed():
     assert result.ready, result.as_dict()
     assert any("cannot be priced in advance" in c for c in result.caveats)
     assert any("50%" in c and "unreadable" in c for c in result.caveats)
+
+
+def test_a_band_clearing_set_can_still_be_too_small_for_the_headroom_rung():
+    """The calibration and the headroom fit pull against each other: keeping only tasks in
+    the band gives about twelve, and the references separate at about thirty. Cleared
+    calibration is therefore not the same as a sample that can answer the question, and
+    the difference is recorded where it will be seen rather than in a result."""
+    assert MIN_FOR_HEADROOM_RUNG == 30
+    # The excluded tasks are above the band, not at chance: a pool the harness
+    # cannot do is a different complaint.
+    small = readiness(_pool(12, 40, score_out=80.0), deficit=_deficit())
+    assert small.ready, "the calibration itself is satisfied"
+    assert any("unreadably below about 30" in c for c in small.caveats)
+
+    ample = readiness(_pool(40, 5), deficit=_deficit())
+    assert ample.ready
+    assert not any("unreadably below about" in c for c in ample.caveats)
