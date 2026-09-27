@@ -170,10 +170,11 @@ def readiness(measured: dict[str, float] | None,
 
     if deficit is None:
         result.calibration_gaps.append(
-            "no recoverable deficit has been defined, so a null in the +GENERATOR arm "
-            "could not be told from a pipeline that cannot detect generator-level "
-            "improvement at all; the deficit and its measured cost are a precondition, "
-            "because a control chosen after seeing the null always looks adequate"
+            "no deficit has been defined to install in the generator layer, so a null in "
+            "the +GENERATOR arm could not be told from a pipeline that cannot detect "
+            "generator-level improvement at all; the ablation and its repairability are a "
+            "precondition, because a control chosen after seeing the null always looks "
+            "adequate"
         )
     elif not deficit.usable:
         result.calibration_gaps.append(
@@ -181,9 +182,14 @@ def readiness(measured: dict[str, float] | None,
         )
     else:
         result.caveats.append(
-            f"a {deficit.cost:.1f}-point deficit in {deficit.name} must be recovered by "
-            f"at least {RECOVERY_TOLERANCE:.0%}, with the generator layer touched, before "
-            "a null in the main contrast may be reported as a negative result"
+            f"the deficit in {deficit.name} cannot be priced in advance: its cost is "
+            "condition A minus condition B with the generator frozen, measured in phase "
+            "one, and a cost of nothing closes the design before phase two"
+        )
+        result.caveats.append(
+            f"a null in the main contrast counts as a negative result only if the loop "
+            f"recovers at least {RECOVERY_TOLERANCE:.0%} of that cost with the generator "
+            "layer touched; otherwise it is reported as unreadable"
         )
 
     result.caveats.append(

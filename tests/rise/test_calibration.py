@@ -16,8 +16,8 @@ from rise.probe.calibration import (
 )
 
 
-def _deficit(cost: float = 12.0) -> Deficit:
-    return Deficit(name="ablated_prompt", what="proposal prompt replaced", cost=cost)
+def _deficit() -> Deficit:
+    return Deficit(name="ablated_prompt", what="proposal prompt replaced")
 
 
 def _pool(n_in: int, n_out: int, score_in: float = 40.0,
@@ -128,16 +128,21 @@ def test_the_deficit_control_is_required_before_the_run_not_chosen_after_it():
     its cost have to be part of readiness. Without one, the expected null arrives with no
     licence to interpret it."""
     gaps = readiness(_pool(20, 5)).calibration_gaps
-    assert any("no recoverable deficit" in g for g in gaps)
+    assert any("no deficit has been defined" in g for g in gaps)
 
 
-def test_an_unfair_deficit_blocks_the_run_the_same_way_a_bad_pool_does():
-    gaps = readiness(_pool(20, 5), deficit=Deficit(name="x", what="y", cost=None)) \
+def test_an_ablation_the_loop_cannot_undo_blocks_the_run_like_a_bad_pool_does():
+    gaps = readiness(_pool(20, 5),
+                     deficit=Deficit(name="x", what="y", reachable_back=False)) \
         .calibration_gaps
-    assert any("not a fair test" in g and "never measured" in g for g in gaps)
+    assert any("not a fair test" in g and "not reachable by an edit" in g for g in gaps)
 
 
-def test_a_usable_deficit_is_stated_as_a_caveat_with_its_threshold():
-    result = readiness(_pool(20, 5), deficit=_deficit(12.0))
+def test_the_deficit_is_required_but_its_cost_is_not_assumed():
+    """The cost cannot be known before phase one, because a proposal mechanism does not
+    execute tasks. Readiness therefore demands the ablation and its repairability, and says
+    where the cost comes from instead of taking a number."""
+    result = readiness(_pool(20, 5), deficit=_deficit())
     assert result.ready, result.as_dict()
-    assert any("12.0-point deficit" in c and "50%" in c for c in result.caveats)
+    assert any("cannot be priced in advance" in c for c in result.caveats)
+    assert any("50%" in c and "unreadable" in c for c in result.caveats)
