@@ -31,6 +31,33 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+#: What kind of comparison a pair represents, and what each answers. The three answer
+#: different questions, and a corpus that mixes them without saying so reports on none of
+#: them -- which is a live risk here, because two of the three are easy to mistake for the
+#: first.
+#:
+#: A mapping rather than a tuple-with-comments: the first version interleaved names and
+#: descriptions in one tuple, so ``isinstance(t, str)`` was true for every element and any
+#: loop over the "names" silently got eight entries instead of four.
+PAIR_TYPES: dict[str, str] = {
+    "seed_to_evolved":
+        "The system's own seed harness versus the same system after evolution. The only "
+        "kind that speaks to what evolution added.",
+    "variant_ablation":
+        "Two configurations of the same system, neither being the unevolved seed -- a "
+        "regularizer switched off, a component removed. Says what a component "
+        "contributes, not what evolution contributed.",
+    "cross_model_or_split":
+        "The same evolved artifact evaluated on another model or split. Says whether a "
+        "result transfers, not how large the evolution gain was.",
+    "seed_vs_third_party":
+        "A third-party baseline scored in the same harness. Says how a system compares to "
+        "another, not what evolution added to either -- and where the third party was "
+        "re-implemented by the reporting authors, the number describes that "
+        "re-implementation rather than the published method.",
+}
+
+
 @dataclass(frozen=True)
 class Pair:
     """One reported baseline and one reported evolved score, nothing derived."""
@@ -44,10 +71,33 @@ class Pair:
     year: int
     source: str
     selection_effect: str = ""
+    pair_type: str = "seed_to_evolved"
+
+    def __post_init__(self) -> None:
+        if self.pair_type not in PAIR_TYPES:
+            raise ValueError(
+                f"{self.system}/{self.suite}: pair_type {self.pair_type!r} is not one of "
+                f"{[t for t in PAIR_TYPES if isinstance(t, str)]}"
+            )
 
     @property
     def delta(self) -> float:
         return self.evolved - self.baseline
+
+    @property
+    def is_evolution_gain(self) -> bool:
+        """Whether this pair measures what evolution added, as opposed to something
+        adjacent that is frequently pooled with it."""
+        return self.pair_type == "seed_to_evolved"
+
+
+def evolution_gains(pairs) -> list[Pair]:
+    """Only the pairs that speak to what evolution contributed.
+
+    Used wherever a claim is about evolution rather than about a component or a transfer,
+    because the three are not interchangeable and the corpus contains all of them.
+    """
+    return [p for p in pairs if p.is_evolution_gain]
 
 
 #: HarnessX Table 4, pass@2, fifteen model-benchmark configurations, transcribed from

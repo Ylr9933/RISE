@@ -133,6 +133,33 @@ def test_helpers_group_without_losing_rows():
     assert set(by_system) == {"HarnessX", "AHE", "RRSI"}
 
 
+def test_pair_types_separate_what_evolution_added_from_what_it_did_not():
+    """A corpus that mixes a seed-to-evolved pair with a component ablation and a
+    cross-model transfer reports on none of the three. The RRSI table is the concrete
+    case: four of its six rows are third-party baselines the reporting authors
+    re-implemented, so those numbers describe the re-implementation rather than the
+    published methods."""
+    from rise.probe.published_pairs import PAIR_TYPES, evolution_gains
+    # A mapping, so iterating it yields names and nothing else -- the first version
+    # interleaved descriptions into the tuple and yielded eight "names".
+    assert set(PAIR_TYPES) == {"seed_to_evolved", "variant_ablation",
+                               "cross_model_or_split", "seed_vs_third_party"}
+    assert all(isinstance(v, str) and v for v in PAIR_TYPES.values())
+    assert len(evolution_gains(RRSI)) == len(RRSI)  # both RRSI rows are its own seed
+
+    from rise.probe.published_pairs import Pair
+    p = Pair("X", "S", "m", 10.0, 20.0, "pass@1", 2026, "src",
+             pair_type="variant_ablation")
+    assert not p.is_evolution_gain
+    assert evolution_gains([p]) == []
+
+
+def test_an_unknown_pair_type_is_rejected():
+    from rise.probe.published_pairs import Pair
+    with pytest.raises(ValueError, match="pair_type"):
+        Pair("X", "S", "m", 10.0, 20.0, "pass@1", 2026, "src", pair_type="whatever")
+
+
 def test_two_points_do_not_make_a_trend():
     """RRSI's two rows are the closest published thing to a manipulation of headroom,
     and two points still cannot give a slope. Asserted so the temptation is recorded."""
