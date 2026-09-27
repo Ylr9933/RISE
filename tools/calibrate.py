@@ -48,8 +48,24 @@ from rise.probe.selection import (                                  # noqa: E402
 
 
 def pool_tasks(registry_path: pathlib.Path) -> list[str]:
+    """Every task in a registry, tagged with the source it came from.
+
+    Tagged because the recommended pool is two sources and a task name alone does not say
+    which registry to run it from -- `harbor --task` needs the dataset and the registry path,
+    and two sources can in principle share a task name. The tag is what keeps `--scores`
+    files comparable between a single-source and a multi-source pass.
+    """
     entry = json.loads(registry_path.read_text())[0]
-    return sorted(t["name"] for t in entry["tasks"])
+    suite = f"{entry['name']}@{entry['version']}"
+    return sorted(f"{suite}|{t['name']}" for t in entry["tasks"])
+
+
+def parse_pool_entry(entry: str) -> tuple[str, str]:
+    """(suite, task) from a pool entry, for the single-source form without a tag."""
+    suite, _, task = entry.partition("|")
+    if not task:
+        return "", suite
+    return suite, task
 
 
 def _resolved_attempts(logs: pathlib.Path) -> int | None:
@@ -106,7 +122,12 @@ def run_harbor(*, task: str, attempts: int, registry: pathlib.Path, dataset: str
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pool", default="tools/rrsi/tb21_registry.json")
+    parser.add_argument("--pool", action="append",
+                        default=None,
+                        help="a registry to take tasks from. Repeated for a multi-source pool, "
+                             "which the recommended composition needs: Terminal-Bench alone "
+                             "requires 56%% of its tasks to be placeable and the "
+                             "effective-band finding says not to assume that")
     parser.add_argument("--dataset", default="terminal-bench@2.1")
     parser.add_argument("--agent-import-path", default="harness.agent:HarnessAgent")
     parser.add_argument("--attempts", type=int, default=20,
@@ -122,9 +143,19 @@ def main() -> int:
                              "selection and split can be exercised without a platform")
     args = parser.parse_args()
 
-    registry = pathlib.Path(args.pool)
-    tasks = pool_tasks(registry)
-    print(f"pool: {len(tasks)} tasks from {registry}", file=sys.stderr)
+    registries = [pathlib.Path(p) for p in (args.pool or ["tools/rrsi/tb21_registry.json"])]
+    tasks: list[str] = []
+    for registry in registries:
+        found = pool_tasks(registry)
+        print(f"pool source: {len(found)} tasks from {registry}", file=sys.stderr)
+        tasks.extend(found)
+    if len(registries) > 1:
+        print(f"pool: {len(tasks)} tasks across {len(registries)} sources", file=sys.stderr)
+
+    registries_by_suite = {}
+    for registry in registries:
+        entry = json.loads(registry.read_text())[0]
+        registries_by_suite[f"{entry['name']}@{entry['version']}"] = registry
 
     if args.scores:
         raw = json.loads(pathlib.Path(args.scores).read_text())
@@ -140,10 +171,12 @@ def main() -> int:
         measured = []
         started = time.time()
         for index, task in enumerate(tasks, start=1):
-            successes, note = run_harbor(task=task, attempts=args.attempts,
-                                         registry=registry, dataset=args.dataset,
+            suite, task_name = parse_pool_entry(task)
+            successes, note = run_harbor(task=task_name, attempts=args.attempts,
+                                         registry=registries_by_suite.get(suite, registries[0]),
+                                         dataset=suite or args.dataset,
                                          agent_import_path=args.agent_import_path,
-                                         logs=logs / task)
+                                         logs=logs / task_name)
             measured.append(Measured(task, successes=successes, trials=args.attempts,
                                      error=note))
             rate = (time.time() - started) / index
@@ -161,7 +194,7 @@ def main() -> int:
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({
-        "pool": str(registry), "dataset": args.dataset,
+        "pool": [str(r) for r in registries], "dataset": args.dataset,
         "attempts_per_task": args.attempts, "band": list(WORKABLE_BAND),
         "selection": selection.as_dict(),
         "measured": [{"task": m.task, "successes": m.successes, "trials": m.trials,

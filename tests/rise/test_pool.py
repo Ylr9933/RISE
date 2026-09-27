@@ -126,3 +126,31 @@ def test_the_readout_separates_problems_from_costs():
                                        domains=5))))
     assert "no problems" in text
     assert "cost: setup is per-source" in text
+
+
+# -- the calibration script's pool handling -----------------------------------------
+
+def test_the_calibration_script_tags_tasks_with_their_source():
+    """The recommended pool is two sources, and a bare task name does not say which registry
+    to run it from -- `harbor --task` needs both, and two sources can share a name."""
+    import importlib.util
+    import pathlib
+
+    path = pathlib.Path("tools/calibrate.py")
+    if not path.is_file():
+        pytest.skip("calibration script not present")
+    spec = importlib.util.spec_from_file_location("calibrate", path)
+    module = importlib.util.module_from_spec(spec)
+    module.__dict__["__name__"] = "calibrate"
+    spec.loader.exec_module(module)
+
+    registry = pathlib.Path("tools/rrsi/tb21_registry.json")
+    if not registry.is_file():
+        pytest.skip("registry not present")
+    tasks = module.pool_tasks(registry)
+    assert len(tasks) == 89
+    suite, task = module.parse_pool_entry(tasks[0])
+    assert suite.startswith("terminal-bench@")
+    assert task and "|" not in task
+    # An untagged entry still parses, so a single-source --scores file keeps working.
+    assert module.parse_pool_entry("some-task") == ("", "some-task")
