@@ -37,6 +37,20 @@ five structurally-PRODUCT-only systems cannot show anything else. The result tha
 would matter is the third one -- a system whose editable surface reaches its own
 generator and still shows a headroom-shaped, non-compounding gain. That would say the
 obstacle is not reachability, which nobody has shown either way.
+
+## One rule was corrected before any run, and the reason is recorded
+
+The headroom rule was written as `r-squared >= 0.5 with slope < 0` and read one-sidedly:
+a *low* fit counted as evidence that editing the machinery does something headroom
+cannot explain. That reading is unavailable if the sample could not have fitted well
+when completion is the whole truth, and at the sample size the calibration pass
+produces it often could not -- under exact completion, with a residual spread of 20
+points, a fixed 0.5 threshold fails about six times in ten at n=12.
+
+So the rule now reads the fit against two references -- what random pairing produces,
+and what the completion form produces at the observed noise -- and returns partial or
+unreadable rather than a verdict when the two cannot be told apart. This is a repair
+made before the run, not after it, and `measure.reference` carries the numbers.
 """
 
 from __future__ import annotations
@@ -139,12 +153,15 @@ DECISIONS: tuple[Decision, ...] = (
                   "is what the PRODUCT-only arm is expected to show",
     ),
     Decision(
-        quantity="headroom fit within the suite: slope and r-squared of gain on baseline",
-        threshold="r-squared >= 0.5 with slope < 0",
+        quantity="headroom fit within the suite, read against two references "
+                 "(measure.reference): a permutation null and the completion form",
+        threshold="the observed r-squared reaches the completion form's bulk and clears "
+                  "the permutation bulk. Between the two is partial -- headroom present "
+                  "and insufficient. Overlapping references are unreadable",
         supports="completion is a sufficient reading of the arm's gain",
-        falsifies="a low r-squared in the +GENERATOR arm where the PRODUCT-only arm "
-                  "fits well would be the first evidence that editing the machinery "
-                  "does something headroom cannot explain",
+        falsifies="a partial fit in the +GENERATOR arm where the PRODUCT-only arm reaches "
+                  "the completion form would be the first evidence that editing the "
+                  "machinery does something headroom cannot explain",
     ),
     Decision(
         quantity="difference in efficacy drift between arms",

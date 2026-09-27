@@ -170,7 +170,51 @@ def fit(observations: list[Observation]) -> Signature:
             )
     if n < 15:
         sig.caveats.append(f"n={n}: a slope from this many points is indicative only")
+
+    # Whether the threshold verdict means anything depends on whether this sample could
+    # have produced the opposite verdict, which a fixed r-squared cut cannot say. Both
+    # directions of failure are recorded, because each is a different way for the rule to
+    # mislead: a low fit at a sample that could not have fitted well is not evidence
+    # against completion, and a high fit inside what random pairing produces at a small n
+    # is not evidence for it.
+    sig.caveats.extend(_power_caveats(observations, sig))
     return sig
+
+
+def _power_caveats(observations: list[Observation], sig: Signature) -> list[str]:
+    """What the sample could have shown, attached to whichever verdict it produced.
+
+    Imported here rather than at module scope because `measure.reference` reads
+    `Observation` from this module; the dependency runs one way and this is the cheaper
+    place to keep it. Draws are capped below the reference module's default because this
+    feeds a caveat rather than a recorded verdict, and `fit` is called once per arm.
+    """
+    if sig.n < 3 or math.isnan(sig.r_squared):
+        return []
+    from rise.measure.reference import HeadroomVerdict, read
+
+    reading = read(observations, draws=1000)
+    if reading.verdict is HeadroomVerdict.UNREADABLE:
+        return [
+            f"this fit cannot be read either way at n={sig.n}: a residual spread of "
+            f"{reading.residual_sd:.1f} points makes the completion form predict "
+            f"r-squared from {reading.completion.lo:.2f}, which overlaps what random "
+            f"pairing produces, so the sample could not have returned a decisive answer"
+        ]
+    if sig.headroom_is_sufficient:
+        return [
+            f"the fit clears the threshold but sits within what random pairing produces at "
+            f"n={sig.n} (up to {reading.permutation.hi:.2f}), so completion is not "
+            "established by this sample"
+        ]
+    if reading.verdict is HeadroomVerdict.PARTIAL:
+        return [
+            f"headroom is present and short of what completion predicts "
+            f"(r-squared {reading.observed_r_squared:.2f} against a completion form "
+            f"reaching {reading.completion.lo:.2f}), so completion does not account for "
+            "the gains"
+        ]
+    return []
 
 
 def _within_suite_slopes(observations: list[Observation]) -> list[float]:
