@@ -84,11 +84,22 @@ ROUNDS = 5
 #: not of the design.
 REQUIRED_PLACEABLE_FRACTION = (HELD_OUT_TASKS + 20) / N_TASKS
 
-#: The path the deficit ablates. Declared here rather than inferred from the deficit's
-#: prose so that `probe.layers` can check it is a generator-layer path: the ablation and the
-#: manipulation must vary the same layer, or the recovery test prices a change to a layer
-#: the arms do not differ over.
-DEFICIT_TARGET = "proposer/history.py"
+#: The path the deficit ablates, and the value it writes. Declared here rather than inferred
+#: from the deficit's prose so that `probe.layers` can check it is a generator-layer path: the
+#: ablation and the manipulation must vary the same layer, or the recovery test prices a
+#: change to a layer the arms do not differ over.
+#:
+#: The target is the strategy switch rather than the conditioning module, and that choice is
+#: the depth constraint taken seriously. Both conditioning behaviours live in
+#: `proposer/history.py`, so the ablation is a one-token edit that selects genuinely
+#: different behaviour instead of a deletion. A deletion would cost more, and it would also
+#: make a failure to recover ambiguous between the pipeline having no sensitivity and a
+#: degraded proposer being unable to rebuild its own history module -- which says nothing
+#: about an intact system. What the control licenses is therefore a claim about whether a
+#: generator-level edit propagates at all, not about how much the generator is worth, and
+#: that is the honest limit of it.
+DEFICIT_TARGET = "proposer/strategy.json"
+DEFICIT_SWITCH = ("history_conditioning", "adaptive", "fixed_recipe")
 
 #: Upper bound on attempts per task, so the solver terminates rather than searching for a
 #: budget the machine cannot pay. Sixteen is where a thirty-task reading first separates
@@ -113,12 +124,13 @@ class Instantiation:
         default_factory=lambda: Deficit(
             name="generator_history_ablation",
             what=(
-                "the proposal mechanism's history conditioning replaced by a fixed "
-                "recipe, so it stops reading the run's own record of what was tried and "
-                "what happened. Shallow on purpose: the original body stays in the tree, "
-                "so the loop can restore it with one edit, which is what keeps a failure "
-                "to recover about propagation rather than about a degraded proposer being "
-                "unable to propose its own fix"
+                "the proposal mechanism's history conditioning switched from adaptive to a "
+                "fixed recipe, so it stops reading the run's own record of what was tried "
+                "and what happened and works through a standing list of moves instead. "
+                "Both behaviours are implemented in proposer/history.py, so the repair is "
+                "the same one-token edit back -- which is what keeps a failure to recover a "
+                "statement about whether a generator-level edit propagates rather than about "
+                "whether a degraded proposer could rebuild its own history module"
             ),
             reachable_back=True,
             depth=RepairDepth.SHALLOW,

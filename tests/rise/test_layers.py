@@ -127,8 +127,10 @@ def test_the_ablation_and_the_manipulation_vary_the_same_layer():
     from rise.probe.instantiation import Instantiation
     inst = Instantiation()
     assert "history conditioning" in inst.deficit.what
-    assert any(e.path == "proposer/history.py" and e.layer is Layer.GENERATOR
+    assert any(e.path == "proposer/strategy.json" and e.layer is Layer.GENERATOR
                for e in LAYOUT), "the deficit's target must be a generator path"
+    assert any(e.path == "proposer/history.py" and e.layer is Layer.GENERATOR
+               for e in LAYOUT), "the conditioning the switch selects lives in the layer too"
 
 
 def test_the_readout_lists_the_difference_and_the_routes():
@@ -145,11 +147,32 @@ def test_the_deficit_target_is_declared_and_lands_in_the_generator_layer():
     arm-versus-arm check passes. So the target is declared as a path and checked, rather
     than left implicit in the deficit's prose."""
     from rise.probe.instantiation import DEFICIT_TARGET
-    assert DEFICIT_TARGET == "proposer/history.py"
+    assert DEFICIT_TARGET == "proposer/strategy.json"
     assert Layout().check(deficit_target=DEFICIT_TARGET) == []
     assert layer_of(DEFICIT_TARGET) is Layer.GENERATOR
 
 
 def test_the_check_reports_the_target_so_a_reader_can_see_what_it_verified():
-    assert Layout().as_dict()["deficit_target"] == "proposer/history.py"
-    assert "the deficit ablates proposer/history.py, which is generator" in render()
+    from rise.probe.instantiation import DEFICIT_TARGET
+    assert Layout().as_dict()["deficit_target"] == DEFICIT_TARGET
+    assert "the deficit ablates proposer/strategy.json, which is generator" in render()
+
+
+def test_the_deficit_targets_the_switch_rather_than_the_module():
+    """The depth constraint taken seriously. Both conditioning behaviours live in
+    proposer/history.py, so ablating the *switch* is a one-token edit that selects genuinely
+    different behaviour, while ablating the module would be a deletion: it would cost more,
+    and it would make a failure to recover ambiguous between the pipeline having no
+    sensitivity and a degraded proposer being unable to rebuild its own history module. What
+    the control licenses is a claim about propagation, not about the generator's worth."""
+    import json
+    import pathlib
+
+    from rise.probe.instantiation import DEFICIT_SWITCH, DEFICIT_TARGET
+    key, intact, ablated = DEFICIT_SWITCH
+    strategy = json.loads(pathlib.Path(DEFICIT_TARGET).read_text())
+    assert key in strategy
+    assert strategy[key] == intact, "the run must start from the intact value"
+    assert ablated != intact and ablated in pathlib.Path(
+        "proposer/history.py").read_text()
+    assert layer_of(DEFICIT_TARGET) is Layer.GENERATOR
