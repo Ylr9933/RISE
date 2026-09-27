@@ -92,19 +92,27 @@ def _resolved_attempts(logs: pathlib.Path) -> int | None:
 
 
 def run_harbor(*, task: str, attempts: int, registry: pathlib.Path, dataset: str,
-               agent_import_path: str, logs: pathlib.Path) -> tuple[int, str]:
+               agent_import_path: str, logs: pathlib.Path,
+               concurrency: int = 4) -> tuple[int, str]:
     """One task, `attempts` trials. Returns (successes, note).
 
     Harbor's own tests decide success, which is what makes the score a held-fixed item rather
     than an intention.
+
+    The flags were checked against `harbor run --help` rather than guessed, because the first
+    draft guessed and got two wrong: the task filter is `--task-name` and the output directory
+    is `--jobs-dir`. A wrong flag does not fail loudly here -- harbor would exit non-zero and
+    the task would be recorded as zero successes, which reads as a task the harness cannot do.
     """
     command = [
         "harbor", "run", "-d", dataset,
         "--registry-path", str(registry),
-        "--task", task,
+        "--task-name", task,
         "--n-attempts", str(attempts),
+        "--n-concurrent", str(min(concurrency, attempts)),
         "--agent-import-path", agent_import_path,
-        "--logs-dir", str(logs),
+        "--jobs-dir", str(logs),
+        "--quiet",
     ]
     try:
         proc = subprocess.run(command, capture_output=True, text=True, timeout=7200)
@@ -137,6 +145,7 @@ def main() -> int:
                              "undecided tasks")
     parser.add_argument("--held-out", type=int, default=30)
     parser.add_argument("--minimum-held-in", type=int, default=20)
+    parser.add_argument("--concurrency", type=int, default=4)
     parser.add_argument("--out", default="runs/calibration.json")
     parser.add_argument("--scores", default=None,
                         help="read counts from a JSON file instead of running Harbor, so the "
@@ -176,7 +185,8 @@ def main() -> int:
                                          registry=registries_by_suite.get(suite, registries[0]),
                                          dataset=suite or args.dataset,
                                          agent_import_path=args.agent_import_path,
-                                         logs=logs / task_name)
+                                         logs=logs / task_name,
+                                         concurrency=args.concurrency)
             measured.append(Measured(task, successes=successes, trials=args.attempts,
                                      error=note))
             rate = (time.time() - started) / index

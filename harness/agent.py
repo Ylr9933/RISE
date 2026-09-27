@@ -71,6 +71,15 @@ DEFAULT_POLICY_BASE_URL = "https://api.deepseek.com"
 
 MAX_TOKENS = 4096
 
+#: Turns of conversation kept, besides the task itself. The first draft of this loop
+#: replaced the single user message with each tool result rather than accumulating, so the
+#: task instruction vanished after the first call -- the agent knew what to do at step 0 and
+#: by step 15 reported that no task had been given. Bounded because a forty-step episode with
+#: long observations would otherwise grow without limit, and the bound is stated to the model
+#: rather than applied silently: an agent that cannot see that turns were dropped will
+#: conclude it never tried something.
+HISTORY_KEPT = 24
+
 #: Consecutive transport failures tolerated before the episode ends. One is worth retrying
 #: -- gateways drop connections -- but a policy that is unreachable will not become
 #: reachable by spending the remaining step budget on it, and a run that ends with "the
@@ -116,7 +125,10 @@ class HarnessAgent(BaseAgent):
     async def run(self, instruction: str, environment: BaseEnvironment,
                   context: AgentContext) -> None:
         system = self._system_prompt()
-        user = f"Task:\n\n{instruction}"
+        messages: list[dict] = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": f"Task:\n\n{instruction}"},
+        ]
         started = time.time()
         in_tokens = out_tokens = 0
 
@@ -129,7 +141,7 @@ class HarnessAgent(BaseAgent):
                 break
 
             try:
-                reply, usage = self._ask(system, user)
+                reply, usage = self._ask(messages)
                 failures = 0
             except PolicyUnavailable as exc:
                 # Counted and bounded rather than retried indefinitely: an unreachable
@@ -150,10 +162,13 @@ class HarnessAgent(BaseAgent):
             in_tokens += usage.get("prompt_tokens", 0) or 0
             out_tokens += usage.get("completion_tokens", 0) or 0
 
+            messages.append({"role": "assistant", "content": reply})
             parsed = parse.parse(reply)
             if not parsed.ok:
-                user = parse.problem_turn(parsed.complaint or "")
+                messages.append({"role": "user",
+                                 "content": parse.problem_turn(parsed.complaint or "")})
                 self.transcript.append(f"[step {step}] unusable reply: {parsed.complaint}")
+                _trim(messages)
                 continue
 
             action = parsed.action
@@ -163,10 +178,13 @@ class HarnessAgent(BaseAgent):
                 break
 
             exit_code, stdout, stderr = await self._act(action, environment)
-            user = parse.result_turn(action, exit_code, parse.observe(stdout),
-                                     parse.observe(stderr))
+            messages.append({"role": "user",
+                             "content": parse.result_turn(
+                                 action, exit_code, parse.observe(stdout),
+                                 parse.observe(stderr))})
             self.transcript.append(
                 f"[step {step}] {action.kind} exit={exit_code}: {action.command[:200]}")
+            _trim(messages)
 
         context.n_input_tokens = in_tokens
         context.n_output_tokens = out_tokens
@@ -208,7 +226,7 @@ class HarnessAgent(BaseAgent):
         body = PROMPT_PATH.read_text() if PROMPT_PATH.is_file() else ""
         return f"{body}\n\n{tools.describe()}"
 
-    def _ask(self, system: str, user: str) -> tuple[str, dict]:
+    def _ask(self, messages: list[dict]) -> tuple[str, dict]:
         """One policy call. Returns the reply text and the usage block.
 
         Raises `PolicyUnavailable` on a transport failure. The first draft of this returned
@@ -218,8 +236,7 @@ class HarnessAgent(BaseAgent):
         model can correct; an unreachable *policy* is not, so the two are different types.
         """
         payload = {"model": self.model, "max_tokens": MAX_TOKENS,
-                   "messages": [{"role": "system", "content": system},
-                                {"role": "user", "content": user}]}
+                   "messages": messages}
         request = urllib.request.Request(
             f"{self.base_url}/chat/completions",
             data=json.dumps(payload).encode(),
@@ -257,3 +274,24 @@ class HarnessAgent(BaseAgent):
 def _quote(value: str) -> str:
     import shlex
     return shlex.quote(value)
+
+
+def _trim(messages: list[dict]) -> None:
+    """Drop the oldest turns in place, keeping the system prompt and the task.
+
+    The task is at index 1 and is never dropped: it is the one thing the conversation cannot
+    do without, and the first draft of this loop lost it by accident. Dropped turns are
+    replaced by one notice rather than vanishing, because an agent that cannot see that its
+    history was cut will conclude it never tried something and repeat work.
+    """
+    if len(messages) <= HISTORY_KEPT + 2:
+        return
+    dropped = len(messages) - (HISTORY_KEPT + 2)
+    del messages[2:2 + dropped]
+    notice = (f"[{dropped} earlier turn(s) omitted to bound the context. The task above "
+              f"still stands.]")
+    if messages[2].get("content", "").startswith("[") and "omitted" in messages[2].get(
+            "content", "")[:80]:
+        messages[2] = {"role": "user", "content": notice}
+    else:
+        messages.insert(2, {"role": "user", "content": notice})

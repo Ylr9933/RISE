@@ -121,3 +121,63 @@ def test_a_write_quotes_its_heredoc_delimiter_so_dollars_survive():
     asyncio.run(agent._write_file("/app/x.py", "price = f'${x}'", env))
     assert "<<'RISE_EOF_7f3a'" in env.script, "delimiter must be quoted"
     assert "${x}" in env.script, "content must pass through unexpanded"
+
+
+@_needs_harbor
+def test_the_task_survives_the_whole_episode():
+    """The real bug, found by running one task rather than by any test: the loop replaced its
+    single user message with each tool result instead of accumulating, so the task vanished
+    after the first call. The agent knew to look at /app at step 0 and by step 15 reported
+    that no task had been given."""
+    import asyncio
+    import pathlib
+    import tempfile
+
+    from harness.agent import HarnessAgent
+
+    seen: list[list[dict]] = []
+
+    class FakeEnv:
+        async def exec(self, command, **_kw):
+            return type("R", (), {"return_code": 0, "stdout": "ok", "stderr": ""})()
+
+    agent = HarnessAgent(logs_dir=pathlib.Path(tempfile.mkdtemp()))
+    replies = iter(['{"action": "exec", "command": "ls"}'] * 3
+                   + ['{"action": "done", "thought": "finished"}'])
+
+    def fake_ask(messages):
+        seen.append([dict(m) for m in messages])
+        return next(replies), {}
+
+    agent._ask = fake_ask  # type: ignore[method-assign]
+    asyncio.run(agent.run("THE TASK STATEMENT", FakeEnv(), _context()))
+
+    assert len(seen) == 4, "one call per step"
+    for index, conversation in enumerate(seen):
+        texts = " ".join(m["content"] for m in conversation)
+        assert "THE TASK STATEMENT" in texts, f"call {index} lost the task"
+        assert all(m["role"] in ("system", "user", "assistant") for m in conversation)
+    # Tool results accumulate rather than replacing one another.
+    assert sum(1 for m in seen[-1] if m["role"] == "assistant") == 3
+
+
+@_needs_harbor
+def test_trimming_keeps_the_task_and_says_what_it_dropped():
+    """Silently dropping turns makes an agent conclude it never tried something and repeat
+    the work."""
+    from harness.agent import HISTORY_KEPT, _trim
+    messages = [{"role": "system", "content": "sys"},
+                {"role": "user", "content": "Task:\n\nTHE TASK"}]
+    for i in range(60):
+        messages.append({"role": "assistant", "content": f"a{i}"})
+        messages.append({"role": "user", "content": f"u{i}"})
+    _trim(messages)
+    assert messages[0]["role"] == "system"
+    assert "THE TASK" in messages[1]["content"], "the task must never be dropped"
+    assert len(messages) <= HISTORY_KEPT + 3, len(messages)
+    assert any("omitted" in m["content"] for m in messages[:4])
+
+
+def _context():
+    from harbor.models.agent.context import AgentContext
+    return AgentContext()
