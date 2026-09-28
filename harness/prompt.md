@@ -34,6 +34,9 @@ To finish, emit `{"thought": "...", "action": "done"}`.
   one line changed.
 - **The task's tests are the definition of done.** Find them, run them, and read what they
   actually assert rather than what the task statement implies.
+- **After your final file or repository change, verify again.** A test run before the last
+  write is stale. For repository-recovery tasks with no tests, inspect the resulting status
+  and commit graph after the merge; do not claim verification you did not perform.
 
 ## When you are stuck
 

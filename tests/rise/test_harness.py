@@ -181,3 +181,49 @@ def test_trimming_keeps_the_task_and_says_what_it_dropped():
 def _context():
     from harbor.models.agent.context import AgentContext
     return AgentContext()
+
+
+@_needs_harbor
+def test_done_without_verification_is_refused_then_model_can_verify():
+    """The real bug we observed: run tests, rewrite the file, then say done with a stale
+    "tests passed" claim. The first done must not exit; it is turned into a user message, the
+    model runs a test command, and only the second done ends the episode."""
+    import asyncio
+    import json
+    import pathlib
+    import tempfile
+
+    from harness.agent import HarnessAgent
+
+    class FakeEnv:
+        commands = []
+        async def exec(self, command, **_kw):
+            self.commands.append(command)
+            return type("R", (), {"return_code": 0, "stdout": "1 passed", "stderr": ""})()
+
+    agent = HarnessAgent(logs_dir=pathlib.Path(tempfile.mkdtemp()))
+    replies = iter([
+        json.dumps({"action": "write", "command": "/app/solution.py",
+                    "content": "answer = 42"}),
+        json.dumps({"action": "done", "thought": "tests passed earlier"}),
+        json.dumps({"action": "exec", "command": "python3 /app/test_solution.py"}),
+        json.dumps({"action": "done", "thought": "verified after final write"}),
+    ])
+    seen = []
+    def ask(messages):
+        seen.append([dict(m) for m in messages])
+        return next(replies), {}
+    agent._ask = ask  # type: ignore[method-assign]
+    env = FakeEnv()
+    asyncio.run(agent.run("Write and test the solution", env, _context()))
+
+    assert len(env.commands) == 2
+    assert "RISE_EOF_7f3a" in env.commands[0], "write is executed through the environment"
+    assert env.commands[1] == "python3 /app/test_solution.py"
+    transcript = "\n".join(agent.transcript)
+    assert "done refused" in transcript
+    assert "successful test command" in transcript
+    assert transcript.endswith("done: verified after final write")
+    # The blocker must be sent back, so the model can act on it rather than silently loop.
+    assert any("successful test command" in m.get("content", "")
+               for m in seen[2])

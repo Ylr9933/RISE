@@ -68,59 +68,14 @@ def parse_pool_entry(entry: str) -> tuple[str, str]:
     return suite, task
 
 
-def _resolved_attempts(logs: pathlib.Path) -> int | None:
-    """How many attempts passed, read from Harbor's own results.
-
-    Read rather than recomputed: a script that decided success itself would be scoring the
-    agent, and the design lists scoring as the platform's.
-
-    The schema was read off a real run rather than guessed. The first draft looked for an
-    `n_resolved` field that does not exist, which would have reported every task as zero
-    successes -- indistinguishable from a harness that cannot do any of them, and the most
-    expensive possible way to be wrong about a calibration pass.
-    """
-    for path in sorted(logs.rglob("result.json")):
-        try:
-            data = json.loads(path.read_text())
-        except Exception:  # noqa: BLE001
-            continue
-        if not isinstance(data, dict):
-            continue
-        evals = (data.get("stats") or {}).get("evals") or {}
-        for payload in evals.values():
-            rewards = ((payload or {}).get("reward_stats") or {}).get("reward") or {}
-            if not isinstance(rewards, dict):
-                continue
-            total = 0
-            for value, trials in rewards.items():
-                try:
-                    solved = float(value) > 0.0
-                except (TypeError, ValueError):
-                    solved = False
-                if solved:
-                    total += len(trials) if isinstance(trials, list) else 1
-            return total
-    return None
-
-
 def outcomes_by_task(logs: pathlib.Path) -> dict[str, dict]:
-    """Per-task outcome from a job directory: reward, or the error that prevented one.
+    """Per-task outcomes from Harbor's trial files; aggregate error IDs are never scores.
 
     Three outcomes, kept apart because they call for different responses and look identical
-    in an aggregate:
-
-        reward > 0     the harness solved it
-        reward == 0    the harness ran and did not solve it
-        error          the trial never produced a score
-
-    **The third must not become the second.** An environment timeout or a killed agent
-    recorded as a zero is a task the harness "cannot do", which is exactly the reading the
-    calibration exists to avoid -- a pool would shrink because Docker was slow, and the
-    shortfall would be reported as a property of the harness.
-
-    The schema was read off a real run rather than guessed: rewards live under
-    `stats.evals.<key>.reward_stats.reward`, and an errored trial has `reward: null` with an
-    `exception_info`. The first draft looked for an `n_resolved` field that does not exist.
+    in an aggregate: positive reward, genuine zero reward, and a trial that never produced a
+    score. Harbor's job-level aggregate can list a trial ID under both reward=0 and
+    exception_stats. Only the per-trial file disambiguates these, so calibration reads trial
+    files only and refuses to turn an exception into a baseline zero.
     """
     out: dict[str, dict] = {}
     for path in sorted(logs.rglob("result.json")):
@@ -128,38 +83,21 @@ def outcomes_by_task(logs: pathlib.Path) -> dict[str, dict]:
             data = json.loads(path.read_text())
         except Exception:  # noqa: BLE001
             continue
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or not data.get("task_name"):
+            # Job-level aggregate: ignored. Its reward_stats may contain errored trial IDs.
             continue
-
-        name = data.get("task_name")
-        if isinstance(name, str) and name:
-            exception = data.get("exception_info") or {}
-            reward = data.get("reward")
-            entry = out.setdefault(name, {"rewards": [], "errors": []})
-            if reward is None and exception:
-                entry["errors"].append(str(exception.get("exception_type") or "unknown"))
-            elif reward is not None:
-                entry["rewards"].append(float(reward))
-
-        evals = (data.get("stats") or {}).get("evals") or {}
-        for payload in evals.values():
-            rewards = ((payload or {}).get("reward_stats") or {}).get("reward") or {}
-            for value, trials in rewards.items():
-                for trial in (trials if isinstance(trials, list) else []):
-                    task = str(trial).split("__")[0]
-                    entry = out.setdefault(task, {"rewards": [], "errors": []})
-                    try:
-                        entry["rewards"].append(float(value))
-                    except (TypeError, ValueError):
-                        entry["errors"].append("unparseable reward")
-
-        exceptions = (data.get("stats") or {}).get("evals") or {}
-        for payload in exceptions.values():
-            for kind, trials in ((payload or {}).get("exception_stats") or {}).items():
-                for trial in (trials if isinstance(trials, list) else []):
-                    task = str(trial).split("__")[0]
-                    entry = out.setdefault(task, {"rewards": [], "errors": []})
-                    entry["errors"].append(str(kind))
+        task = str(data["task_name"])
+        entry = out.setdefault(task, {"rewards": [], "errors": []})
+        exception = data.get("exception_info")
+        if exception:
+            entry["errors"].append(str(exception.get("exception_type") or "unknown"))
+            continue
+        verifier = data.get("verifier_result") or {}
+        reward = (verifier.get("rewards") or {}).get("reward")
+        if reward is None:
+            entry["errors"].append("missing verifier reward")
+        else:
+            entry["rewards"].append(float(reward))
     return out
 
 
@@ -175,9 +113,39 @@ def summary(outcomes: dict[str, dict]) -> dict:
             "mean_reward_of_scored": (sum(solved.values()) / len(solved)) if solved else None}
 
 
+def scored_attempts(logs: pathlib.Path) -> tuple[int, int, str]:
+    """(successes, scored trials, note) from per-trial Harbor results.
+
+    Errors are never converted to zeros. Since one task is calibrated per Harbor job, any
+    errored attempt invalidates this task's estimate; a caller can rerun it or record it as
+    unmeasured. Job-level aggregate result.json files have no task_name and are ignored.
+    """
+    trials = []
+    for path in sorted(logs.rglob("result.json")):
+        try:
+            data = json.loads(path.read_text())
+        except Exception:  # noqa: BLE001
+            continue
+        if isinstance(data, dict) and data.get("task_name"):
+            trials.append(data)
+    if not trials:
+        return 0, 0, "no per-trial results found"
+    errors = sorted({str((d.get("exception_info") or {}).get("exception_type", "unknown"))
+                     for d in trials if d.get("exception_info")})
+    if errors:
+        return 0, 0, "trial error(s), therefore unmeasured: " + ", ".join(errors)
+    rewards = []
+    for data in trials:
+        reward = ((data.get("verifier_result") or {}).get("rewards") or {}).get("reward")
+        if reward is None:
+            return 0, 0, "missing per-trial verifier reward; unmeasured"
+        rewards.append(float(reward))
+    return sum(r > 0.0 for r in rewards), len(rewards), ""
+
+
 def run_harbor(*, task: str, attempts: int, registry: pathlib.Path, dataset: str,
                agent_import_path: str, logs: pathlib.Path,
-               concurrency: int = 4) -> tuple[int, str]:
+               concurrency: int = 4) -> tuple[int, int, str]:
     """One task, `attempts` trials. Returns (successes, note).
 
     Harbor's own tests decide success, which is what makes the score a held-fixed item rather
@@ -201,15 +169,15 @@ def run_harbor(*, task: str, attempts: int, registry: pathlib.Path, dataset: str
     try:
         proc = subprocess.run(command, capture_output=True, text=True, timeout=7200)
     except subprocess.TimeoutExpired:
-        return 0, "timeout after 2 hours"
+        return 0, 0, "timeout after 2 hours"
     except FileNotFoundError:
-        return 0, "harbor is not on PATH"
+        return 0, 0, "harbor is not on PATH"
     if proc.returncode != 0:
-        return 0, f"harbor exited {proc.returncode}: {(proc.stderr or '')[-200:]}"
-    resolved = _resolved_attempts(logs)
-    if resolved is None:
-        return 0, "no results file found under the logs directory"
-    return resolved, ""
+        return 0, 0, f"harbor exited {proc.returncode}: {(proc.stderr or '')[-200:]}"
+
+    # Per-trial reader only. Harbor's job-level aggregate puts errored trials into both
+    # exception_stats and reward=0, so it must not be counted as an attempt.
+    return scored_attempts(logs)
 
 
 def main() -> int:
@@ -265,16 +233,17 @@ def main() -> int:
         started = time.time()
         for index, task in enumerate(tasks, start=1):
             suite, task_name = parse_pool_entry(task)
-            successes, note = run_harbor(task=task_name, attempts=args.attempts,
-                                         registry=registries_by_suite.get(suite, registries[0]),
-                                         dataset=suite or args.dataset,
-                                         agent_import_path=args.agent_import_path,
-                                         logs=logs / task_name,
-                                         concurrency=args.concurrency)
-            measured.append(Measured(task, successes=successes, trials=args.attempts,
+            successes, scored_trials, note = run_harbor(
+                task=task_name, attempts=args.attempts,
+                registry=registries_by_suite.get(suite, registries[0]),
+                dataset=suite or args.dataset,
+                agent_import_path=args.agent_import_path,
+                logs=logs / task_name, concurrency=args.concurrency)
+            measured.append(Measured(task, successes=successes,
+                                     trials=scored_trials if not note else 0,
                                      error=note))
             rate = (time.time() - started) / index
-            print(f"  [{index}/{len(tasks)}] {task}: {successes}/{args.attempts}"
+            print(f"  [{index}/{len(tasks)}] {task}: {successes}/{scored_trials} scored"
                   + (f"  ({note})" if note else "")
                   + f"   eta {(len(tasks) - index) * rate / 60:.0f} min", file=sys.stderr)
 

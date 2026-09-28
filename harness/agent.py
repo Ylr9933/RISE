@@ -48,6 +48,7 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
 from harness import parse
+from harness.runner.completion import CompletionGate
 
 #: Where the harness reads its own text from. Resolved relative to this file so a copied
 #: tree still finds its prompt, and so the editable tree is self-contained.
@@ -131,6 +132,7 @@ class HarnessAgent(BaseAgent):
         ]
         started = time.time()
         in_tokens = out_tokens = 0
+        completion = CompletionGate()
 
         failures = 0
         for step in range(STEP_BUDGET):
@@ -174,10 +176,18 @@ class HarnessAgent(BaseAgent):
             action = parsed.action
             assert action is not None
             if action.is_terminal:
+                blocker = completion.blocker()
+                if blocker:
+                    self.transcript.append(f"[step {step}] done refused: {blocker}")
+                    messages.append({"role": "user", "content": blocker})
+                    _trim(messages)
+                    continue
                 self.transcript.append(f"[step {step}] done: {action.thought}")
                 break
 
             exit_code, stdout, stderr = await self._act(action, environment)
+            completion.observe(step=step, action=action.kind,
+                               command=action.command, exit_code=exit_code)
             messages.append({"role": "user",
                              "content": parse.result_turn(
                                  action, exit_code, parse.observe(stdout),

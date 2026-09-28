@@ -154,3 +154,56 @@ def test_the_calibration_script_tags_tasks_with_their_source():
     assert task and "|" not in task
     # An untagged entry still parses, so a single-source --scores file keeps working.
     assert module.parse_pool_entry("some-task") == ("", "some-task")
+
+
+def test_calibration_reader_never_turns_harbor_exceptions_into_zero_rewards(tmp_path):
+    """Harbor's job aggregate lists errored trials under both exception_stats and reward=0.
+    The per-trial file is authoritative: reward null + exception_info means unmeasured, not
+    baseline zero. This distinction is essential because the selection code would otherwise
+    file an infrastructure failure as a task the harness cannot do."""
+    import importlib.util
+    import json
+    import pathlib
+
+    script = pathlib.Path("tools/calibrate.py")
+    spec = importlib.util.spec_from_file_location("calibrate_reader", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    logs = tmp_path / "job"
+    logs.mkdir()
+    # One genuine zero, one environment error, one success.
+    for name, reward, exception in (
+        ("real-zero", 0.0, None),
+        ("docker-error", None, {"exception_type": "EnvironmentStartTimeoutError"}),
+        ("solved", 1.0, None),
+    ):
+        directory = logs / f"{name}__abc"
+        directory.mkdir()
+        (directory / "result.json").write_text(json.dumps({
+            "task_name": name,
+            "reward": None,
+            "exception_info": exception,
+            "verifier_result": {"rewards": {"reward": reward}},
+        }))
+
+    # The job aggregate repeats the infrastructure error inside the zero bucket, which is
+    # exactly why the reader must ignore aggregates and read per-trial files.
+    (logs / "result.json").write_text(json.dumps({
+        "stats": {"evals": {"agent": {
+            "reward_stats": {"reward": {"0.0": ["docker-error__abc", "real-zero__abc"],
+                                           "1.0": ["solved__abc"]}},
+            "exception_stats": {"EnvironmentStartTimeoutError": ["docker-error__abc"]},
+        }}}
+    }))
+
+    outcomes = module.outcomes_by_task(logs)
+    assert outcomes["real-zero"]["rewards"] == [0.0]
+    assert outcomes["real-zero"]["errors"] == []
+    assert outcomes["docker-error"]["rewards"] == []
+    assert outcomes["docker-error"]["errors"] == ["EnvironmentStartTimeoutError"]
+    assert outcomes["solved"]["rewards"] == [1.0]
+    summary = module.summary(outcomes)
+    assert summary["n_scored"] == 2
+    assert summary["n_errored"] == 1
+    assert summary["mean_reward_of_scored"] == 0.5
