@@ -60,9 +60,11 @@ Harbor 通过 `harness.agent:HarnessAgent` 加载 agent。每个任务将指令�
 2. `proposer.propose.Proposer` 每轮从候选树读取生成提示词和策略，使用 `proposer/history.py` 的 `adaptive` 或 `fixed_recipe` 模式构造历史上下文，向搜索模型请求 JSON 编辑。一个编辑包含相对路径与完整文件内容。
 3. `Tree.write()` 对每个路径解析真实位置并检查所属层。被拒绝的编辑及原因计入轮次记录。边界由 runner 执行，proposer 的路径列表用于提示模型。
 4. 有写入时，scorer 评估候选。分数严格高于当前分数时接受，否则恢复快照。评分发生异常时也恢复快照并中止。proposer 失败时中止，缺失结果不会被填成零分。
-5. 返回 `Trajectory`。每轮包含前后分数、提案和写入数量、拒绝信息、触及层及接受状态。`HarborScorer.results` 保存成功评估的逐任务分数、job 目录和提示词摘要。完整候选内容、配置与 Harbor 产物需由调用者另外保存。
+5. 返回 `Trajectory`。每轮包含前后分数、提案和写入数量、拒绝信息、触及层及接受状态。`HarborScorer.results` 保存成功评估的逐任务分数、job 目录和提示词摘要。完整候选内容、配置与 Harbor 产物需由调用者另外保存。触及层表示发生了写入，写入内容可能与原文件相同，也可能在该轮被回滚，因此需要结合 diff 和接受状态判断是否发生有效修改。
 
 `harness/runner/harbor_score.py` 的 `HarborScorer` 为每次评估创建独立 Harbor job，按固定任务、次数和 registry 运行。`read_job()` 检查 trial 数量、任务名、重复 trial、异常、reward 范围及提示词摘要，再计算平均值。异常、缺失或无法归因的结果会抛出 `UnreadableEvaluation`。
+
+当次 Harbor 任务评分直接使用的是 harness 提示词。生成器的作用体现在后续提案，当前同轮评分和接受规则无法直接衡量仅修改生成器的长期效果。要进行正式的生成器改善比较，还需要设计跨后续提案的评估和归因。离线 dry run 的模拟评分器人为给生成器策略赋分，只验证程序行为。
 
 ## 干预范围
 

@@ -145,6 +145,8 @@ PY
 
 要运行 `+GENERATOR`，使用另一份独立候选目录，将 arm 改为 `Arm.PLUS_GENERATOR`。该范围可写 `harness/prompt.md`、`proposer/prompt.md` 和 `proposer/strategy.json`，`PRODUCT-only` 可写 `harness/prompt.md`。执行代码、评分和边界保持固定。真实成对比较还需要固定的多任务 held-in 集、重复运行、两臂相同条件及独立 held-out 评估。deficit 安装接口为 `harness.runner.loop.install_deficit(tree, target, replacement)`，示例见 `tools/dry_run_loop.py`。
 
+当前接受规则按修改后的当次任务分数保留或回滚整组编辑。Harbor 在当次任务中使用 harness 提示词，生成器修改影响后续提案，因此该规则无法直接测出单独的生成器修改对后续搜索的贡献。仅将示例中的 arm 改为 `Arm.PLUS_GENERATOR` 可以检查调用链，正式比较前还需要设计跨后续提案的评估和归因。模拟 dry run 中生成器的分数由测试评分器人为设定。
+
 `trajectory.json` 记录轮次分数、写入和拒绝数量、涉及的层与拒绝原因，`scores.json` 指向成功读取的评分及 Harbor job。当前循环不会自动保存完整提案内容、每次候选文件快照或全部运行配置。正式实验的调用者需要补齐这些记录，以及失败时的异常信息，才能重建和审计每次运行。
 
 ## 6. 保存和审查产物

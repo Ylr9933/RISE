@@ -1,6 +1,8 @@
 # RISE
 
-RISE（Recursive Improvement Source Evaluation）研究智能体 harness 的演化过程，区分修改执行行为、修改候选生成过程，以及这些修改是否带来可归因、可泛化的收益。仓库包含测量代码、受控编辑循环、Harbor 任务适配器与研究设计。当前结果以离线功能验证为主，尚不能据此声称真实任务上的递归改进。
+RISE（Recursive Improvement Source Evaluation）研究智能体 harness 的演化过程。这里的 harness 是执行任务时组织模型和工具的程序。项目关注一个问题，允许系统修改生成候选方案的方式后，它能否更有效地改进自己。
+
+仓库包含执行任务的 harness、提出修改的 proposer、控制和评估修改的 runner，以及研究设计与测量代码。当前结果以离线功能验证为主，真实实验与归因仍待完成。第一次接触项目，请先阅读 [项目入门指南](docs/guide.md)，其中用一次具体的演化过程解释架构、四组实验和下一步工作。
 
 ## 离线快速开始
 
@@ -22,6 +24,7 @@ python -m pytest -q
 
 ## 阅读路线
 
+- [项目入门指南](docs/guide.md)从研究问题出发，解释一次运行、实验对照和目前的实现缺口。
 - [架构与代码入口](docs/rise_architecture.md)介绍组件职责、数据流、编辑边界和源码位置。
 - [功能与测量](docs/measurement.md)介绍研究工具、输入输出和可支持的结论。
 - [研究协议与证据](docs/research_protocol.md)介绍对照设计、测量、待验证假设及论文材料的定位。
