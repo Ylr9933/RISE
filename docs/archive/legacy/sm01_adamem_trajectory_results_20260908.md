@@ -24,7 +24,7 @@ cost as updater input.
   `sm01-b1-formal-20260908-r3`, and `sm01-b2-formal-20260908-r3`
 
 The source aggregate is
-[`sm01-comparison-aggregate-r3.json`](../outputs/adamem_formal_20260908/sm01-comparison-aggregate-r3.json).
+`sm01-comparison-aggregate-r3.json`（原始产物未找到）.
 
 ## Results
 

@@ -2,7 +2,7 @@
 
 RISE 研究智能体 harness 的演化过程，关注执行任务的 harness 如何变化，以及候选修改的生成过程是否能够变化。仓库包括被测 harness、生成候选的 proposer、执行受控比较的 runner，以及实验设计和测量代码。
 
-本文描述当前实现。实验问题、对照和证据要求见 [研究协议](research_protocol.md)，安装、校准和产物保存见 [真实运行](live_runs.md)，外部 RRSI 的复现步骤见 [RRSI 设置](../tools/rrsi/SETUP.md)。
+本文描述当前实现。实验问题、对照和证据要求见 [研究协议](research_protocol.md)，安装、校准和产物保存见 [真实运行](live_runs.md)，外部 RRSI 的复现步骤见 [RRSI 设置](../../tools/rrsi/SETUP.md)。
 
 ## 仓库地图
 
@@ -112,6 +112,6 @@ Harbor 通过 `harness.agent:HarnessAgent` 加载 agent。每个任务将指令�
 
 ## 外部 RRSI 与依赖边界
 
-`tools/rrsi/` 保存固定版本的外部 RRSI 补丁、Terminal-Bench registry 和操作说明。外部系统运行产生轨迹后，测量层读取其文件格式。`src/rise/` 不导入外部 RRSI 代码，边界由 `tests/quality/test_rise_boundaries.py` 检查。RRSI 补丁及来源记录在 [第三方声明](../THIRD_PARTY_NOTICES.md)。
+`tools/rrsi/` 保存固定版本的外部 RRSI 补丁、Terminal-Bench registry 和操作说明。外部系统运行产生轨迹后，测量层读取其文件格式。`src/rise/` 不导入外部 RRSI 代码，边界由 `tests/quality/test_rise_boundaries.py` 检查。RRSI 补丁及来源记录在 [第三方声明](../../THIRD_PARTY_NOTICES.md)。
 
 本项目的实际运行依赖 Harbor、模型服务和容器环境。`tools/rise_readiness_probe.py` 检查部分运行条件，`tools/check_agent_contract.py` 检查 Harbor agent 接口，`tools/dry_run_loop.py` 使用确定性模拟组件验证循环。测试覆盖当前代码的行为，真实任务的实验结果需要单独运行并保存证据。

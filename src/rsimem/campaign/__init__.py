@@ -2,7 +2,7 @@
 
 Layer 1 governs a single task's memory operations.  Layer 2 governs the
 *campaign*: the sequence of attempts to change the memory system itself.  See
-``docs/layer2_architecture.md`` for the design and its evidence.
+``docs/archive/legacy/layer2_architecture.md`` for the design and its evidence.
 """
 
 from __future__ import annotations

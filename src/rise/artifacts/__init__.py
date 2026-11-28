@@ -10,7 +10,7 @@ that contract is kept or broken, so the rules are explicit:
   necessary and allowed. Understanding its *decision logic* is not: if RISE
   re-implemented the subject's acceptance rule it would be grading the subject
   by the subject's own standard, which is the mistake RISE exists to name.
-  Disclose this boundary in the paper; see ``docs/rise_architecture.md``.
+  Disclose this boundary in the paper; see ``docs/rise/rise_architecture.md``.
 """
 
 __all__: list[str] = []

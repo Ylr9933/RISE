@@ -8,7 +8,7 @@ be applied to an arbitrary harness and whose effect can be measured.
 ``M`` has to be fixed before any measurement runs. If the definition of "already
 published" can be adjusted after seeing results, then the novelty claim can be
 fitted to whatever the results happen to be -- so the construction rule is
-written down first and pinned (``docs/rise_architecture.md``, section 7).
+written down first and pinned (``docs/rise/rise_architecture.md``, section 7).
 """
 
 __all__: list[str] = []

@@ -1,6 +1,6 @@
 # Asset Inventory: Pre-cleanup Classification
 
-Baseline: [`baseline_manifest_20260901.json`](baseline_manifest_20260901.json)
+Baseline: [`baseline_manifest_20260901.json`](../baseline_manifest_20260901.json)
 at source commit `250cd28e23c6b563fd6edaa924db210666f1a9c4`.
 
 This inventory is an initial 0B classification.  It does not authorize

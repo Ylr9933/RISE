@@ -5,7 +5,7 @@
 RRSI is the **subject system under study** -- the harness-evolution method whose
 gains RISE decomposes. It is *not* a dependency of the measurement layer:
 `src/rise/` reads only RRSI's output artifacts and must never import it (see
-`docs/rise_architecture.md`, rule R2, enforced by
+`docs/rise/rise_architecture.md`, rule R2, enforced by
 `tests/quality/test_rise_boundaries.py`).
 
 Because that coupling is files-and-nothing-else, **RRSI is not vendored**. This

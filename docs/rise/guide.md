@@ -120,4 +120,4 @@ proposer 的指令和实际输入还有待对齐。`proposer/prompt.md` 说模�
 4. 运行 A、B 测量缺陷代价，再运行 C、D 进行恢复与主比较，并按预先确定的规则处理无法判定的结果。
 5. 对有希望的修改执行回退或消融，复测留出任务和资源消耗，整理原始结果与分析供论文审查。
 
-查看项目行为可以先运行 `python tools/dry_run_loop.py`。安装和命令详见 [使用与运行指南](live_runs.md)。想继续查具体接口，可以读 [架构与代码入口](rise_architecture.md) 和 [测量与研究功能](measurement.md)。实验假设与当前证据状态见 [研究协议](research_protocol.md)，原有研究过程见 [历史文档目录](history/README.md)。
+查看项目行为可以先运行 `python tools/dry_run_loop.py`。安装和命令详见 [使用与运行指南](live_runs.md)。想继续查具体接口，可以读 [架构与代码入口](rise_architecture.md) 和 [测量与研究功能](measurement.md)。实验假设与当前证据状态见 [研究协议](research_protocol.md)，原有研究过程见 [历史文档目录](../archive/history/README.md)。

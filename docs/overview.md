@@ -36,7 +36,7 @@ flowchart LR
 
 ### 各层职责
 
-| 层 | 职责 | 整理前主要位置 |
+| 层 | 职责 | 主要位置 |
 | --- | --- | --- |
 | 任务与执行 | PAST-Bench 提供跨 episode 的任务及评测，Hermes 宿主执行模型和工具调用 | `benchmarks/past-bench/`、`src/rsimem/benchmarks/past/`、`src/rsimem/hosts/hermes/` |
 | 记忆系统 | 持久化与检索记忆，提供不同后端和方法适配 | `src/rsimem/memory_systems/`，包括 `hermes_native/`、`static_writeback/` 和 `adamem/` |
@@ -44,7 +44,7 @@ flowchart LR
 | 证据与反馈 | 记录过程事件，区分运行时、基准审计和最终评测证据，组织反馈通道 | `memory/process_feedback.py`、`memory/evidence_planes.py`、`memory/feedback_channels.py` |
 | 实验与评估 | 配置对照、检查完整性、汇总指标和资源使用 | `experiments/`、`src/rsimem/evaluation/` |
 
-表中路径对应整理前提交，相关代码和 PAST-Bench 已从该提交恢复到当前工作树。可用 `git show 71310c4:src/rsimem/memory/feedback_channels.py` 查看整理前版本中的具体文件，或用 `git ls-tree -r --name-only 71310c4 src/rsimem` 查看原目录。路径的存在说明有相应代码资产，是否可在当前环境重新运行仍需核验。
+代码和 PAST-Bench 已恢复。Python 3.11 下的完整离线测试记录为 1951 项通过、60 项跳过，真实模型运行和完整研究闭环仍需验证。安装与运行入口见 [安装与运行](getting-started.md)。
 
 整理前的反馈通道词汇包含终局结果、轨迹、规范化事件、来源关联、反事实重放、更新过程记忆和资源遥测。`AdaMem` 适配器的注释明确指出，当时只有部分通道有生产者，因此需要逐项核对数据实际能否到达更新器。当前 AdaMem 适配器中有生产者的通道是 `terminal_outcome` 和 `trajectory`，其他通道需要先接入对应数据。过程反馈记录触发、检索、暴露和工具等事件及标识。证据平面代码限制评分、答案和 grader 等字段进入纯过程学习载荷。它们提供实验基础，完整覆盖和因果归因仍需用真实运行结果验证。
 
@@ -78,13 +78,13 @@ flowchart LR
 
 ## 已有结果与证据状态
 
-`1.md` 保存了主表和记忆敏感性实验的历史数值及当时解释。其主表与 [历史结果记录](history/current_experiment_results.md) 中按 Semantic、Episodic、Procedural、Proactive 自定义分组的旧表一致。历史记录顶部明确标注该表已作废，后续决定使用 PAST-Bench 原生 `primary_ability` 分组。当前工作树中的原始 `outputs/` 已被清理，因此无法在此逐项核验历史数值或重新生成结果。在其他工作区找到了与三组历史正式实验同名且身份信息相符的产物，已将可读取部分复制并逐文件校验到 `../RSIMem-research-materials/recovered_outputs/`。源目录中大量文件及子目录受权限限制，备份不完整，恢复清单见该目录的 `RECOVERY-verification.json`。这些产物还需逐项关联协议和表格后才能复核数字。`1.md` 中其他历史实验数据也需要找回原始运行产物和协议后再核验。空白的实验条件仍需执行。论文 ZIP 中混有其他项目的表格，不能作为 RSIMem 实验结果。
+`1.md` 保存了主表和记忆敏感性实验的历史数值及当时解释。其主表与 [历史结果记录](archive/legacy/current_experiment_results.md) 中按 Semantic、Episodic、Procedural、Proactive 自定义分组的旧表一致。历史记录顶部明确标注该表已作废，后续决定使用 PAST-Bench 原生 `primary_ability` 分组。当前工作树中的原始 `outputs/` 已被清理，因此无法在此逐项核验历史数值或重新生成结果。在其他工作区找到了与三组历史正式实验同名且身份信息相符的产物，已将可读取部分复制并逐文件校验到 `../RSIMem-research-materials/recovered_outputs/`。源目录中大量文件及子目录受权限限制，备份不完整，恢复清单见该目录的 `RECOVERY-verification.json`。这些产物还需逐项关联协议和表格后才能复核数字。`1.md` 中其他历史实验数据也需要找回原始运行产物和协议后再核验。空白的实验条件仍需执行。论文 ZIP 中混有其他项目的表格，不能作为 RSIMem 实验结果。
 
 整理前 README 将第一项方法研究限定在利用部署可观察的延迟反馈改进语义事实抽取提示词，固定其他相关组件。这个具体研究切片比三类记忆的整体愿景更窄。旧代码中存在 AdaMem 适配、证据隔离、生命周期契约、PAST-Bench 接入和成对持久化检查等资产，但现有证据不足以宣称反馈充分性前沿、三类记忆的跨方法泛化或成本收益已经得到验证。
 
 ## 接下来如何推进
 
-1. 核验已恢复的 RSIMem 代码、基准适配和实验入口，检查依赖及现有测试，列出哪些入口可运行。使用已恢复的部分原始产物核对实验身份、协议和结果，并记录权限限制造成的缺口。
+1. 使用已恢复的部分原始产物核对实验身份、协议和结果，记录权限限制造成的缺口，并验证需要真实服务的运行入口。
 2. 确认研究定位。反馈充分性与上下文—记忆协同两套草案可以分别作为待选方向，最终主问题及两者关系需要研究者决定。
 3. 若采用反馈充分性方向，先在一个语义记忆切片打通基线、成对持久化、事件采集、反馈消融、更新和留出验证。确认各反馈通道有真实生产者后，再扩展到情景和程序性记忆以及其他更新方法。
 4. 若采用协同与成本方向，先核实宿主是否支持上下文退出控制、后端写入和成本采集，再做同后端成对比较，记录任务质量和完整资源用量。

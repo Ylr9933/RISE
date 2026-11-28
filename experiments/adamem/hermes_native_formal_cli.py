@@ -27,7 +27,7 @@ Subcommands, in the order they are meant to be run:
     Macro aggregate over replicates (delegates to the existing aggregator).
 
 Two hard-won requirements are enforced here rather than documented and hoped
-for (see ``docs/implementation_handoff_checklist.md`` section 7.2):
+for (see ``docs/archive/legacy/implementation_handoff_checklist.md`` section 7.2):
 
 * ``--past-bin`` must be an **absolute** path, because the child process runs
   with ``cwd=past_root`` and the launcher splices ``str(past_bin)`` into an

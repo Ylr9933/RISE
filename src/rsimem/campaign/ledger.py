@@ -20,7 +20,7 @@ Two boundaries are enforced rather than documented:
   before it is written, and a forbidden key fails the write closed.
 * **Selection.**  ``blocked_attempt_keys`` is a do-not-repeat *record*, not a
   policy: it reports what was rejected, and the method decides whether to care.
-  Layer 2 does not decide for the method (``docs/layer2_architecture.md`` §1).
+  Layer 2 does not decide for the method (``docs/archive/legacy/layer2_architecture.md`` §1).
 """
 
 from __future__ import annotations

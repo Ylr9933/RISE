@@ -12,7 +12,7 @@ The active documents are `README.md`, `current_goal.md`,
 
 ## Historical And Archive
 
-Every file under [`archive/`](archive/) is classified as `historical /
+Every file under [`archive/`](..) is classified as `historical /
 retired / not current protocol` unless it is a frozen result artifact, in
 which case it is `generated evidence / not current protocol`. Files retain
 their original names for provenance and are not executable instructions.

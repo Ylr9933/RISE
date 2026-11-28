@@ -52,7 +52,7 @@ real manifest-bound SM01 smoke then reconstructed and verified trace identity,
 state/home/session/artifact paths and digests, service fixture identity and
 ports, provider/model identity, and complete request usage. The full serial
 verification suite also passed. Details are in
-[`stage0d_native_smoke_20260905.md`](stage0d_native_smoke_20260905.md); Stage 0D
+`stage0d_native_smoke_20260905.md`（历史文件未找到）; Stage 0D
 is complete.
 
 ## Provider Status

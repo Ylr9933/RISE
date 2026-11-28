@@ -48,7 +48,7 @@ def _rrsi_source() -> Path | None:
     """A pinned RRSI checkout, or None.
 
     Located from ``RISE_RRSI_SOURCE`` or as a sibling of this repository. RRSI is
-    deliberately not vendored (docs/rise_architecture.md), so absence is normal
+    deliberately not vendored (docs/rise/rise_architecture.md), so absence is normal
     and skips the provenance tests rather than failing.
     """
     candidates = [

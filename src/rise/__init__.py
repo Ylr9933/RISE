@@ -8,7 +8,7 @@ improvement?
 It is an instrument, not a method: it proposes no evolution algorithm and
 improves no baseline.
 
-See ``docs/rise_architecture.md``. The properties this package must keep are
+See ``docs/rise/rise_architecture.md``. The properties this package must keep are
 enforced by ``tests/quality/test_rise_boundaries.py``. Measurements read
 artifacts on disk and are independent of the code that produced them.
 """

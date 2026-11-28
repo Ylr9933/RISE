@@ -1,6 +1,6 @@
 """Offline replay of acceptance rules over a frozen AdaMem comparison.
 
-The numbers in ``docs/lifecycle_design_v2.md`` section 3.7 (the declared-surface
+The numbers in ``docs/archive/legacy/lifecycle_design_v2.md`` section 3.7 (the declared-surface
 gate costing -0.0171, M1 killing nothing, the signature-group sample sizes)
 originated as throwaway shell scripts.  A paper needs them reproducible and
 audited, so this module is the single place that computes them.

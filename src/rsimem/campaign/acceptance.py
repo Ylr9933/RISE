@@ -5,7 +5,7 @@ treating "accept the update" as a fixed constant (as every method surveyed does)
 it makes the decision a first-class, replaceable rule.
 
 The survey result that motivates the shape of these rules (see
-``docs/paper_positioning.md`` section 5.7) is that no surveyed method calibrates
+``docs/archive/legacy/paper_positioning.md`` section 5.7) is that no surveyed method calibrates
 its gate from history:
 
 * AdaMem and MemQ have **no gate** at all;

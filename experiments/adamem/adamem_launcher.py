@@ -512,7 +512,7 @@ def run_trajectory(
     # this run producing its own.  It exists because extraction and the update are both
     # LLM calls: two runs given identical inputs still write different facts, so "two arms
     # differing only in the suffix policy" holds for the configuration and not for the
-    # prefix they consume (docs/agent_coordination.md R30).  Pointing both arms at one
+    # prefix they consume (docs/archive/legacy/agent_coordination.md R30).  Pointing both arms at one
     # frozen trajectory makes the prefix byte-identical and leaves the suffix policy as
     # the only difference.
     #
@@ -649,7 +649,7 @@ def run_trajectory(
     # It exists because the cutover makes the operator otherwise unmeasurable: an
     # update activates between prefix and suffix, so the episodes it can govern are
     # already the evaluation ones, and any gain lands on persistence rather than on
-    # the memory system's operator (docs/agent_coordination.md R29).
+    # the memory system's operator (docs/archive/legacy/agent_coordination.md R29).
     suffix_policy_file = policy_file
     if suffix_policy == "root":
         suffix_policy_file = run_root / "policies" / "policy_root_suffix.json"
