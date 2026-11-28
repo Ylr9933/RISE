@@ -22,8 +22,11 @@ python -m pytest -q
 
 ## 阅读路线
 
-- [架构与代码入口](docs/rise_architecture.md)介绍各组件、边界和实际可编辑的文件。
+- [架构与代码入口](docs/rise_architecture.md)介绍组件职责、数据流、编辑边界和源码位置。
+- [功能与测量](docs/measurement.md)介绍研究工具、输入输出和可支持的结论。
 - [研究协议与证据](docs/research_protocol.md)介绍对照设计、测量、待验证假设及论文材料的定位。
-- [真实运行](docs/live_runs.md)介绍依赖、校准、实验产物和日志处理。
+- [安装与运行](docs/live_runs.md)介绍离线使用、校准、真实运行及产物保存。
+- [RRSI 配置](tools/rrsi/SETUP.md)介绍外部被测系统的安装、补丁与运行。
+- [历史研究文档](docs/history/README.md)保留此前的设计、实验记录和研究决策，并链接整理前的完整文档。
 
 历史 RSIMem 提案和论文草稿保存在原工作区本机、仓库外的同级目录 `RSIMem-research-materials/`，GitHub 检出不包含这些材料。它们描述记忆反馈研究，可作为研究背景，不能作为当前 RISE 实验的结果。
