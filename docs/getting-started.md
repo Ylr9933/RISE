@@ -2,6 +2,8 @@
 
 本指南从仓库根目录执行命令，介绍 RSIMem 的 Python 环境、离线检查和 PAST-Bench SM01 配对 smoke。研究问题和系统结构见 [RSIMem 研究与架构指南](overview.md)。
 
+如需在现有客户端使用记忆，参见 [Claude Code 接入](reference/claude-code.md)和 [Codex CLI 接入](reference/codex.md)。这两条路径可以单独安装项目包，具体命令见各自指南。
+
 ## 1. 安装
 
 RSIMem 的 PAST-Bench 和 Hermes 路径使用 Python 3.11。需要 `uv`、可用的 Python 3.11，以及安装依赖时的网络访问。

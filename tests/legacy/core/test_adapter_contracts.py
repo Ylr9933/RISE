@@ -83,6 +83,20 @@ def test_benchmark_request_and_final_score_are_separate() -> None:
         )
 
 
+def test_host_capabilities_accept_supported_memory_subset() -> None:
+    arguments = dict(
+        tool_call_result_closure=False,
+        usage_accounting=False,
+        restart=False,
+        context_snapshot=False,
+        native_bypass=False,
+    )
+    capabilities = HostCapabilities(memory_kinds=(MemoryKind.SEMANTIC,), **arguments)
+    assert capabilities.payload()["memory_kinds"] == [MemoryKind.SEMANTIC.value]
+    with pytest.raises(ValueError, match="unique"):
+        HostCapabilities(memory_kinds=(MemoryKind.SEMANTIC, MemoryKind.SEMANTIC), **arguments)
+
+
 def test_host_contract_declares_three_memory_kinds_and_content_free_event() -> None:
     capabilities = HostCapabilities(
         memory_kinds=tuple(MemoryKind),

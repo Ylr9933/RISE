@@ -175,9 +175,12 @@ class MemoryRuntime:
         hits: Sequence[MemoryHit],
         *,
         surface: str,
+        injection_position: str = "system_prompt",
     ) -> None:
         if not surface.strip():
             raise ValueError("injection surface must not be empty")
+        if not injection_position.strip():
+            raise ValueError("injection position must not be empty")
         grouped: dict[tuple[MemoryKind, str], list[MemoryHit]] = {}
         for hit in hits:
             grouped.setdefault((hit.artifact.kind, hit.backend), []).append(hit)
@@ -191,7 +194,7 @@ class MemoryRuntime:
                 attributes={
                     "count": len(group),
                     "surface": surface,
-                    "injection_position": "system_prompt",
+                    "injection_position": injection_position,
                 },
             ))
 

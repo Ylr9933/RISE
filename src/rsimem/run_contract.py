@@ -200,8 +200,8 @@ class HostCapabilities:
 
     def __post_init__(self) -> None:
         kinds = tuple(MemoryKind(value) for value in self.memory_kinds)
-        if set(kinds) != set(MemoryKind):
-            raise ValueError("host must declare all three memory kinds")
+        if len(set(kinds)) != len(kinds):
+            raise ValueError("host memory kinds must be unique")
         object.__setattr__(self, "memory_kinds", kinds)
         for name in ("tool_call_result_closure", "usage_accounting", "restart", "context_snapshot", "native_bypass"):
             if type(getattr(self, name)) is not bool:

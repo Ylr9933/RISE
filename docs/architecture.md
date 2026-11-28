@@ -42,7 +42,7 @@ flowchart TD
 | 层次 | 职责和主要入口 |
 | --- | --- |
 | 实验协议 | [`experiments/base_memory/`](../experiments/base_memory/) 定义基线条件，[`experiments/adamem/`](../experiments/adamem/) 定义 AdaMem 相关运行、审计与汇总，[`experiments/replicate_batch.py`](../experiments/replicate_batch.py) 管理重复运行。 |
-| 任务与宿主 | [`benchmarks/past-bench/`](../benchmarks/past-bench/) 提供基准和 Hermes 代码。[`src/rsimem/benchmarks/past/`](../src/rsimem/benchmarks/past/) 负责基准适配与运行协调，[`src/rsimem/hosts/hermes/`](../src/rsimem/hosts/hermes/) 负责 Hermes 集成。仓库另有 tau2 适配。 |
+| 任务与宿主 | [`benchmarks/past-bench/`](../benchmarks/past-bench/) 提供基准和 Hermes 代码。[`src/rsimem/benchmarks/past/`](../src/rsimem/benchmarks/past/) 负责基准适配与运行协调，[`src/rsimem/hosts/hermes/`](../src/rsimem/hosts/hermes/) 负责 Hermes 集成。仓库另有 tau2、[Claude Code](reference/claude-code.md) 和 [Codex CLI](reference/codex.md) 接入。 |
 | 记忆契约与运行时 | [`src/rsimem/memory/contracts.py`](../src/rsimem/memory/contracts.py) 定义类型和接口。[`memory/runtime.py`](../src/rsimem/memory/runtime.py) 按记忆类型路由后端，并记录查询和变更等事件。 |
 | 具体记忆系统 | [`src/rsimem/memory_systems/`](../src/rsimem/memory_systems/) 按系统组织实现，包括 Hermes 原生存储、静态写回和 AdaMem 适配。[`registry.py`](../src/rsimem/memory_systems/registry.py) 声明能力并构造 Hermes 原生路由。 |
 | 生命周期 | [`src/rsimem/lifecycle/`](../src/rsimem/lifecycle/) 定义上下文快照、触发时机、评估信号和写回协调。控制器负责调度评估和校验信号，后续写回组件处理计划和执行。 |
@@ -50,6 +50,8 @@ flowchart TD
 | 命令入口 | [`src/rsimem/cli/`](../src/rsimem/cli/) 提供 ledger、audit、preflight 等命令分发。安装和运行示例见 [安装与运行](getting-started.md)。 |
 
 依赖方向是实验协议调用 RSIMem 的能力，RSIMem 核心包提供宿主无关的契约与运行组件，具体宿主、记忆系统和基准适配在边界处接入。代码目录按记忆系统组织，语义、情景和程序性是记忆能力与路由属性。
+
+Claude Code 通过 `UserPromptSubmit` hook 检索并提供相关记忆，Codex CLI 通过 `rsimem-codex` 包装单次 `codex exec` 调用。两者可共享本地 SQLite 语义记忆，由 `rsimem-memory` 管理。该接入提供手动写入、检索和注入，自动记忆提取、策略更新及 PAST-Bench 实验闭环仍需要相应组件接入。各宿主的配置和能力边界见其接入指南。
 
 ### 三类记忆在 Hermes 中的位置
 

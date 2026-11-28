@@ -27,6 +27,9 @@ test = [
 live = ["harbor==0.23.0; python_version >= '3.12'"]
 
 [project.scripts]
+rsimem-memory = "rsimem.cli.memory:main"
+rsimem-claude-hook = "rsimem.hosts.claude_code.hook:main"
+rsimem-codex = "rsimem.hosts.codex.__main__:main"
 rise-ledger = "rsimem.cli.ledger:main"
 rise-audit = "rsimem.cli.audit:main"
 rise-preflight = "rsimem.cli.preflight:main"
@@ -50,6 +53,8 @@ packages = [
     "rsimem.cli",
     "rsimem.evaluation",
     "rsimem.hosts",
+    "rsimem.hosts.claude_code",
+    "rsimem.hosts.codex",
     "rsimem.hosts.hermes",
     "rsimem.lifecycle",
     "rsimem.memory",
