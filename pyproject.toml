@@ -5,22 +5,66 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "rise"
 version = "0.1.0"
-description = "Recursive Improvement Source Evaluation for agent harness evolution"
+description = "RSIMem memory improvement experiments and RISE evaluation tools"
 requires-python = ">=3.11"
+dependencies = ["pyyaml>=6.0"]
 
 [project.optional-dependencies]
-test = ["pytest>=8"]
-live = ["harbor==0.23.0"]
+test = [
+    "pytest>=8",
+    "openai>=2.21,<3",
+    "anthropic>=0.39,<1",
+    "python-dotenv>=1.2.1,<2",
+    "rich>=14.3.3,<15",
+    "firecrawl-py>=4.16,<5",
+    "parallel-web>=0.4.2,<1",
+    "fal-client>=0.13.1,<1",
+    "fire>=0.7.1,<1",
+    "tenacity>=9.1.4,<10",
+    "jinja2>=3.1.5,<4",
+    "edge-tts>=7.2.7,<8",
+]
+live = ["harbor==0.23.0; python_version >= '3.12'"]
 
 [project.scripts]
+rise-ledger = "rsimem.cli.ledger:main"
+rise-audit = "rsimem.cli.audit:main"
+rise-preflight = "rsimem.cli.preflight:main"
+rise-preflight-baseline = "rsimem.cli.baseline:main"
+rise-analyze-matched = "rsimem.cli.matched_analysis:main"
+rise-policy-feasibility = "rsimem.cli.policy_feasibility:main"
+rise-final-report = "rsimem.cli.final_report:main"
 rise-report = "rise.report.cli:main"
 rise-corpus = "rise.report.corpus:main"
 
 [tool.setuptools]
-package-dir = {"" = "src", "harness" = "harness", "proposer" = "proposer"}
+package-dir = {"" = "src", "harness" = "harness", "proposer" = "proposer", "experiments" = "experiments"}
 packages = [
     "rise", "rise.arms", "rise.artifacts", "rise.measure", "rise.moves",
     "rise.probe", "rise.report", "harness", "harness.runner", "proposer",
+    "rsimem",
+    "rsimem.benchmarks",
+    "rsimem.benchmarks.past",
+    "rsimem.benchmarks.tau2",
+    "rsimem.campaign",
+    "rsimem.cli",
+    "rsimem.evaluation",
+    "rsimem.hosts",
+    "rsimem.hosts.hermes",
+    "rsimem.lifecycle",
+    "rsimem.memory",
+    "rsimem.memory_systems",
+    "rsimem.memory_systems.adamem",
+    "rsimem.memory_systems.doc_routes",
+    "rsimem.memory_systems.hermes_native",
+    "rsimem.memory_systems.memq",
+    "rsimem.memory_systems.outcome_lessons",
+    "rsimem.memory_systems.recuris",
+    "rsimem.memory_systems.static_writeback",
+    "experiments",
+    "experiments.adamem",
+    "experiments.analysis",
+    "experiments.base_memory",
 ]
 
 [tool.setuptools.package-data]

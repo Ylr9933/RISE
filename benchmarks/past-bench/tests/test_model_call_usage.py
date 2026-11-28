@@ -1,0 +1,298 @@
+"""RSIMem request-level usage telemetry tests."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import json
+import sys
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+
+from past_bench.models.trace import ModelCallRecord, ModelCallUsage, TokenUsage
+from past_bench.runtime.adapters.hermes import HermesAdapter
+from past_bench.trace.reader import read_events
+from past_bench.trace.writer import TraceWriter
+
+
+@contextmanager
+def _hermes_agent_modules():
+    hermes_root = Path(__file__).resolve().parents[1] / "agents" / "hermes-agent"
+    module_names = [
+        name for name in sys.modules
+        if name == "agent" or name.startswith("agent.") or name == "run_agent"
+    ]
+    previous_modules = {name: sys.modules[name] for name in module_names}
+    previous_path = list(sys.path)
+    for name in module_names:
+        sys.modules.pop(name, None)
+    sys.path.insert(0, str(hermes_root))
+    importlib.invalidate_caches()
+    try:
+        yield importlib.import_module("run_agent"), importlib.import_module("agent.auxiliary_client")
+    finally:
+        for name in list(sys.modules):
+            if name == "agent" or name.startswith("agent.") or name == "run_agent":
+                sys.modules.pop(name, None)
+        sys.modules.update(previous_modules)
+        sys.path[:] = previous_path
+
+
+def test_model_call_usage_round_trips_without_payload_text(tmp_path) -> None:
+    record = ModelCallRecord(
+        call_id="model-call-0001",
+        sequence=1,
+        provider="test-provider",
+        model="test-model",
+        api_mode="codex_responses",
+        attempt=2,
+        status="error",
+        usage=TokenUsage(request_count=1, retry_count=1),
+        usage_available=False,
+        duration_ms=12.5,
+        http_status=503,
+        error_category="ServiceUnavailableError",
+    )
+    path = tmp_path / "trace.jsonl"
+    with TraceWriter(path) as writer:
+        writer.write_event(ModelCallUsage(trace_id="trace-1", **record.model_dump()))
+
+    events = list(read_events(path))
+    assert len(events) == 1
+    assert isinstance(events[0], ModelCallUsage)
+    assert events[0].usage.cache_read_tokens is None
+    serialized = path.read_text(encoding="utf-8")
+    assert "request_body" not in serialized
+    assert "response_body" not in serialized
+
+
+def test_hermes_records_canonical_usage_and_redacts_error_text() -> None:
+    with _hermes_agent_modules() as (run_agent, _):
+        AIAgent = run_agent.AIAgent
+
+        agent = object.__new__(AIAgent)
+        agent.provider = "openai-codex"
+        agent.model = "test-model"
+        agent.api_mode = "codex_responses"
+        agent.session_id = "session-1"
+        agent.usage_component = "agent"
+        agent.usage_purpose = "task_execution"
+        agent.model_usage_callback = None
+        agent.model_call_usage_records = []
+        agent._model_request_sequence = 0
+
+        context = agent._begin_model_call(attempt=1)
+        response = SimpleNamespace(usage=SimpleNamespace(
+            input_tokens=100,
+            output_tokens=20,
+            input_tokens_details=SimpleNamespace(
+                cached_tokens=40,
+                cache_creation_tokens=0,
+            ),
+            output_tokens_details=SimpleNamespace(reasoning_tokens=5),
+        ))
+        agent._finish_model_call(context, status="success", response=response)
+        success = agent.model_call_usage_records[0]
+        assert success["usage"] == {
+            "input_tokens": 60,
+            "output_tokens": 20,
+            "cache_read_tokens": 40,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 5,
+            "request_count": 1,
+            "retry_count": 0,
+            "usage_complete": True,
+        }
+
+        class SecretError(RuntimeError):
+            status_code = 503
+
+        context = agent._begin_model_call(attempt=2)
+        agent._finish_model_call(
+            context,
+            status="error",
+            error=SecretError("SENSITIVE_ERROR_VALUE_MUST_NOT_BE_RECORDED"),
+        )
+        failure = agent.model_call_usage_records[1]
+        assert failure["http_status"] == 503
+        assert failure["error_category"] == "SecretError"
+        assert "SENSITIVE_ERROR_VALUE" not in json.dumps(failure)
+
+
+def test_hermes_adapter_requires_complete_optional_buckets() -> None:
+    complete = ModelCallRecord(
+        call_id="one",
+        sequence=1,
+        status="success",
+        usage=TokenUsage(cache_read_tokens=10),
+        usage_available=True,
+    )
+    missing = ModelCallRecord(
+        call_id="two",
+        sequence=2,
+        status="success",
+        usage=TokenUsage(cache_read_tokens=None),
+        usage_available=True,
+    )
+    assert HermesAdapter._complete_model_call_sum([complete], "cache_read_tokens") == 10
+    assert HermesAdapter._complete_model_call_sum([complete, missing], "cache_read_tokens") is None
+
+
+def test_auxiliary_calls_use_context_local_recorders(monkeypatch) -> None:
+    with _hermes_agent_modules() as (_, auxiliary_client):
+
+        response = SimpleNamespace(choices=[], usage=None)
+
+        class SyncCompletions:
+            def create(self, **kwargs):
+                return response
+
+        class AsyncCompletions:
+            async def create(self, **kwargs):
+                return response
+
+        sync_client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SyncCompletions()),
+        )
+        async_client = SimpleNamespace(
+            chat=SimpleNamespace(completions=AsyncCompletions()),
+        )
+        monkeypatch.setattr(
+            auxiliary_client,
+            "_resolve_task_provider_model",
+            lambda *args: ("custom", "test-model", None, None),
+        )
+        monkeypatch.setattr(
+            auxiliary_client,
+            "_get_cached_client",
+            lambda *args, **kwargs: (
+                async_client if kwargs.get("async_mode") else sync_client,
+                "test-model",
+            ),
+        )
+        monkeypatch.setattr(auxiliary_client, "_build_call_kwargs", lambda *args, **kwargs: {})
+
+        sync_evidence = []
+        async_evidence = []
+
+        def sync_executor(request, **metadata):
+            sync_evidence.append(metadata)
+            return request()
+
+        async def async_executor(request, **metadata):
+            async_evidence.append(metadata)
+            return await request()
+
+        with auxiliary_client.use_request_executors(sync_executor, async_executor):
+            assert auxiliary_client.call_llm(task="compression", messages=[]) is response
+            assert asyncio.run(
+                auxiliary_client.async_call_llm(task="web_extract", messages=[])
+            ) is response
+
+        assert sync_evidence[0]["purpose"] == "compression"
+        assert async_evidence[0]["purpose"] == "web_extract"
+
+
+# -- token accounting is over the calls that could report usage -----------------------------
+#
+# A failed attempt has no response and therefore no usage.  Requiring usage from every
+# attempt made one retry mark a whole episode unaccounted, and the phase gate is per
+# episode -- so one provider hiccup discarded a family that ran to completion.  These pin
+# the split between "was this episode's token total complete" and "how many requests did
+# it take", which are different questions and used to share one `all(...)`.
+
+
+def _call(
+    sequence: int,
+    *,
+    status: str,
+    attempt: int = 1,
+    usage_available: bool,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+) -> ModelCallRecord:
+    return ModelCallRecord(
+        call_id=f"call-{sequence}-{attempt}",
+        sequence=sequence,
+        status=status,  # type: ignore[arg-type]
+        attempt=attempt,
+        usage=TokenUsage(input_tokens=input_tokens, output_tokens=output_tokens),
+        usage_available=usage_available,
+    )
+
+
+def test_a_retry_no_longer_makes_an_episode_unaccounted() -> None:
+    """The regression: a failed attempt reports no usage because it produced none."""
+
+    calls = [
+        _call(1, status="success", usage_available=True, input_tokens=1722, output_tokens=98),
+        _call(2, status="error", usage_available=False),
+        _call(2, status="success", attempt=2, usage_available=True, input_tokens=6358, output_tokens=68),
+    ]
+
+    accounted, complete = HermesAdapter._token_accounting_calls(calls)
+
+    assert complete is True
+    assert [call.status for call in accounted] == ["success", "success"]
+    assert sum(call.usage.input_tokens for call in accounted) == 8080
+
+
+def test_a_billed_failure_is_refused_rather_than_dropped() -> None:
+    """An attempt that failed *and* reported usage means the provider billed past the
+    failure.  Dropping it would publish a total that silently omits a real charge, so the
+    episode stays unaccounted and the records are kept for the audit to see."""
+
+    calls = [
+        _call(1, status="success", usage_available=True, input_tokens=100),
+        _call(2, status="error", usage_available=True, input_tokens=250),
+    ]
+
+    accounted, complete = HermesAdapter._token_accounting_calls(calls)
+
+    assert complete is False
+    assert accounted == calls
+
+
+def test_a_success_without_usage_is_still_refused() -> None:
+    """Narrowing to successful calls must not weaken the original rule."""
+
+    calls = [
+        _call(1, status="success", usage_available=True, input_tokens=100),
+        _call(2, status="success", usage_available=False),
+    ]
+
+    _, complete = HermesAdapter._token_accounting_calls(calls)
+
+    assert complete is False
+
+
+def test_only_failures_leaves_nothing_to_account() -> None:
+    calls = [_call(1, status="error", usage_available=False)]
+
+    accounted, complete = HermesAdapter._token_accounting_calls(calls)
+
+    assert accounted == []
+    assert complete is False
+
+
+def test_no_calls_is_not_a_complete_total() -> None:
+    accounted, complete = HermesAdapter._token_accounting_calls([])
+
+    assert accounted == []
+    assert complete is False
+
+
+def test_the_orchestrator_shares_the_rule() -> None:
+    """Both adapters must answer the same question the same way, or a row's meaning
+    depends on which adapter produced it."""
+
+    from past_bench.runner.agent_orchestrator import _token_accounting_calls as orchestrator_rule
+
+    calls = [
+        _call(1, status="success", usage_available=True, input_tokens=10),
+        _call(2, status="invalid_response", usage_available=False),
+        _call(2, status="success", attempt=2, usage_available=True, input_tokens=20),
+    ]
+
+    assert orchestrator_rule(calls)[:2] == HermesAdapter._token_accounting_calls(calls)

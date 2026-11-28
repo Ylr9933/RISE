@@ -21,3 +21,4 @@ def _repository_root() -> Path:
 
 REPOSITORY_ROOT = _repository_root()
 TESTS_ROOT = REPOSITORY_ROOT / "tests"
+PAST_BENCH_ROOT = REPOSITORY_ROOT / "benchmarks" / "past-bench"

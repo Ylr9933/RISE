@@ -18,3 +18,6 @@ outputs/
 logs/
 runs/
 .runtime_cache/
+
+# Local research drafts
+external_docs/

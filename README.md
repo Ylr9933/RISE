@@ -1,35 +1,46 @@
-# RISE
+# RSIMem
 
-RISE（Recursive Improvement Source Evaluation）研究智能体 harness 的演化过程。这里的 harness 是执行任务时组织模型和工具的程序。项目关注一个问题，允许系统修改生成候选方案的方式后，它能否更有效地改进自己。
+RSIMem 是研究智能体通过外部记忆持续改进的实验与评估项目。当前研究材料关注语义、情景和程序性记忆的生命周期，以及不同来源和粒度的反馈能否支持可靠、可归因、可泛化的记忆更新。另一份草案关注上下文管理与长期记忆的协同及完整生命周期成本。两者的最终关系尚待确定。
 
-仓库包含执行任务的 harness、提出修改的 proposer、控制和评估修改的 runner，以及研究设计与测量代码。当前结果以离线功能验证为主，真实实验与归因仍待完成。第一次接触项目，请先阅读 [项目入门指南](docs/guide.md)，其中用一次具体的演化过程解释架构、四组实验和下一步工作。
+第一次了解项目，请先阅读 [RSIMem 研究与架构指南](docs/rsimem_guide.md)。指南用一条记忆从形成、写入、检索、注入到使用和反馈的路径解释系统，并介绍现有组件、实验设计、证据状态与下一步研究问题。
 
-## 离线快速开始
+## 代码地图
 
-需要 Python 3.11 或更新版本。在仓库根目录执行：
+| 目录 | 内容 |
+| --- | --- |
+| `src/rsimem/` | 生命周期契约、记忆系统适配、Hermes 宿主、基准接入、证据记录和评估 |
+| `experiments/` | 基线、AdaMem 和重复实验的协议与执行入口 |
+| `configs/`、`scripts/` | 运行配置、启动与检查脚本 |
+| `benchmarks/past-bench/` | 项目使用的 PAST-Bench 和 Hermes 代码及其许可 |
+| `src/rise/`、`harness/`、`proposer/` | RISE harness 演化研究及其测量工具，相关内容见 [RISE 架构](docs/rise_architecture.md) |
+
+## 安装与运行
+
+RSIMem 的 PAST-Bench 和 Hermes 运行路径使用 Python 3.11。以下为整理前的安装方式，网络访问及依赖解析取决于本机环境。
 
 ```bash
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -e '.[test]'
-python tools/dry_run_loop.py
-python -m pytest -q
+uv venv --python 3.11 --seed .venv
+uv pip install --python .venv/bin/python -e './benchmarks/past-bench[mock,sandbox,dev]' -e ./benchmarks/past-bench/agents/hermes-agent -e '.[test]'
+.venv/bin/python -m pytest -q tests
 ```
 
-`dry_run_loop.py` 在临时目录中运行确定性的模拟 proposer 和评分器，检查两种可编辑范围、越界拒绝、失败回滚和人为设定的 deficit 价格。结尾应显示 `dry run passed`。它不访问网络，也不执行真实 benchmark，模拟分数不是实验结果。
+需要实际模型服务的 SM01 配对 smoke 使用 Docker sandbox 和模型服务，调用会产生费用。启动 Docker 后，在仓库根目录构建 sandbox 镜像，并将凭据导出到 shell，再运行脚本。
 
-分析已有 RRSI 记录可使用 `rise-report path/to/history.jsonl`。该命令输出编辑落点和被测系统可编辑范围的 JSON 报告，无可测编辑时比例为 `null`。它只读取记录，不执行演化或生成实验数据。
+```bash
+(cd benchmarks/past-bench && ../../.venv/bin/past-bench build-image --kind sandbox)
+export GPT_LUNA_API_KEY=你的密钥
+./scripts/run_luna_smoke.sh
+```
 
-执行 `rise-corpus` 可审计内置文献数据的单位。当前数据存在未声明单位和非比率指标，不能直接合并作定量分析。
+脚本运行持久化与无持久化条件，生成用量 ledger 和 audit，结果写入被 Git 忽略的 `outputs/smoke/`。当前 `hermes-luna` 配置的实际模型是 `gpt-5.6-terra`，模型和端点以 [agents.yaml](configs/agents.yaml) 为准。变量模板见 [.env.example](.env.example)，脚本读取已导出的环境变量。[历史 smoke 记录](docs/archive/smoke_20260820.md)反映当时的模型设置。若需 RISE 的 Harbor live 依赖，请使用独立环境，相关入口见 [RISE 运行指南](docs/live_runs.md)。
 
-## 阅读路线
+## 文档导航
 
-- [项目入门指南](docs/guide.md)从研究问题出发，解释一次运行、实验对照和目前的实现缺口。
-- [架构与代码入口](docs/rise_architecture.md)介绍组件职责、数据流、编辑边界和源码位置。
-- [功能与测量](docs/measurement.md)介绍研究工具、输入输出和可支持的结论。
-- [研究协议与证据](docs/research_protocol.md)介绍对照设计、测量、待验证假设及论文材料的定位。
-- [安装与运行](docs/live_runs.md)介绍离线使用、校准、真实运行及产物保存。
-- [RRSI 配置](tools/rrsi/SETUP.md)介绍外部被测系统的安装、补丁与运行。
-- [历史研究文档](docs/history/README.md)保留此前的设计、实验记录和研究决策，并链接整理前的完整文档。
+- [RSIMem 研究与架构指南](docs/rsimem_guide.md)介绍研究问题、系统闭环、代码功能、实验计划及尚待确认的方向。
+- [RSIMem 架构](docs/architecture.md)、[记忆适配器](docs/memory_adapters.md)、[生命周期控制器](docs/lifecycle_controller.md) 和 [用量计量](docs/usage_accounting.md)保留整理前的技术设计。
+- [基准选择](docs/dataset_selection.md)、[主表设计](docs/main_table.md)、[实验协议目录](experiments/README.md)及 [历史实验结果](docs/history/current_experiment_results.md)提供实验背景。
+- [文档总索引](docs/README.md)和 [历史文档索引](docs/history/README.md)提供原始研究进展、实验记录和整理前完整 Git 版本。
 
-历史 RSIMem 提案和论文草稿保存在原工作区本机、仓库外的同级目录 `RSIMem-research-materials/`，GitHub 检出不包含这些材料。它们描述记忆反馈研究，可作为研究背景，不能作为当前 RISE 实验的结果。
+技术设计和历史记录反映编写时的状态，部分计划、路径和结论需要对照当前代码核查。先前清理移除了本地 `outputs/`。其他工作区中与三组历史正式实验对应的产物已部分备份到 `../RSIMem-research-materials/recovered_outputs/`，其中存在权限造成的缺口。历史表格仍需结合原始产物与协议逐项复核。
+
+用户提供的研究草稿保存在本机 `external_docs/`，同时保留同级备份 `../RSIMem-research-materials/external_docs/`。该目录已由 Git 忽略，GitHub 检出不含草稿。
