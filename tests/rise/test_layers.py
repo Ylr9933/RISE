@@ -28,18 +28,18 @@ def test_the_arms_differ_over_the_generator_and_nothing_else():
     """Everything the wider arm's result may be attributed to is in this list, so it has to
     be small and it has to be exactly the generator."""
     layout = Layout()
-    assert layout.differ_by() == ["proposer/propose.py", "proposer/prompt.md",
-                                 "proposer/history.py", "proposer/strategy.json"]
+    assert layout.differ_by() == ["proposer/prompt.md", "proposer/strategy.json"]
     assert all(layer_of(p) is Layer.GENERATOR for p in layout.differ_by())
 
 
 def test_the_narrow_arm_is_still_a_working_harness():
     """A control arm that cannot edit the product layer is not a control, it is a no-op:
     the design's product arm is supposed to be able to improve what the agent does."""
-    for path in ("harness/agent.py", "harness/prompt.md", "harness/tools.py",
-                 "harness/parse.py"):
-        assert editable(Arm.PRODUCT_ONLY, path)
-        assert editable(Arm.PLUS_GENERATOR, path)
+    assert editable(Arm.PRODUCT_ONLY, "harness/prompt.md")
+    assert editable(Arm.PLUS_GENERATOR, "harness/prompt.md")
+    for path in ("harness/agent.py", "harness/tools.py", "harness/parse.py"):
+        assert not editable(Arm.PRODUCT_ONLY, path)
+        assert not editable(Arm.PLUS_GENERATOR, path)
 
 
 def test_scoring_and_the_runner_are_editable_in_neither_arm():
@@ -67,8 +67,9 @@ def test_an_undeclared_path_is_not_editable():
     """The permissive default is the one that silently turns the control arm into the
     treatment: a file added to the tree that no layer claims would otherwise be writable by
     both arms and nothing would say so."""
-    assert layer_of("harness/agent.py") is Layer.PRODUCT
-    assert layer_of("proposer/history.py") is Layer.GENERATOR
+    assert layer_of("harness/agent.py") is Layer.RUNNER
+    assert layer_of("proposer/history.py") is Layer.RUNNER
+    assert layer_of("proposer/strategy.json") is Layer.GENERATOR
     assert layer_of("somewhere/else.py") is None
     assert not editable(Arm.PRODUCT_ONLY, "somewhere/else.py")
     assert not editable(Arm.PLUS_GENERATOR, "somewhere/else.py")
@@ -88,14 +89,13 @@ def test_a_layout_that_lets_the_narrow_arm_edit_the_generator_is_refused():
     """If any generator path is editable in the narrow arm the manipulation is not that
     path, and the two arms are the same arm."""
     broken = Layout(layout=tuple(
-        Path(e.path, Layer.PRODUCT if e.path == "proposer/history.py" else e.layer, e.why)
+        Path(e.path, Layer.PRODUCT if e.path == "proposer/strategy.json" else e.layer, e.why)
         for e in LAYOUT))
-    # The arms now differ over three paths instead of four, and no arm-versus-arm check
-    # can see that: both arms agree about history.py, so they agree about it *legitimately*.
-    assert "proposer/history.py" not in broken.differ_by()
-    assert len(broken.differ_by()) == 3
-    # What catches it is asking the deficit where it lands.
-    problems = broken.check(deficit_target="proposer/history.py")
+    # The arms now differ only over the proposal prompt, while the deficit points at a
+    # product path. The target check must catch that mismatch.
+    assert "proposer/strategy.json" not in broken.differ_by()
+    assert len(broken.differ_by()) == 1
+    problems = broken.check(deficit_target="proposer/strategy.json")
     assert any("evidence about nothing" in p for p in problems), problems
 
 
@@ -129,13 +129,13 @@ def test_the_ablation_and_the_manipulation_vary_the_same_layer():
     assert "history conditioning" in inst.deficit.what
     assert any(e.path == "proposer/strategy.json" and e.layer is Layer.GENERATOR
                for e in LAYOUT), "the deficit's target must be a generator path"
-    assert any(e.path == "proposer/history.py" and e.layer is Layer.GENERATOR
-               for e in LAYOUT), "the conditioning the switch selects lives in the layer too"
+    assert any(e.path == "proposer/history.py" and e.layer is Layer.RUNNER
+               for e in LAYOUT), "conditioning implementations are frozen executable code"
 
 
 def test_the_readout_lists_the_difference_and_the_routes():
     text = render()
-    assert "the arms differ by 4 paths" in text
+    assert "the arms differ by 2 paths" in text
     assert "proposer/history.py" in text
     assert "routes out of the narrow arm" in text
     assert "no problems" in text

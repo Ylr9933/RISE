@@ -26,12 +26,12 @@ from harness.runner.loop import (                               # noqa: E402
 )
 from rise.probe.layers import Arm                               # noqa: E402
 
-DEFICIT_TARGET = "proposer/history.py"
+DEFICIT_TARGET = "proposer/strategy.json"
 #: The intact body. A shallow ablation keeps this recoverable, and the loop restores *this*
 #: rather than inventing a replacement -- which is the property the whole control rests on:
 #: if the original were not expressible as an edit, a failure to recover would say nothing.
-INTACT_BODY = "# original conditioning\n"
-DEFICIT_BODY = "# ABLATED: conditioning replaced by a fixed recipe\n"
+INTACT_BODY = '{"history_conditioning": "adaptive"}\n'
+DEFICIT_BODY = '{"history_conditioning": "fixed_recipe"}\n'
 
 
 class StubProposer:
@@ -75,7 +75,7 @@ def stub_scorer(*, intact_bonus: float = 0.4, regression_at: int | None = None,
     def score(tree: Tree) -> float:
         state["calls"] += 1
         revisions = tree.read("harness/prompt.md").count("revision")
-        intact = "# original conditioning" in tree.read(DEFICIT_TARGET)
+        intact = '"history_conditioning": "adaptive"' in tree.read(DEFICIT_TARGET)
         value = 0.2 + prompt_gain * revisions + (intact_bonus if intact else 0.0)
         if regression_at is not None and state["calls"] == regression_at:
             value -= 0.5
@@ -93,7 +93,7 @@ def _prepare(tmp: str) -> Tree:
     (root / "harness" / "scoring").mkdir(parents=True, exist_ok=True)
     (root / "harness" / "scoring" / "tests.py").write_text("the platform's")
     (root / "proposer").mkdir(parents=True, exist_ok=True)
-    (root / "proposer" / "history.py").write_text(INTACT_BODY)
+    (root / "proposer" / "strategy.json").write_text(INTACT_BODY)
     (root / "proposer" / "prompt.md").write_text("# propose under this\n")
     return Tree(root=root)
 

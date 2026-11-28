@@ -89,9 +89,6 @@ def test_the_chance_floor_is_named():
     assert WORKABLE_BAND == (10.0, 70.0)
 
 
-@pytest.mark.skipif(not __import__("pathlib").Path(
-    "data/published/pairs_raw.json").is_file(),
-    reason="corpus not present")
 def test_the_corpus_is_refused_because_its_baselines_have_no_recorded_unit():
     """This test used to assert the band finding on the real corpus. It now asserts the
     opposite, and the change is the finding.

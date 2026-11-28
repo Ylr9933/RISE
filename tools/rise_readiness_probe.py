@@ -165,12 +165,9 @@ def check_registry(path: str, expected_suite: str, expected_version: str,
                    expected_tasks: int, expected_pin: str | None = None) -> dict:
     """Whether the task set is reachable, is the one the design assumed, and is pinned.
 
-    The version is matched loosely on purpose: the registry stores the full dataset id
-    (`terminal-bench-2-1`) in its `version` field and Harbor derives the short `2.1` it
-    prints and accepts on the command line, so an equality test against either spelling
-    alone reports a healthy registry as broken. The pin is matched strictly, because the
-    design's task count and split are derived from one specific commit and a moved pin
-    silently changes the task set.
+    The pin is matched strictly because a moved pin changes the task set. The
+    version check accepts legacy spellings for inspection, while the CLI uses
+    the exact bundled registry version.
     """
     if not os.path.exists(path):
         return {"check": "registry", "ok": False, "detail": f"{path} does not exist",
@@ -228,18 +225,17 @@ def check_registry(path: str, expected_suite: str, expected_version: str,
             "settles": "the task set is reachable, complete and pinned"}
 
 
-def check_container(suite: str, version: str) -> dict:
+def check_container(suite: str, version: str, registry_path: str = "tools/rrsi/tb21_registry.json") -> dict:
     """One task end to end. The step that costs hours when it is wrong, and the last thing
     anyone checks."""
     command = ["harbor", "run", "-d", f"{suite}@{version}", "--limit", "1",
-               "--registry-path", "tools/rrsi/tb21_registry.json"]
+               "--registry-path", registry_path]
     which = subprocess.run(["which", "harbor"], capture_output=True, text=True)
     if which.returncode != 0:
         return {"check": "container", "ok": False,
                 "detail": "harbor is not on PATH",
                 "settles": "Docker, the task image and the scorer",
-                "fix": "Harbor was installed editable into a conda env on this machine; "
-                       "put that interpreter's bin on PATH"}
+                "fix": "install Harbor and put its executable on PATH"}
     started = time.time()
     try:
         proc = subprocess.run(command, capture_output=True, text=True, timeout=3600)
@@ -281,10 +277,10 @@ def main() -> int:
             results.append(check_json_contract(key=key, base_url=base_url, model=model))
 
     if args.registry:
-        results.append(check_registry(args.registry_path, "terminal-bench", "2.1", 89,
+        results.append(check_registry(args.registry_path, "terminal-bench", "terminal-bench-2-1", 89,
                                       args.expect_pin))
     if args.container:
-        results.append(check_container("terminal-bench", "2.1"))
+        results.append(check_container("terminal-bench", "terminal-bench-2-1", args.registry_path))
 
     print(json.dumps({"results": results,
                       "all_ok": all(r["ok"] for r in results)}, indent=2))

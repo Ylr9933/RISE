@@ -117,12 +117,40 @@ class Proposer:
     """The generator layer's entry point, matching the loop's `Proposer` protocol."""
 
     def __init__(self, *, model: str, base_url: str, api_key: str,
-                 strategy_path: Path | None = None, timeout: float = 300.0):
+                 tree_root: Path | None = None, timeout: float = 300.0):
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.timeout = timeout
-        self.strategy = load_strategy(strategy_path)
+        # A treatment that writes to an isolated tree must change the *running* proposer.
+        # Executable Python is fixed; only prompt text and the history mode are live.
+        self.tree_root = tree_root.resolve() if tree_root is not None else None
+        self._fixed_strategy = load_strategy()
+        self.last_mode: str | None = None
+
+    def _resources(self) -> tuple[dict, str]:
+        if self.tree_root is None:
+            raise ProposalFailed("proposer is not bound to an isolated candidate tree")
+        strategy_path = self.tree_root / "proposer/strategy.json"
+        prompt_path = self.tree_root / "proposer/prompt.md"
+        if (not strategy_path.is_file() or not prompt_path.is_file()
+                or strategy_path.is_symlink() or prompt_path.is_symlink()):
+            raise ProposalFailed("candidate tree is missing or symlinks proposer resources")
+        try:
+            strategy = json.loads(strategy_path.read_text())
+        except (ValueError, TypeError) as exc:
+            raise ProposalFailed(f"candidate strategy is not JSON: {exc}") from exc
+        # Only history conditioning is part of the registered intervention. Other knobs
+        # (model budget, temperature, paths) remain pinned across the two arms.
+        key = "history_conditioning"
+        for name, value in self._fixed_strategy.items():
+            if name != key and strategy.get(name) != value:
+                raise ProposalFailed(f"candidate changed held-fixed strategy field {name}")
+        mode = strategy.get(key)
+        if mode not in history_module.MODES:
+            raise ProposalFailed(f"invalid history conditioning {mode!r}")
+        self.last_mode = mode
+        return strategy, prompt_path.read_text()
 
     # -- the loop's protocol -------------------------------------------------------
 
@@ -136,10 +164,10 @@ class Proposer:
         control would report a cost of zero for a reason that has nothing to do with the
         generator.
         """
-        strategy = load_strategy() if self.strategy is None else self.strategy
-        mode = strategy.get("history_conditioning", history_module.ADAPTIVE)
+        strategy, prompt = self._resources()
+        mode = strategy["history_conditioning"]
         conditioning = history_module.condition(history, mode=mode)
-        system = self._system(strategy, conditioning, tree)
+        system = self._system(strategy, conditioning, tree, prompt)
         user = (f"Round {round_index}. Propose one change.\n\n"
                 f"```json\n{json.dumps(_tree_digest(tree), indent=1)}\n```")
 
@@ -165,8 +193,8 @@ class Proposer:
 
     # -- internals -----------------------------------------------------------------
 
-    def _system(self, strategy: dict, conditioning: str, tree: dict[str, str]) -> str:
-        body = PROMPT_PATH.read_text() if PROMPT_PATH.is_file() else ""
+    def _system(self, strategy: dict, conditioning: str, tree: dict[str, str],
+                body: str) -> str:
         scope = strategy.get("paths_in_scope", [])
         return (f"{body}\n\n{conditioning}\n\n"
                 f"## Paths\n\n"

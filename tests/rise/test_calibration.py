@@ -1,9 +1,4 @@
-"""Readiness for the two-arm experiment, and the precondition the corpus supplied.
-
-The design was complete and still not runnable: it fixed the arms and the held-fixed
-quantities but said nothing about whether the tasks were ones the base harness could do.
-The corpus says that is the difference between a +15 gain and a +1 gain.
-"""
+"""Readiness and provisional task calibration for the two-arm experiment."""
 from __future__ import annotations
 
 from rise.measure.band import CHANCE_BASELINE, WORKABLE_BAND

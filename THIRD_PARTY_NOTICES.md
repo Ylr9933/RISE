@@ -30,7 +30,7 @@ and to reproduce our files byte-for-byte.
 | Patch | File | Upstream SHA-256 | Patched SHA-256 |
 | --- | --- | --- | --- |
 | `0001-rise-provider-and-extract-json.patch` | `rrsi/llm.py` | `44099451d4fc21c123f2d0b89604d4948ff8d2a12f72b8509c7da23779eae910` | `2ec31e1a29801b654adc07edb91bb160346717b83245d7377ecc5cc12b21f61d` |
-| `0002-rise-harbor-registry-and-policy-provider.patch` | `domains/coding/scripts/run_eval.sh` | `841b3a6d0039a65c9caef80193b457a8ce59fa75cd4a507202ad1e22ed3a633e` | `6e56d42104a3a64a0a5961e0be96e76d9a0a0983bad68a1e8783546e530120c3` |
+| `0002-rise-harbor-registry-and-policy-provider.patch` | `domains/coding/scripts/run_eval.sh` | `841b3a6d0039a65c9caef80193b457a8ce59fa75cd4a507202ad1e22ed3a633e` | `1acc0f7cd61894a386c7949776dce4c7d33ef3c82da5d2b40f3355b8e66433f5` |
 | `0003-rise-per-task-filter.patch` | `domains/coding/adapter.py` | see patch (`45de6db` blob) | intermediate: apply 0003+0004 |
 | `0004-rise-explicit-task-filter.patch` | `domains/coding/adapter.py` | see patch (`17024c2` blob) | `4ceba7f6d6078af76adc7abad0162ed7e7ce9ec1ed07afaaf9a7c96e5470afb7` |
 
@@ -103,42 +103,4 @@ and to reproduce our files byte-for-byte.
 No baseline, benchmark or search-loop code is modified.
 
 The upstream work is provided under the Apache License 2.0; see
-`third_party/rrsi/LICENSE` for the full text.
-
-## MemBase Mem0 prompt design
-
-RSIMem's local Mem0-flat prompt artifacts are rewritten from the design of
-`FACT_RETRIEVAL_PROMPT` and `DEFAULT_UPDATE_MEMORY_PROMPT` in:
-
-- Repository: `https://github.com/zjunlp/MemBase`
-- Commit: `d2aca6c7abcb1d67b331586cb834495d037fa3a6`
-- Path: `membase/baselines/mem0/configs/prompts.py`
-- Source file SHA-256: `bf92192da5033a6793531d55d87945d8bf8728517e0c0c0690e83cb0e0042849`
-- License: MIT
-- Copyright: Copyright (c) 2026 ZJUNLP
-
-The local templates retain the memory-construction ideas, but exclude MemBase
-answering instructions, dynamic wall-clock text, and instructions to claim
-that remembered information came from public internet sources. Local template
-and modification digests are exposed through each `PromptArtifact` manifest
-record.
-
-The upstream work is provided under the MIT License:
-
-> Permission is hereby granted, free of charge, to any person obtaining a copy
-> of this software and associated documentation files (the "Software"), to deal
-> in the Software without restriction, including without limitation the rights
-> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-> copies of the Software, and to permit persons to whom the Software is
-> furnished to do so, subject to the following conditions:
->
-> The above copyright notice and this permission notice shall be included in
-> all copies or substantial portions of the Software.
->
-> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-> SOFTWARE.
+`tools/rrsi/LICENSE` for the full text.

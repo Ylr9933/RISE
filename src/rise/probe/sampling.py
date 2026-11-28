@@ -62,7 +62,7 @@ from rise.measure.headroom import Observation
 from rise.measure.reference import read
 
 #: Solve rates the arithmetic is illustrated at, and the effect size. Not a prediction:
-#: these are the mid-band values the corpus band finding puts gains around.
+#: these are provisional mid-band values used in the simulation.
 TYPICAL_BASELINE = 0.40
 TYPICAL_EFFECT = 0.15
 

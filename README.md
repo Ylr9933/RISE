@@ -1,75 +1,29 @@
-# RSIMem
+# RISE
 
-RSIMem is the experiment and evaluation repository for LightRSI's memory-mediated recursive self-improvement research.
+RISE（Recursive Improvement Source Evaluation）研究智能体 harness 的演化过程，区分修改执行行为、修改候选生成过程，以及这些修改是否带来可归因、可泛化的收益。仓库包含测量代码、受控编辑循环、Harbor 任务适配器与研究设计。当前结果以离线功能验证为主，尚不能据此声称真实任务上的递归改进。
 
-The first method study asks whether deployment-observable delayed feedback can
-improve the semantic fact-extraction prompt from version N to N+1. Routing,
-invocation timing, the update prompt, retrieval behavior, backend, and model
-profile remain frozen. Resource usage is recorded as a raw evaluation vector;
-it is not an input to prompt learning or activation.
+## 离线快速开始
 
-The initial evaluation uses [PAST-Bench](https://github.com/Gen-Verse/PAST-Bench), an interactive benchmark with ordered cross-session tasks, real tools, sandbox execution, and matched persistence controls.
-
-See [`docs/progress.md`](docs/progress.md) for current status and next tasks, [`docs/implementation_handoff_checklist.md`](docs/implementation_handoff_checklist.md) for the complete serial implementation and acceptance checklist, [`docs/architecture.md`](docs/architecture.md) for current package ownership, [`docs/dataset_selection.md`](docs/dataset_selection.md) for the benchmark rationale, [`docs/memory_adapters.md`](docs/memory_adapters.md) for the typed backend and compiler architecture, [`docs/lifecycle_controller.md`](docs/lifecycle_controller.md) for the context evaluation control plane, [`docs/usage_accounting.md`](docs/usage_accounting.md) for the request-level accounting contract, and [`docs/archive/smoke_20260820.md`](docs/archive/smoke_20260820.md) for the first end-to-end Hermes/GPT-Luna smoke report.
-Before a formal provider batch, use the secret-free [completion probe](docs/provider_probe.md) against the exact base URL and model; a probe failure must stop the batch before benchmark execution.
-
-## Local Setup
-
-RSIMem uses a dedicated Python 3.11 environment. Benchmark implementations live under `benchmarks/` so experiment-specific instrumentation can be versioned with the paper code while preserving each benchmark's upstream license and attribution.
+需要 Python 3.11 或更新版本。在仓库根目录执行：
 
 ```bash
-uv venv --python 3.11 --seed .venv
-uv pip install --python .venv/bin/python -e "./benchmarks/past-bench[mock,sandbox,dev]" -e ./benchmarks/past-bench/agents/hermes-agent -e .
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e '.[test]'
+python tools/dry_run_loop.py
+python -m pytest -q
 ```
 
-The initial GPT-Luna smoke uses `gpt-5.6-luna` through the provider's Responses-compatible endpoint. Hermes defaults to reasoning effort `medium`; PAST-Bench keeps its runtime temperature at `0.0`.
+`dry_run_loop.py` 在临时目录中运行确定性的模拟 proposer 和评分器，检查两种可编辑范围、越界拒绝、失败回滚和人为设定的 deficit 价格。结尾应显示 `dry run passed`。它不访问网络，也不执行真实 benchmark，模拟分数不是实验结果。
 
-```bash
-export GPT_LUNA_API_KEY=...
-./scripts/run_luna_smoke.sh
-```
+分析已有 RRSI 记录可使用 `rise-report path/to/history.jsonl`。该命令输出编辑落点和被测系统可编辑范围的 JSON 报告，无可测编辑时比例为 `null`。它只读取记录，不执行演化或生成实验数据。
 
-The smoke runs the native-persistence and no-persistence variants of `memory_ability/SM01_preference_adoption`. It disables the LLM judge because the GPT-Luna provider's Chat Completions route is not yet part of the verified setup; agent traces and deterministic grading evidence are still written under `outputs/smoke/`.
+执行 `rise-corpus` 可审计内置文献数据的单位。当前数据存在未声明单位和非比率指标，不能直接合并作定量分析。
 
-After a successful paired run, the launcher derives `ledger.jsonl` from PAST-Bench traces and Hermes artifacts. Episode-local RSIMem runtime evidence is discovered only beside comparison-owned traces and joined through strict experiment identity checks. The ledger records evidence-backed model calls, token buckets, tools, memory operations, model-visible memory injections, storage snapshots, latency, and outcomes without retaining memory text. Every physical model request exposed by the Hermes runtime receives a sanitized `model_call_usage` event; provider fields that are unavailable remain explicit `null` values rather than inferred zeros.
+## 阅读路线
 
-The launcher then runs `rsimem-audit` and writes `audit.json`. The audit fails the run when request events do not reconcile with `TraceEnd`, billing identities cannot be deduplicated, usage is incomplete, or the ledger contains memory text, absolute source paths, or credential-shaped values. Existing runs can be checked independently with `rsimem-audit outputs/smoke/<run>`.
+- [架构与代码入口](docs/rise_architecture.md)介绍各组件、边界和实际可编辑的文件。
+- [研究协议与证据](docs/research_protocol.md)介绍对照设计、测量、待验证假设及论文材料的定位。
+- [真实运行](docs/live_runs.md)介绍依赖、校准、实验产物和日志处理。
 
-The opt-in matched launcher runs the same SM01 family under `native`,
-`native+ledger`, and `native+adapter+ledger`, preserving the paired persistence
-control and raw resource evidence for every run:
-
-```bash
-export GPT_LUNA_API_KEY=...
-./scripts/run_luna_rsimem_matched.sh
-```
-
-It defaults to one independent replicate. Set `RSIMEM_REPLICATES=3` only when
-the corresponding model cost is intended. The current runtime does not expose
-a provider seed, which is recorded explicitly in `batch_manifest.json`; these
-runs must not be described as deterministic seeded executions.
-
-The first live infrastructure replicate, its failed provider attempt, clean
-retry, raw resource totals, and interpretation limits are recorded in
-[`docs/matched_20260827.md`](docs/matched_20260827.md).
-
-## Verification
-
-Run the RSIMem checks from the repository root:
-
-```bash
-.venv/bin/python -m compileall -q src
-.venv/bin/pytest -q tests
-.venv/bin/pip check
-```
-
-Run the vendored PAST-Bench suite from its own directory so its top-level
-`agent` package is resolved consistently:
-
-```bash
-cd benchmarks/past-bench
-../../.venv/bin/pytest -q
-```
-
-Do not substitute `pytest -q benchmarks/past-bench` from the RSIMem root; that
-layout can collect a conflicting `agent.evolve_controller` module.
+历史 RSIMem 提案和论文草稿保存在原工作区本机、仓库外的同级目录 `RSIMem-research-materials/`，GitHub 检出不包含这些材料。它们描述记忆反馈研究，可作为研究背景，不能作为当前 RISE 实验的结果。

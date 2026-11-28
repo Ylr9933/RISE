@@ -1,59 +1,7 @@
-"""The model that fits better than headroom, and what is wrong with it.
+"""Compare a descriptive baseline band with a linear fit on comparable scores.
 
-## What the linear model missed
-
-Fitting gain on baseline gives r-squared 0.000 over 559 pairs, which reads as "headroom
-explains nothing". Binning the same rows says something else:
-
-    baseline   0-10    n=114   mean gain  +5.51   median +0.26
-    baseline  10-20    n= 41   mean gain +15.66   median +6.70
-    baseline  20-30    n= 57   mean gain +17.04   median +17.40
-    ...
-    baseline  90-100   n=  9   mean gain  +1.80
-
-The relationship is not absent; it is not linear. Gains are small at the very bottom,
-large through the middle, and small again at the top -- which a straight line cannot
-represent and therefore reports as nothing.
-
-## The two-regime reading
-
-    very low baseline    the system cannot do the task at all, so there is nothing to
-                         recover and no gain to be had however much the harness improves
-    middle baseline      the system can do the task and often does not, which is where a
-                         harness change has something to act on
-    high baseline        little room left
-
-The sharpest evidence is the floor. Among the 90 rows with a baseline below 5%, the mean
-gain is +1.43 and only 4% move by more than five points. Among the 298 rows between 10 and
-60, the mean gain is +15.31 and 81% move by more than five. A binary indicator for "is the
-baseline in the workable band" explains 10.7% of the variance, against 0.000 for the
-linear fit.
-
-## What is wrong with it, stated before anyone else says it
-
-**Benchmark identity is confounded with the band, and the confound accounts for part of
-the effect.** The low-baseline rows are dominated by five PAST-Bench categories where the
-systems score at chance (0.5 on a binary metric) and move by less than a third of a point
--- but those are the same benchmark measured many times, so the floor is partly a property
-of that benchmark rather than of low baselines in general.
-
-The counterexample is decisive against reading the floor as a law: three AIME 2025 rows
-also start near zero and gain +12.20. So "a low baseline means no gain" is false as stated.
-
-**What survives is narrower and still worth having:** gains concentrate on tasks that are
-partially solvable, the workable band is roughly 10 to 70 percent, and a linear headroom
-model cannot see this because it is not a line. This is a better description of the data
-than the one it replaces, and it is not yet a mechanism -- the band could be a property of
-benchmarks, of systems, or of the interaction.
-
-## Why it matters for the framework
-
-It explains the temporal failure without rescuing the completion reading. If gains depend
-on whether a benchmark sits in the workable band rather than on how much headroom is left,
-then the field's mean gain stays flat as long as papers keep choosing partially solvable
-benchmarks -- which is what the three years show, at +10.60, +11.37 and +11.12. A
-stable mean is what a band-selection account predicts, and it is not what a
-source-being-exhausted account predicts.
+The earlier corpus band finding was withdrawn because the source data mix units.
+The default boundaries are provisional design parameters, not estimated thresholds.
 """
 
 from __future__ import annotations
@@ -64,14 +12,10 @@ from rise.measure.units import audit as audit_units
 from rise.measure.units import to_percent as unit_to_percent
 from rise.measure.units import unit_of
 
-#: The band in which gains concentrate, in percent. Chosen from the binned means rather
-#: than fitted, and reported as a range because the boundaries are not sharp: the 0-10 bin
-#: already shows a median gain of +0.26 while the 10-20 bin shows +6.70.
+#: Provisional percentage band used for task selection.
 WORKABLE_BAND = (10.0, 70.0)
 
-#: Below this baseline a binary metric is at chance and the row is not evidence about
-#: anything -- a coin scores 0.5. Rows here are excluded from the band statistics because
-#: they measure whether the task is reachable at all, which is a different question.
+#: Provisional low-score cutoff in percent. Chance depends on the task metric.
 CHANCE_BASELINE = 5.0
 
 

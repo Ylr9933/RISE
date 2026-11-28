@@ -6,7 +6,7 @@ dependencies -- the measurement layer must import without a platform. So the int
 cannot be tested in this project's venv, where Harbor's own metadata is absent, and the
 tests skip there. This script is where it is actually checked:
 
-    /mnt/8t/wcx/anaconda3/envs/harbor/bin/python tools/check_agent_contract.py
+    python tools/check_agent_contract.py
 
 It settles three things and each has failed for someone: that the class imports, that it
 instantiates against the real base class rather than merely being importable, and that

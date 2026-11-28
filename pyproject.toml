@@ -5,73 +5,28 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "rise"
 version = "0.1.0"
-description = "Recursive Improvement Source Evaluation: decomposing the gains of agent harness self-evolution"
-requires-python = ">=3.11,<3.12"
+description = "Recursive Improvement Source Evaluation for agent harness evolution"
+requires-python = ">=3.11"
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+live = ["harbor==0.23.0"]
 
 [project.scripts]
-# Command names carry the project name; the entry points still resolve into the
-# frozen `rsimem.cli` modules, which run the retired PAST/tau2 experiment lines.
-# Renaming the modules would move code with no functional gain and put the
-# verified legacy test suite at risk, so only the command names changed.
-rise-ledger = "rsimem.cli.ledger:main"
-rise-audit = "rsimem.cli.audit:main"
-rise-preflight = "rsimem.cli.preflight:main"
-rise-preflight-baseline = "rsimem.cli.baseline:main"
-rise-analyze-matched = "rsimem.cli.matched_analysis:main"
-rise-policy-feasibility = "rsimem.cli.policy_feasibility:main"
-rise-final-report = "rsimem.cli.final_report:main"
+rise-report = "rise.report.cli:main"
+rise-corpus = "rise.report.corpus:main"
 
 [tool.setuptools]
-package-dir = {"" = "src", "experiments" = "experiments"}
-# Kept equal to the directories on disk by
-# tests/quality/test_architecture_boundaries.py::test_the_packaging_list_matches_the_tree:
-# a missing entry is invisible under an editable install and only shows up in a wheel, which
-# is the one build nobody runs until they need it. The same test covers the
-# `rise` entries below.
+package-dir = {"" = "src", "harness" = "harness", "proposer" = "proposer"}
 packages = [
-    # -- rise: the RISE measurement layer (docs/rise_architecture.md) --
-    "rise",
-    "rise.arms",
-    "rise.artifacts",
-    "rise.measure",
-    "rise.moves",
-    "rise.probe",
-    "rise.report",
-    # -- rsimem: the frozen legacy memory-experiment line --
-    "rsimem",
-    "rsimem.benchmarks",
-    "rsimem.benchmarks.past",
-    "rsimem.benchmarks.tau2",
-    "rsimem.campaign",
-    "rsimem.cli",
-    "rsimem.evaluation",
-    "rsimem.hosts",
-    "rsimem.hosts.hermes",
-    "rsimem.lifecycle",
-    "rsimem.memory",
-    "rsimem.memory_systems",
-    "rsimem.memory_systems.adamem",
-    "rsimem.memory_systems.doc_routes",
-    "rsimem.memory_systems.hermes_native",
-    "rsimem.memory_systems.memq",
-    "rsimem.memory_systems.outcome_lessons",
-    "rsimem.memory_systems.recuris",
-    "rsimem.memory_systems.static_writeback",
-    "experiments",
-    "experiments.adamem",
-    "experiments.analysis",
-    "experiments.base_memory",
+    "rise", "rise.arms", "rise.artifacts", "rise.measure", "rise.moves",
+    "rise.probe", "rise.report", "harness", "harness.runner", "proposer",
 ]
+
+[tool.setuptools.package-data]
+"rise.measure" = ["pairs_raw.json"]
+"harness" = ["prompt.md"]
+"proposer" = ["prompt.md", "strategy.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# The retired memory-experiment tests live under tests/legacy and carry the
-# `legacy` marker via tests/legacy/conftest.py. They are deselected by default so
-# a bare `pytest` reports only the suite that belongs to the current direction;
-# `pytest -m legacy` runs the archive. Markers are declared here so an
-# unregistered-marker warning cannot be mistaken for a real problem.
-addopts = "-m 'not legacy'"
-markers = [
-    # One element, so it stays on one line: TOML does not join adjacent lines.
-    "legacy: tests for the retired memory self-improvement line (src/rsimem), kept as evidence and excluded from the default run",
-]

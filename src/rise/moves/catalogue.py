@@ -59,7 +59,7 @@ LEAD_KINDS = ("harness_edit", "search_rule")
 #:   the literature produced by a gap in the wiring.
 #:
 #: So the two lists are kept in step by test, and this one names what is still
-#: owed. See ``docs/harness_mechanism_requirements.md``.
+#: owed. See ``docs/research_protocol.md``.
 #: Empty as of 2026-09-26: the platform implemented the last two, so the gap
 #: this list records is closed. It stays as a named, empty list rather than being
 #: deleted -- the *mechanism* by which a dictionary entry with no implementation

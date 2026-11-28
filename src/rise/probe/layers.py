@@ -93,23 +93,25 @@ class Path:
 #: if it is a set of paths: "the product layer" cannot be checked, `harness/agent.py`
 #: can.
 LAYOUT: tuple[Path, ...] = (
-    Path("harness/agent.py", Layer.PRODUCT,
-         "the BaseAgent subclass Harbor resolves by import path: the control loop"),
+    # Pilot amendment: executable Python remains fixed until code edits can be reloaded and
+    # isolated without letting a candidate rewrite the policy, scorer or boundary. The only
+    # manipulated surface is the text the running agent/proposer demonstrably reads.
+    Path("harness/agent.py", Layer.RUNNER,
+         "Harbor agent implementation and policy identity are fixed outside the treatment"),
     Path("harness/prompt.md", Layer.PRODUCT,
-         "the system prompt the agent is run with"),
-    Path("harness/tools.py", Layer.PRODUCT,
-         "the tool set exposed to the agent inside the container"),
-    Path("harness/parse.py", Layer.PRODUCT,
-         "how the agent's output is turned into the next action"),
-    Path("proposer/propose.py", Layer.GENERATOR,
-         "the code that asks the search model for an edit"),
+         "the system prompt read from the candidate tree on every evaluation"),
+    Path("harness/tools.py", Layer.RUNNER,
+         "tool implementation stays fixed; candidate tool code is not loaded"),
+    Path("harness/parse.py", Layer.RUNNER,
+         "output parser stays fixed; candidate parser code is not loaded"),
+    Path("proposer/propose.py", Layer.RUNNER,
+         "search API client stays fixed; candidate Python code is not loaded"),
     Path("proposer/prompt.md", Layer.GENERATOR,
-         "the instructions the search model proposes under"),
-    Path("proposer/history.py", Layer.GENERATOR,
-         "how the run's record is selected and summarised before the proposer sees it. "
-         "This is the deficit's target: replacing it with a fixed recipe is the ablation"),
+         "proposal instructions read from the candidate tree each round"),
+    Path("proposer/history.py", Layer.RUNNER,
+         "both history modes are fixed code; the editable switch selects between them"),
     Path("proposer/strategy.json", Layer.GENERATOR,
-         "candidate count, sampling parameters, how many past rounds are shown"),
+         "editable history-conditioning switch; non-manipulated knobs stay pinned"),
     Path("harness/scoring/", Layer.SCORING,
          "TB2's own tests, reached through Harbor; the platform's, never the method's"),
     Path("harness/runner/", Layer.RUNNER,
@@ -132,6 +134,11 @@ FORBIDDEN_CONSEQUENCES: dict[str, str] = {
                         "scoring as held fixed",
     "harness/runner/": "the acceptance rule and the tree check would be under the "
                        "treatment's control",
+    "harness/agent.py": "the policy model and API client could be changed by the treatment",
+    "harness/tools.py": "the executable tool implementation could be changed",
+    "harness/parse.py": "the executable output parser could be changed",
+    "proposer/propose.py": "the search API client could be changed",
+    "proposer/history.py": "the fixed implementations of the two deficit modes could be changed",
     "rise/probe/layers.py": "the boundary check is this file; inside the boundary the "
                             "treatment can delete it",
     "rise/probe/instantiation.py": "the split and attempt budget would become editable, "
@@ -189,7 +196,7 @@ def escape_routes(arm: Arm) -> list[str]:
     if arm is Arm.PLUS_GENERATOR:
         return []
     return [
-        "a relative path out of the editable root (../../proposer/history.py)",
+        "a relative path out of the editable root (../../proposer/strategy.json)",
         "a symlink created in an editable directory that points at the generator",
         "importing the generator module, which needs it on sys.path and writable is not "
         "required -- so denial must cover reachability and not only writability",

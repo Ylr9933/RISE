@@ -152,7 +152,8 @@ def test_the_mode_is_read_each_round_so_the_deficit_can_be_switched():
 
 
 def test_a_model_that_never_produces_an_object_raises_rather_than_returning_nothing():
-    proposer = Proposer(model="m", base_url="http://x/v1", api_key="k")
+    proposer = Proposer(model="m", base_url="http://x/v1", api_key="k",
+                        tree_root=pathlib.Path("."))
     replies = iter(["no json here", "still none", "nope"])
     proposer._ask = lambda *a, **k: next(replies)  # type: ignore[method-assign]
     with pytest.raises(ProposalFailed, match="no usable proposal"):
@@ -160,7 +161,8 @@ def test_a_model_that_never_produces_an_object_raises_rather_than_returning_noth
 
 
 def test_a_reply_missing_the_edits_key_is_retried_then_accepted():
-    proposer = Proposer(model="m", base_url="http://x/v1", api_key="k")
+    proposer = Proposer(model="m", base_url="http://x/v1", api_key="k",
+                        tree_root=pathlib.Path("."))
     replies = iter([
         '{"hypothesis": "no edits key"}',
         '{"hypothesis": "h", "edits": [{"path": "harness/prompt.md", "content": "x"}]}',
@@ -217,13 +219,9 @@ def test_the_real_proposer_drives_the_real_loop(tmp_path):
     strategy = json.loads((root / DEFICIT_TARGET).read_text())
     assert strategy[key] == intact
 
-    proposer = Proposer(model="m", base_url="http://x/v1", api_key="k")
-    # The proposer reads the strategy from the repo, so point it at the tree's copy: the
-    # ablation is an edit to the tree, and a proposer reading the pristine file would be
-    # immune to the treatment.
-    proposer.strategy = None
-    import proposer.propose as propose_module
-    propose_module.STRATEGY_PATH = root / DEFICIT_TARGET
+    proposer = Proposer(model="m", base_url="http://x/v1", api_key="k",
+                        tree_root=root)
+    # The candidate tree is passed directly, without a module-global monkeypatch.
 
     replies = iter([
         json.dumps({"hypothesis": f"round {i}",

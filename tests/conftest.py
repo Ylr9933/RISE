@@ -1,36 +1,9 @@
-"""Repository path setup for active tests."""
+"""Make the checkout importable when running tests without an editable install."""
 
-from __future__ import annotations
-
+from pathlib import Path
 import sys
 
-from _paths import REPOSITORY_ROOT, TESTS_ROOT
-
-
-for path in (REPOSITORY_ROOT / "src", REPOSITORY_ROOT / "experiments", REPOSITORY_ROOT):
-    value = str(path)
-    if value not in sys.path:
-        sys.path.insert(0, value)
-
-for relative in (
-    ".",
-    "benchmarks",
-    "campaign",
-    "core",
-    "components/extraction",
-    "components/persistence",
-    "components/thin_layer",
-    "hosts",
-    "experiments/adamem",
-    "experiments/base_memory",
-    "quality",
-):
-    path = str(TESTS_ROOT / relative)
-    if path not in sys.path:
-        sys.path.append(path)
-
-
-def pytest_ignore_collect(collection_path: Path, config: object) -> bool:
-    """Treat compatibility resource links as data roots, never test roots."""
-
-    return collection_path.is_symlink()
+ROOT = Path(__file__).resolve().parent.parent
+for path in (ROOT, ROOT / "src"):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))

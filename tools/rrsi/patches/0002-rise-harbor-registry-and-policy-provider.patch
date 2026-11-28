@@ -9,7 +9,7 @@ index faf83c2..6610b31
  # Run the forked AgentHarness on a harbor dataset.
  # Usage: run_eval.sh <job-name> [dataset] [n_attempts] [n_concurrent] [extra harbor flags...]
 -#   dataset default: terminal-bench/terminal-bench-2-1
-+#   dataset default: terminal-bench@2.1 (RISE modification; was
++#   dataset default: terminal-bench@terminal-bench-2-1 (RISE modification; was
 +#   terminal-bench/terminal-bench-2-1, which no harbor registry defines)
  #   extra flags: --jobs-dir <dir> (default <this checkout>/runs/jobs), -i <task> ...
  # Model/infra invariants are pinned here (frozen; not evolvable).
@@ -18,7 +18,7 @@ index faf83c2..6610b31
  
  JOB_NAME="${1:?job name required}"
 -DATASET="${2:-terminal-bench/terminal-bench-2-1}"
-+DATASET="${2:-terminal-bench@2.1}"
++DATASET="${2:-terminal-bench@terminal-bench-2-1}"
  N_ATTEMPTS="${3:-1}"
  N_CONCURRENT="${4:-4}"
  shift $(( $# > 4 ? 4 : $# ))

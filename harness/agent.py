@@ -36,6 +36,7 @@ make the score a thing the treatment can edit, which is the hazard `probe.layers
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -102,8 +103,13 @@ class HarnessAgent(BaseAgent):
     def version(self) -> str:
         return "0.1.0"
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, prompt_path: str | None = None, **kwargs):
         super().__init__(*args, **kwargs)
+        # The runner supplies the isolated candidate prompt through Harbor's --agent-kwarg.
+        # Default is only for an explicitly unmodified baseline smoke test.
+        self.prompt_path = Path(prompt_path).resolve() if prompt_path else PROMPT_PATH
+        if prompt_path and not self.prompt_path.is_file():
+            raise ValueError(f"candidate prompt does not exist: {self.prompt_path}")
         self.model = os.environ.get(POLICY_MODEL_ENV, DEFAULT_POLICY_MODEL)
         self.base_url = os.environ.get(POLICY_BASE_URL_ENV,
                                       DEFAULT_POLICY_BASE_URL).rstrip("/")
@@ -126,6 +132,7 @@ class HarnessAgent(BaseAgent):
     async def run(self, instruction: str, environment: BaseEnvironment,
                   context: AgentContext) -> None:
         system = self._system_prompt()
+        prompt_digest = hashlib.sha256(self.prompt_path.read_bytes()).hexdigest()
         messages: list[dict] = [
             {"role": "system", "content": system},
             {"role": "user", "content": f"Task:\n\n{instruction}"},
@@ -198,7 +205,8 @@ class HarnessAgent(BaseAgent):
 
         context.n_input_tokens = in_tokens
         context.n_output_tokens = out_tokens
-        context.metadata = {"steps": len(self.transcript), "model": self.model}
+        context.metadata = {"steps": len(self.transcript), "model": self.model,
+                            "candidate_prompt_sha256": prompt_digest}
         self._write_transcript()
 
     async def _act(self, action, environment: BaseEnvironment
@@ -233,7 +241,7 @@ class HarnessAgent(BaseAgent):
 
     def _system_prompt(self) -> str:
         from harness import tools
-        body = PROMPT_PATH.read_text() if PROMPT_PATH.is_file() else ""
+        body = self.prompt_path.read_text()
         return f"{body}\n\n{tools.describe()}"
 
     def _ask(self, messages: list[dict]) -> tuple[str, dict]:

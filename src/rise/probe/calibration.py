@@ -1,46 +1,8 @@
-"""Prerequisites for the two-arm experiment, taken from what the corpus taught.
+"""Task calibration and readiness checks for the two-arm experiment.
 
-## The design was complete and still not runnable
-
-`probe.design` already fixes the arms, the seven held-fixed quantities and four decision
-rules, and its `check()` returns no gaps. What it lacked is a *precondition on the task
-set*, and the corpus work supplied it.
-
-## The corpus finding that changes the design
-
-Across 559 published evolution-gain pairs, the mean gain is +1.43 where the baseline is
-below 5% and +15.31 where it is between 10 and 60 -- 4% of the low-baseline rows move by
-more than five points, against 81% of the middle ones. A binary indicator for the workable
-band explains 10.7% of the variance where a linear headroom fit explains 0.000.
-
-The reading is that a task the system cannot do at all yields nothing to recover, so a
-harness change has no surface to act on. **That is not a subtlety; it is the documented
-cause of this project's earlier failure.** A benchmark whose systems score at chance gave
-gains indistinguishable from noise at two evaluation episodes per family, and the
-conclusion drawn at the time was that the method was weak.
-
-So the experiment cannot use an arbitrary task set. It needs one where the baseline sits
-in the workable band, which cannot be known before measuring, which means the task set
-must be **calibrated** rather than chosen.
-
-## The calibration, and why it has to be a separate pass
-
-    candidate pool   a large set of tasks
-    calibrate        score the base harness on all of them, unevolved
-    select           keep the tasks whose baseline is in the band
-    freeze           the surviving set is the task set for both arms
-
-Selecting on the *base harness's* score and not on a candidate's matters: a task chosen
-because a candidate improved it would be chosen for the treatment's benefit, and the two
-arms would then face different task sets.
-
-## What the corpus also cannot do, and why that is the point of running this
-
-Every claim the corpus supported was between-system, and the one place it could have
-supported a causal claim -- the primary tier versus the re-evaluation tier, a 9.4-point
-gap at p below 0.0001 -- is confounded by the two tiers containing different systems on
-different benchmarks. The corpus can say what the field reports. Only a paired run with
-one arm varying can say what caused what, which is what this experiment is for.
+The default score band is a provisional selection rule. The earlier pooled
+corpus analysis cannot establish its boundaries because units are unresolved.
+Calibration uses the base harness before either experimental arm is run.
 """
 
 from __future__ import annotations
@@ -93,7 +55,7 @@ class Calibration:
         if near_zero and len(near_zero) > 0.5 * max(len(measured), 1):
             problems.append(
                 f"{len(near_zero)} of {len(measured)} tasks score below a "
-                f"{CHANCE_BASELINE}% baseline, where a binary metric is at chance. A pool "
+                f"{CHANCE_BASELINE}% baseline, using the provisional low-score cutoff. A pool "
                 "like this cannot be rescued by selection -- it means the base harness "
                 "cannot do these tasks, which is a finding about the harness rather than "
                 "a reason to keep the experiment"
@@ -210,6 +172,10 @@ def readiness(measured: dict[str, float] | None,
                 "the sample size -- more tasks or quieter ones are needed"
             )
 
+    result.caveats.append(
+        "the calibration band is a provisional selection rule; the published corpus "
+        "does not establish its boundaries because score units are unresolved"
+    )
     result.caveats.append(
         "selecting on the base harness's score rather than a candidate's, because a task "
         "chosen for a candidate's benefit would be chosen for the treatment and the arms "

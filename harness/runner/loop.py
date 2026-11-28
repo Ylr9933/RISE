@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Callable, Protocol
 
 from harness.runner.arms import Edit, Tree
-from rise.probe.layers import Arm, layer_of
+from rise.probe.layers import Arm, Layer, layer_of
 
 
 class Proposer(Protocol):
@@ -158,9 +158,14 @@ def run(*, arm: Arm, tree: Tree, proposer: Proposer, scorer: Scorer,
     for index in range(rounds):
         before = tree.snapshot()
         history = [r.as_dict() for r in trajectory.rounds]
+        # The proposer sees the editable surface, not the runner or the task's scorer.
+        # `snapshot` is intentionally broader for rollback; passing it unfiltered here
+        # would expose the held-fixed scoring code to the treatment.
+        visible = {path: content for path, content in before.items()
+                   if layer_of(path) in (Layer.PRODUCT, Layer.GENERATOR)}
 
         try:
-            proposed = proposer.propose(history=history, tree=before, round_index=index)
+            proposed = proposer.propose(history=history, tree=visible, round_index=index)
         except Exception as exc:  # noqa: BLE001
             # A proposer failure ends the run rather than scoring zero: an unreturned
             # observation is missing, and a fabricated zero would enter the trend as data.
@@ -189,6 +194,7 @@ def run(*, arm: Arm, tree: Tree, proposer: Proposer, scorer: Scorer,
         try:
             after = scorer(tree)
         except Exception as exc:  # noqa: BLE001
+            _revert(tree, before)
             trajectory.aborted = f"scorer failed at round {index}: {type(exc).__name__}: {exc}"
             trajectory.rounds.append(record)
             break

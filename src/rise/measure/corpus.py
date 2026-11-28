@@ -1,54 +1,7 @@
-"""The corpus-wide result: the completion reading does not survive the larger sample.
+"""Exploratory statistics over published harness-evolution score pairs.
 
-## What was claimed, and what the data says
-
-Two claims were made from a 25-pair sample and both fail on the 995-pair corpus.
-
-    claim 1  headroom explains the gains
-             25 pairs, within ALFWorld      r2 0.993
-             559 pairs, all benchmarks      r2 0.000
-
-    claim 2  the completion source gets used up as the field proceeds
-             predicted                     slope moves toward -1, mean gain falls
-             measured  2023 +0.321, 2025 -0.188, 2026 +0.090
-                        mean gain +10.60, +11.37, +11.12
-
-Claim 1's apparent support was a three-point fit whose permutation p-value is 0.165 --
-three points can produce r-squared 0.99 by shuffling. Claim 2's prediction is simply not
-what the numbers do: the slope alternates sign rather than converging on -1, and the mean
-gain is flat across three years within a third of a point.
-
-## What is positive and what is not
-
-**Positive and checked:** the relationship is *detectable* and negative in some years. For
-2025, with n=233, the slope is -0.188 at p=0.000. The permutation test is properly
-calibrated -- on random data of the same size it rejects at about 5%, measured rather than
-assumed -- so this is a real effect.
-
-**Not what the framework needs:** 12.6% of variance is an order of magnitude below the
-threshold the headroom criterion sets for "completion is a sufficient reading". A mechanism
-that explains an eighth of the variation cannot carry a decomposition built on it.
-
-## Why this is a result rather than a failure
-
-The framework's central prediction is about whether the field's gains are a finite source
-being spent. Three years of flat mean gains at a stable ~11 points is evidence against
-that, and it is the kind of evidence the framework itself made checkable: the prediction was
-written down, with a falsification condition, before the corpus existed.
-
-It does not follow that the gains are self-improvement. A constant, unexplained ~11-point
-gain is equally consistent with methods drawing on sources that are not exhausted, with
-measurement artefacts that are stable across systems, and with the corpus being too
-heterogeneous to have a single mechanism -- the three-year means agree to within 0.8 points
-while the systems behind them change from 2 to 8 to 80. **What can be said is narrow and
-worth saying: the completion-and-exhaustion story is not supported.**
-
-## The confound that cannot be removed
-
-Composition changes completely between years -- ten pairs from two systems in 2023, 316 from
-eighty in 2026 -- so a per-year number is not a time series, it is three different
-populations. Within-year fits are the best available control and they show the sign
-alternating, which is consistent with composition rather than with a trend.
+Conclusion flags require a complete unit audit. Raw fits from unresolved or
+non-rate rows remain available for inspection, with an explicit caveat.
 """
 
 from __future__ import annotations
@@ -59,9 +12,10 @@ from pathlib import Path
 
 from rise.measure.headroom import Observation
 from rise.measure.nullmodel import NullModel, small_sample_null
+from rise.measure.units import Audit, audit, to_percent, unit_of
 
-#: The corpus, as delivered. Path is relative to the repository root.
-CORPUS = Path("data/published/pairs_raw.json")
+#: Bundled published-pair corpus.
+CORPUS = Path(__file__).with_name("pairs_raw.json")
 
 
 @dataclass
@@ -86,15 +40,18 @@ class CorpusResult:
     by_year: list[YearResult] = field(default_factory=list)
     pooled_null: NullModel | None = None
     caveats: list[str] = field(default_factory=list)
+    unit_audit: Audit | None = None
 
     @property
-    def temporal_prediction_holds(self) -> bool:
+    def temporal_prediction_holds(self) -> bool | None:
         """Whether the slope moves toward -1 and the mean gain falls.
 
         Both halves are required, because they are two faces of the same claim: gains
         becoming nothing but headroom necessarily makes the mean fall as baselines rise.
         Checking only the slope would accept a corpus where the mean is flat.
         """
+        if self.unit_audit is None or not self.unit_audit.comparable or not self.n_pairs:
+            return None
         years = [y for y in self.by_year if y.n >= 5]
         if len(years) < 3:
             return False
@@ -103,14 +60,17 @@ class CorpusResult:
         return slopes_move_to_minus_one and gains_fall
 
     @property
-    def headroom_explains_the_gains(self) -> bool:
+    def headroom_explains_the_gains(self) -> bool | None:
         """The pooled criterion, against the same null the small-sample work used."""
+        if self.unit_audit is None or not self.unit_audit.comparable or not self.n_pairs:
+            return None
         return (self.pooled_r_squared >= 0.5 and self.pooled_slope < 0
                 and self.pooled_null is not None
                 and self.pooled_null.r_squared_is_meaningful)
 
     def as_dict(self) -> dict:
         return {
+            "unit_audit": self.unit_audit.as_dict() if self.unit_audit else None,
             "n_pairs": self.n_pairs,
             "n_systems": self.n_systems,
             "pooled": {"slope": self.pooled_slope,
@@ -150,7 +110,18 @@ def run(path: Path | str = CORPUS, *, draws: int = 20000) -> CorpusResult:
     from rise.measure.headroom import fit
 
     rows = load_corpus(path)
-    result = CorpusResult(n_pairs=len(rows), n_systems=len({r["system"] for r in rows}))
+    unit_audit = audit(rows)
+    result = CorpusResult(n_pairs=len(rows), n_systems=len({r["system"] for r in rows}),
+                          unit_audit=unit_audit)
+    if rows and not unit_audit.comparable:
+        result.caveats.append(
+            "Raw pooled and yearly statistics are exploratory and cannot support "
+            "conclusions because units are not comparable. " + unit_audit.why_not()
+        )
+    elif rows:
+        rows = [{**row, "baseline": to_percent(float(row["baseline"]), unit_of(row)),
+                 "evolved": to_percent(float(row["evolved"]), unit_of(row))}
+                for row in rows]
     if not rows:
         result.caveats.append("no rows after filtering")
         return result
@@ -190,6 +161,8 @@ def run(path: Path | str = CORPUS, *, draws: int = 20000) -> CorpusResult:
 
 def render(result: CorpusResult) -> str:
     lines = ["corpus-wide result", ""]
+    if result.unit_audit and not result.unit_audit.comparable:
+        lines.append("  raw statistics below are exploratory and use non-comparable units")
     lines.append(f"  pairs {result.n_pairs}   systems {result.n_systems}")
     lines.append(f"  pooled   slope {result.pooled_slope:+.3f}   "
                  f"r2 {result.pooled_r_squared:.3f}   "

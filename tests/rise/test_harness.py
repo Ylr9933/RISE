@@ -25,7 +25,6 @@ from harness.parse import first_object
 #: the harness.
 _HARBOR_CANDIDATES = (
     os.environ.get("HARBOR_SRC", ""),
-    "/mnt/20t/wcx/code/skillnetgym/harbor-main/src",
 )
 
 
@@ -95,7 +94,7 @@ def test_an_unreachable_policy_is_not_disguised_as_a_step(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", explode)
     agent = HarnessAgent(logs_dir=pathlib.Path(tempfile.mkdtemp()))
     with pytest.raises(PolicyUnavailable):
-        agent._ask("system", "user")
+        agent._ask([{"role": "user", "content": "user"}])
 
 
 @_needs_harbor

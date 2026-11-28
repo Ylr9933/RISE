@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -167,7 +168,11 @@ def run_harbor(*, task: str, attempts: int, registry: pathlib.Path, dataset: str
         "--quiet",
     ]
     try:
-        proc = subprocess.run(command, capture_output=True, text=True, timeout=7200)
+        env = os.environ.copy()
+        env["PYTHONPATH"] = os.pathsep.join(
+            [str(REPO), str(REPO / "src"), env.get("PYTHONPATH", "")])
+        proc = subprocess.run(command, capture_output=True, text=True, timeout=7200,
+                              env=env)
     except subprocess.TimeoutExpired:
         return 0, 0, "timeout after 2 hours"
     except FileNotFoundError:
@@ -188,7 +193,7 @@ def main() -> int:
                              "which the recommended composition needs: Terminal-Bench alone "
                              "requires 56%% of its tasks to be placeable and the "
                              "effective-band finding says not to assume that")
-    parser.add_argument("--dataset", default="terminal-bench@2.1")
+    parser.add_argument("--dataset", default="terminal-bench@terminal-bench-2-1")
     parser.add_argument("--agent-import-path", default="harness.agent:HarnessAgent")
     parser.add_argument("--attempts", type=int, default=20,
                         help="trials per task. A task needs about 35 attempts at zero "

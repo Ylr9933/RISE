@@ -9,11 +9,8 @@ added under deadline pressure.
 Three rules:
 
 **R1 -- ``rise`` must not import ``rsimem``.**
-``src/rsimem`` is the frozen legacy memory-experiment line (163 files, ~75k
-lines). It is history, kept because the negative results in it are evidence for
-why the project changed direction -- not a library. The moment ``rise`` imports
-it, the freeze is fiction and the legacy package becomes a dependency that has
-to keep working.
+``rsimem`` was the retired memory-experiment package. The measurement layer
+does not depend on it.
 
 **R2 -- ``rise`` must not import ``rrsi``.**
 RRSI is the *subject* of the measurement. If the measuring code imported it, the
@@ -33,9 +30,7 @@ Together: **RISE reads files and nothing else.** That is what lets the subject
 change without invalidating the instrument, and what makes "we read their record
 format, not their decision logic" a checkable statement rather than a promise.
 
-Note what these rules do *not* constrain: ``baselines/``, ``benchmarks/`` and
-``experiments/`` may import, vendor or port whatever they need. Those are
-*subjects*, not dependencies. The rule is about who imports whom.
+These checks apply to measurement code under ``src/rise``.
 """
 
 from __future__ import annotations

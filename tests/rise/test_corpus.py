@@ -1,23 +1,13 @@
-"""The corpus-wide result, including the two claims it refutes.
-
-Both of the framework's empirical predictions were made from a 25-pair sample and both
-fail here. The tests assert the failures rather than the hopes, so a later change that
-makes them look better has to be a change in the data or the method and not a relaxed
-assertion.
-"""
+"""Published corpus reporting and unit-comparability checks."""
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
+from pathlib import Path
 
-from rise.measure.corpus import CORPUS, load_corpus, run
-
-pytestmark = pytest.mark.skipif(
-    not Path(CORPUS).is_file(),
-    reason="the published-pairs corpus is not present",
-)
+from rise.measure.corpus import load_corpus, run
+from rise.report.corpus import main
 
 
 def test_the_corpus_is_the_size_it_claims():
@@ -26,48 +16,51 @@ def test_the_corpus_is_the_size_it_claims():
     assert len({r["system"] for r in rows}) > 50
 
 
-def test_headroom_does_not_explain_the_gains_at_corpus_scale():
-    """The first refuted claim.
-
-    From 25 pairs the within-benchmark fit looked like 0.993. On 559 it is 0.000, and the
-    small-sample work that produced the earlier figure has its own permutation p-value of
-    0.165 -- three points can reach 0.99 by shuffling, which is what happened.
-    """
-    result = run()
-    assert result.pooled_r_squared < 0.1, result.pooled_r_squared
-    assert not result.headroom_explains_the_gains
+def test_the_audit_can_find_the_bundled_corpus_from_another_directory(
+    tmp_path: Path, monkeypatch, capsys,
+):
+    monkeypatch.chdir(tmp_path)
+    assert main([]) == 0
+    output = capsys.readouterr().out
+    assert "rows 559" in output
+    assert "NOT COMPARABLE" in output
 
 
-def test_the_temporal_prediction_does_not_hold():
-    """The second refuted claim, and the more consequential one.
-
-    If completion draws on a finite source, later years should gain less and their gains
-    should approach being nothing but headroom. Neither happens: the slope alternates sign
-    and the mean gain is flat across three years to within a point.
-    """
-    result = run()
-    assert not result.temporal_prediction_holds
-    means = [y.mean_gain for y in result.by_year]
-    assert max(means) - min(means) < 1.5, (
-        f"the mean gain is supposed to be falling; it spans {means}"
-    )
+def test_mixed_units_leave_claims_unresolved():
+    result = run(draws=100)
+    assert result.headroom_explains_the_gains is None
+    assert result.temporal_prediction_holds is None
+    assert result.unit_audit.unresolved > 0
+    assert any("exploratory" in caveat for caveat in result.caveats)
+    payload = result.as_dict()
+    assert payload["headroom_explains_the_gains"] is None
+    assert payload["temporal_prediction_holds"] is None
+    assert not payload["unit_audit"]["comparable"]
 
 
-def test_a_real_effect_is_detectable_and_still_too_small_to_carry_the_reading():
-    """The distinction the whole module turns on.
+def test_comparable_fraction_and_percentage_rows_are_normalized(tmp_path, monkeypatch):
+    from rise.measure.units import DECLARED, Unit
 
-    For 2025 the slope is negative at p below 0.001 -- the permutation test is calibrated,
-    checked separately -- while explaining 12.6% of the variance. Detectable is not the
-    same as sufficient, and the headroom criterion asks for most of the variance.
-    """
-    result = run()
-    y2025 = next(y for y in result.by_year if y.year == 2025)
-    assert y2025.slope < 0
-    assert y2025.p_value < 0.01
-    assert y2025.r_squared < 0.3, (
-        "if this ever exceeds the sufficiency threshold the first refuted claim needs "
-        "restating"
-    )
+    rows = []
+    for year, baseline, evolved, unit in (
+        (2023, 0.2, 0.4, Unit.FRACTION),
+        (2024, 40, 50, Unit.PERCENT),
+        (2025, 0.6, 0.7, Unit.FRACTION),
+    ):
+        source = str(year)
+        monkeypatch.setitem(DECLARED, f"{source}|B|rate", unit)
+        for index in range(5):
+            rows.append({"system": str(index), "suite": "B", "benchmark": "B",
+                         "model": "m", "source": source, "metric": "rate",
+                         "year": year, "baseline": baseline, "evolved": evolved,
+                         "pair_type": "seed_to_evolved", "evidence_tier": "primary_claim"})
+    path = tmp_path / "pairs.json"
+    path.write_text(json.dumps({"pairs": rows}))
+    result = run(path, draws=100)
+    assert result.unit_audit.comparable
+    assert [year.mean_gain for year in result.by_year] == pytest.approx([20, 10, 10])
+    assert isinstance(result.temporal_prediction_holds, bool)
+    assert isinstance(result.headroom_explains_the_gains, bool)
 
 
 def test_the_negative_re_evaluation_tier_is_excluded_by_default():
@@ -101,7 +94,7 @@ def test_a_missing_corpus_is_an_empty_result_not_a_crash(tmp_path: Path):
     result = run(empty)
     assert result.n_pairs == 0
     assert result.caveats
-    assert not result.temporal_prediction_holds
+    assert result.temporal_prediction_holds is None
 
 
 def test_the_result_serialises():
