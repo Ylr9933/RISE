@@ -275,12 +275,7 @@ def test_the_packaging_list_matches_the_tree() -> None:
         declared = set(tomllib.load(handle)["tool"]["setuptools"]["packages"])
 
     actual = set()
-    # `src/rise` is a second top-level package alongside the frozen `rsimem`
-    # line (docs/rise/rise_architecture.md section 4). Both have to be scanned, or a
-    # `rise` entry in pyproject.toml looks like a package that does not exist --
-    # which is how this assertion first failed after the measurement layer was
-    # added.
-    for root in (PACKAGE, ROOT / "src" / "rise", ROOT / "experiments", ROOT / "harness", ROOT / "proposer"):
+    for root in (PACKAGE, ROOT / "experiments"):
         if not root.is_dir():
             continue
         for path in root.rglob("__init__.py"):

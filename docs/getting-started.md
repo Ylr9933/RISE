@@ -25,7 +25,7 @@ uv pip install --python .venv/bin/python \
 uv pip check --python .venv/bin/python
 ```
 
-测试覆盖记忆组件、生命周期、宿主、实验和 RISE 相关代码。查看跳过原因可运行 `.venv/bin/python -m pytest -q -rs tests`。此前用 Python 3.11、PAST-Bench 和 Hermes 所需依赖执行完整测试，结果为 1951 项通过、60 项跳过。测试结果应以当前环境的实际输出为准。
+测试覆盖记忆组件、生命周期、宿主、基准和实验代码。查看跳过原因可运行 `.venv/bin/python -m pytest -q -rs tests`。测试结果应以当前环境的实际输出为准。
 
 可生成终局结果与轨迹反馈通道的消融配置清单。
 
@@ -66,7 +66,7 @@ export GPT_LUNA_API_KEY=你的密钥
 查看 `audit.json` 中的 `ok` 和 `issues`。审计失败时脚本返回非零状态，可使用以下命令重新检查已有运行。
 
 ```bash
-.venv/bin/rise-audit "$RUN_DIR"
+.venv/bin/rsimem-audit "$RUN_DIR"
 ```
 
 将 `RUN_DIR` 设置为脚本打印的实际运行目录。`outputs/` 被 Git 忽略，运行产物需要单独保存。先前清理移除了工作树内的旧输出，已从其他工作区部分恢复的历史产物及权限缺口见研究指南。

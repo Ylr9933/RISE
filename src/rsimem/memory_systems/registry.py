@@ -30,12 +30,18 @@ HERMES_NATIVE_CAPABILITY = MemorySystemCapability(
         MemoryKind.SEMANTIC, MemoryKind.EPISODIC, MemoryKind.PROCEDURAL,
     )
 )
+RSIMEM_V1_CAPABILITY = MemorySystemCapability(
+    "rsimem_v1", (
+        MemoryKind.SEMANTIC, MemoryKind.EPISODIC, MemoryKind.PROCEDURAL,
+    )
+)
 
 
 def capability_for(system_id: str) -> MemorySystemCapability:
     values = {
         STATIC_WRITEBACK_CAPABILITY.system_id: STATIC_WRITEBACK_CAPABILITY,
         HERMES_NATIVE_CAPABILITY.system_id: HERMES_NATIVE_CAPABILITY,
+        RSIMEM_V1_CAPABILITY.system_id: RSIMEM_V1_CAPABILITY,
     }
     try:
         return values[system_id]
@@ -61,6 +67,7 @@ HERMES_NATIVE_BINDING = MemorySystemBinding(
 
 
 __all__ = [
-    "HERMES_NATIVE_BINDING", "HERMES_NATIVE_CAPABILITY", "STATIC_WRITEBACK_CAPABILITY",
+    "HERMES_NATIVE_BINDING", "HERMES_NATIVE_CAPABILITY",
+    "RSIMEM_V1_CAPABILITY", "STATIC_WRITEBACK_CAPABILITY",
     "MemorySystemCapability", "build_hermes_native_registry", "capability_for",
 ]

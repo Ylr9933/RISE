@@ -142,19 +142,27 @@ def parse_tasks(spec: str, total: int) -> list[int]:
     return indices
 
 
-def build_method(name: str, state_dir: Path, channels: str, arm_name: str = "arm"):
+def build_method(
+    name: str,
+    state_dir: Path,
+    channels: str,
+    arm_name: str = "arm",
+    *,
+    v1_options: dict | None = None,
+):
     """The one place an arm's method is chosen -- by the run layer, not by a slot.
 
     ``doc-routes`` is the retrieval-targeted one: instead of prose about what to do, it keeps
     which part of the corpus a kind of request needed, learned from the searches past episodes
-    ran.  It exists because on this benchmark every failure was retrieval-bound while a method
-    that wrote plausible procedure changed nothing.
+    ran.
 
-    ``outcome-lessons`` is the method the L axis is about: it keeps a list of lessons and
-    updates it from the episode outcomes, and ``--channels`` says what its updater is shown
-    while doing so.  Declaring ``update_process_memory`` is the whole experiment: with it
-    the updater sees its own earlier decisions and what they were worth, without it the
-    updater can only accumulate.
+    ``outcome-lessons`` is the v0 L-axis method: it keeps a list of prose lessons and updates
+    them from episode outcomes.
+
+    ``rsimem-v1`` is RSIMem v1 (Failure-Attributed Multi-Surface Memory Evolution): lifecycle
+    failure diagnosis, structured typed cards, trigger-gated hybrid retrieval + selective tool
+    prefetch, semantic consolidation, 3-check pre-commit replay verification, and Beta-credit
+    retirement.
     """
 
     if name == "none":
@@ -226,6 +234,83 @@ def build_method(name: str, state_dir: Path, channels: str, arm_name: str = "arm
             channels=declared,
             observer_factory=observer_factory,
         )
+
+    if name == "rsimem-v1":
+        from rsimem.evaluation.ledger import MemoryLedgerObserver
+        from rsimem.memory_systems.rsimem_v1 import (
+            DEFAULT_V1_CHANNELS,
+            HeuristicCardCompiler,
+            HttpCardCompiler,
+            HttpEmbeddingClient,
+            RSIMemV1Config,
+            V1AblationConfig,
+            rsimem_v1_contribution,
+        )
+
+        opts = dict(v1_options or {})
+        raw_channels = tuple(part.strip() for part in channels.split(",") if part.strip())
+        v1_channels = (
+            DEFAULT_V1_CHANNELS
+            if (not raw_channels or opts.get("default_channels"))
+            else raw_channels
+        )
+        ablation = V1AblationConfig(
+            enable_diagnosis=not bool(opts.get("no_diagnosis", False)),
+            structured_cards=not bool(opts.get("prose_only", False)),
+            enable_gating=not bool(opts.get("no_gating", False)),
+            enable_consolidation=not bool(opts.get("no_consolidation", False)),
+            enable_verify_gate=not bool(opts.get("no_verify", False)),
+            enable_credit_retirement=not bool(opts.get("no_retire", False)),
+            enable_tool_prefetch=not bool(opts.get("no_prefetch", False)),
+            enable_card_tags=not bool(opts.get("no_card_tags", False)),
+            enable_neg_trigger=not bool(opts.get("no_neg_trigger", False)),
+            enable_link_expansion=not bool(opts.get("no_links", False)),
+            enable_pre_action_guard=not bool(opts.get("no_guard", False)),
+            enable_llm_rerank=bool(opts.get("llm_rerank", False)),
+        )
+        v1_config = RSIMemV1Config(
+            channels=v1_channels,
+            ablation=ablation,
+            min_inject_score=float(opts.get("min_score", 0.24)),
+        )
+        if opts.get("heuristic_compiler"):
+            compiler = HeuristicCardCompiler()
+        else:
+            compiler = HttpCardCompiler(
+                base_url=AGENT_BASE_URL or "",
+                api_key=AGENT_API_KEY or "",
+                model=UPDATER_MODEL,
+                reasoning_effort=None if UPDATER_REASONING == "off" else UPDATER_REASONING,
+            )
+        embedder = None
+        emb_model = opts.get("embedding_model") or os.environ.get("RSIMEM_EMBEDDING_MODEL")
+        if emb_model:
+            embedder = HttpEmbeddingClient(
+                base_url=opts.get("embedding_base_url") or os.environ.get("RSIMEM_EMBEDDING_BASE_URL") or (AGENT_BASE_URL or ""),
+                api_key=opts.get("embedding_api_key") or os.environ.get("RSIMEM_EMBEDDING_API_KEY") or (AGENT_API_KEY or ""),
+                model=str(emb_model),
+            )
+
+        def v1_observer_factory(case_id: str):
+            return MemoryLedgerObserver(
+                run_id=f"{arm_name}",
+                variant=arm_name,
+                trace_id=case_id,
+                episode_id=case_id,
+                session_id=case_id,
+                task_id=case_id,
+                stage="tau2",
+                execution_mode="arm",
+                output_path=state_dir / "ledger" / f"{case_id}.jsonl",
+            )
+
+        return rsimem_v1_contribution(
+            state_dir=state_dir / "rsimem_v1",
+            compiler=compiler,
+            config=v1_config,
+            embedder=embedder,
+            observer_factory=v1_observer_factory,
+        )
     raise SystemExit(f"unknown method {name!r}; add it to build_method in the run layer")
 
 
@@ -296,6 +381,21 @@ def main() -> int:
         help="step budget for one episode; tau2's own default is 100",
     )
     parser.add_argument("--max-iterations", type=int, default=20)
+    parser.add_argument("--v1-no-diagnosis", action="store_true", help="RSIMem v1 ablation: disable M1 failure diagnosis & surface routing")
+    parser.add_argument("--v1-prose-only", action="store_true", help="RSIMem v1 ablation: disable M2 structured cards (prose-only)")
+    parser.add_argument("--v1-no-gating", action="store_true", help="RSIMem v1 ablation: disable M3 threshold gating & diversity dedup")
+    parser.add_argument("--v1-no-consolidation", action="store_true", help="RSIMem v1 ablation: disable M4a merge/supersede/dedup")
+    parser.add_argument("--v1-no-verify", action="store_true", help="RSIMem v1 ablation: disable M4b pre-commit replay verification gate")
+    parser.add_argument("--v1-no-retire", action="store_true", help="RSIMem v1 ablation: disable Beta-credit automatic retirement")
+    parser.add_argument("--v1-no-prefetch", action="store_true", help="RSIMem v1 ablation: disable high-confidence KB prefetch hints")
+    parser.add_argument("--v1-no-card-tags", action="store_true", help="RSIMem v1 ablation: disable ACE per-card helpful/harmful/neutral tagging")
+    parser.add_argument("--v1-no-neg-trigger", action="store_true", help="RSIMem v1 ablation: disable ReasoningBank negative-trigger suppression")
+    parser.add_argument("--v1-no-links", action="store_true", help="RSIMem v1 ablation: disable A-MEM 1-hop neighbor link expansion")
+    parser.add_argument("--v1-no-guard", action="store_true", help="RSIMem v1 ablation: disable lightweight pre-action boundary guard")
+    parser.add_argument("--v1-llm-rerank", action="store_true", help="RSIMem v1 option: enable zero-embedding LLM catalog selector using same base model")
+    parser.add_argument("--v1-min-score", type=float, default=0.24, help="RSIMem v1 minimum hybrid retrieval score for injection")
+    parser.add_argument("--v1-embedding-model", default=None, help="Optional OpenAI-compatible embedding model for RSIMem v1")
+    parser.add_argument("--v1-heuristic-compiler", action="store_true", help="Use deterministic zero-LLM compiler for RSIMem v1")
     args = parser.parse_args()
 
     from rsimem.hosts.hermes.hermes_tau2_host import build_hermes_host
@@ -343,7 +443,25 @@ def main() -> int:
 
     state_dir = Path(args.state_dir or f".scratch/arms/{args.arm}")
     state_dir.mkdir(parents=True, exist_ok=True)
-    method = build_method(args.method, state_dir, args.channels, args.arm)
+    v1_options = {
+        "default_channels": args.method == "rsimem-v1" and args.channels == "terminal_outcome",
+        "no_diagnosis": args.v1_no_diagnosis,
+        "prose_only": args.v1_prose_only,
+        "no_gating": args.v1_no_gating,
+        "no_consolidation": args.v1_no_consolidation,
+        "no_verify": args.v1_no_verify,
+        "no_retire": args.v1_no_retire,
+        "no_prefetch": args.v1_no_prefetch,
+        "no_card_tags": args.v1_no_card_tags,
+        "no_neg_trigger": args.v1_no_neg_trigger,
+        "no_links": args.v1_no_links,
+        "no_guard": args.v1_no_guard,
+        "llm_rerank": args.v1_llm_rerank,
+        "min_score": args.v1_min_score,
+        "embedding_model": args.v1_embedding_model,
+        "heuristic_compiler": args.v1_heuristic_compiler,
+    }
+    method = build_method(args.method, state_dir, args.channels, args.arm, v1_options=v1_options)
 
     strategy = {
         "method": method.method_id,

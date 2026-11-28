@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "rise"
+name = "rsimem"
 version = "0.1.0"
-description = "RSIMem memory improvement experiments and RISE evaluation tools"
+description = "RSIMem agentic memory lifecycle and recursive self-improvement experiments"
 requires-python = ">=3.11"
 dependencies = ["pyyaml>=6.0"]
 
@@ -24,27 +24,22 @@ test = [
     "jinja2>=3.1.5,<4",
     "edge-tts>=7.2.7,<8",
 ]
-live = ["harbor==0.23.0; python_version >= '3.12'"]
 
 [project.scripts]
 rsimem-memory = "rsimem.cli.memory:main"
 rsimem-claude-hook = "rsimem.hosts.claude_code.hook:main"
 rsimem-codex = "rsimem.hosts.codex.__main__:main"
-rise-ledger = "rsimem.cli.ledger:main"
-rise-audit = "rsimem.cli.audit:main"
-rise-preflight = "rsimem.cli.preflight:main"
-rise-preflight-baseline = "rsimem.cli.baseline:main"
-rise-analyze-matched = "rsimem.cli.matched_analysis:main"
-rise-policy-feasibility = "rsimem.cli.policy_feasibility:main"
-rise-final-report = "rsimem.cli.final_report:main"
-rise-report = "rise.report.cli:main"
-rise-corpus = "rise.report.corpus:main"
+rsimem-ledger = "rsimem.cli.ledger:main"
+rsimem-audit = "rsimem.cli.audit:main"
+rsimem-preflight = "rsimem.cli.preflight:main"
+rsimem-preflight-baseline = "rsimem.cli.baseline:main"
+rsimem-analyze-matched = "rsimem.cli.matched_analysis:main"
+rsimem-policy-feasibility = "rsimem.cli.policy_feasibility:main"
+rsimem-final-report = "rsimem.cli.final_report:main"
 
 [tool.setuptools]
-package-dir = {"" = "src", "harness" = "harness", "proposer" = "proposer", "experiments" = "experiments"}
+package-dir = {"" = "src", "experiments" = "experiments"}
 packages = [
-    "rise", "rise.arms", "rise.artifacts", "rise.measure", "rise.moves",
-    "rise.probe", "rise.report", "harness", "harness.runner", "proposer",
     "rsimem",
     "rsimem.benchmarks",
     "rsimem.benchmarks.past",
@@ -65,17 +60,14 @@ packages = [
     "rsimem.memory_systems.memq",
     "rsimem.memory_systems.outcome_lessons",
     "rsimem.memory_systems.recuris",
+    "rsimem.memory_systems.rsimem_v1",
     "rsimem.memory_systems.static_writeback",
     "experiments",
     "experiments.adamem",
     "experiments.analysis",
     "experiments.base_memory",
+    "experiments.rsimem_v1",
 ]
-
-[tool.setuptools.package-data]
-"rise.measure" = ["pairs_raw.json"]
-"harness" = ["prompt.md"]
-"proposer" = ["prompt.md", "strategy.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

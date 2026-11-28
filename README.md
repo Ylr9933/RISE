@@ -5,6 +5,7 @@ RSIMem 研究智能体如何通过外部记忆持续改进。项目关注语义�
 ## 从这里开始
 
 - [项目总览](docs/overview.md)介绍研究问题、记忆生命周期和当前研究状态。
+- [RSIMem v1 方法与验证方案](docs/rsimem_v1.md)介绍 v1 多表面记忆进化方法、消融设计与新模型三阶段验证命令。
 - [系统架构](docs/architecture.md)介绍组件职责、数据流和代码入口。
 - [安装与运行](docs/getting-started.md)介绍环境、离线验证、模型运行和产物。
 - [实验路线与证据](docs/experiments.md)介绍实验对照、现有入口和结果的可核验范围。
@@ -18,6 +19,6 @@ RSIMem 研究智能体如何通过外部记忆持续改进。项目关注语义�
 | `experiments/` | 基线、AdaMem 和重复实验协议 |
 | `configs/`、`scripts/` | 配置、运行和检查脚本 |
 | `benchmarks/` | PAST-Bench、Hermes、tau2-bench 等基准与适配 |
-| `src/rise/`、`harness/`、`proposer/` | RISE 相关研究，文档见 [RISE 文档](docs/rise/) |
+| `tests/` | RSIMem 记忆系统、生命周期、宿主与实验测试 |
 
 用户提供的研究草稿位于本机 `external_docs/`，同级目录 `../RSIMem-research-materials/` 还保存草稿和部分恢复的实验产物。草稿和产物不纳入 Git。历史记录中的计划和数字需要结合其日期、原始产物与实验协议理解。

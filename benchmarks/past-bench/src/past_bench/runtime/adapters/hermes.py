@@ -818,18 +818,21 @@ class HermesAdapter(RuntimeAdapter):
             session_db = SessionDB()
             self._session_db = session_db
 
+        import contextlib
+        import inspect
+
         collected_model_calls: list[dict[str, Any]] = []
-        agent = AIAgent(
-            model=self.request.model.model_id,
-            api_key=self.request.model.api_key,
-            base_url=self.request.model.base_url,
-            provider=provider,
-            temperature=self.request.runtime_config.temperature,
-            max_iterations=int(hermes_cfg.get("max_iterations", 50)),
-            enabled_toolsets=enabled_toolsets,
-            disabled_toolsets=disabled_toolsets or None,
-            skip_context_files=bool(hermes_cfg.get("skip_context_files", True)),
-            skip_memory=(
+        agent_kwargs: dict[str, Any] = {
+            "model": self.request.model.model_id,
+            "api_key": self.request.model.api_key,
+            "base_url": self.request.model.base_url,
+            "provider": provider,
+            "temperature": self.request.runtime_config.temperature,
+            "max_iterations": int(hermes_cfg.get("max_iterations", 50)),
+            "enabled_toolsets": enabled_toolsets,
+            "disabled_toolsets": disabled_toolsets or None,
+            "skip_context_files": bool(hermes_cfg.get("skip_context_files", True)),
+            "skip_memory": (
                 False
                 if rsimem_writeback_enabled
                 else bool(hermes_cfg.get(
@@ -837,27 +840,50 @@ class HermesAdapter(RuntimeAdapter):
                     (not persistence_enabled) or (not memory_active),
                 ))
             ),
-            quiet_mode=True,
-            session_db=session_db,
-            model_usage_callback=collected_model_calls.append,
-            reasoning_config=reasoning_config,
-        )
+            "quiet_mode": True,
+            "session_db": session_db,
+            "reasoning_config": reasoning_config,
+        }
+        # hermes-plus fork does not include RSIMem's model_usage_callback parameter;
+        # pass it whenever supported so hermes-agent keeps full request-level accounting
+        # while hermes-plus runs cleanly as a strong baseline.
+        try:
+            init_params = inspect.signature(AIAgent.__init__).parameters
+        except (TypeError, ValueError):
+            init_params = {}
+        if "model_usage_callback" in init_params:
+            agent_kwargs["model_usage_callback"] = collected_model_calls.append
+        agent = AIAgent(**agent_kwargs)
         if rsimem_writeback_enabled:
             self._isolate_rsimem_semantic_writer(agent)
         self._activate_native_semantic_extraction(agent, hermes_cfg)
         self._activate_rsimem_bridge(agent, hermes_cfg, hermes_home)
 
         prompt = _build_hermes_prompt(self.request)
+        v1_runtime, v1_cfg = self._init_rsimem_v1(agent, hermes_cfg, hermes_home, persistence_enabled)
+        initial_history: list[dict[str, Any]] = []
+        if v1_runtime is not None:
+            v1_block, _ = v1_runtime.prepare_injection(
+                case_id=self.request.session_id,
+                prompt=prompt,
+            )
+            if v1_block:
+                initial_history.append({"role": "system", "content": v1_block})
 
-        from agent.auxiliary_client import use_request_executors
+        import agent.auxiliary_client as _aux_client
 
-        with use_request_executors(
-            agent._execute_recorded_model_call,
-            agent._execute_recorded_async_model_call,
-        ):
+        _use_executors = getattr(_aux_client, "use_request_executors", None)
+        _sync_rec = getattr(agent, "_execute_recorded_model_call", None)
+        _async_rec = getattr(agent, "_execute_recorded_async_model_call", None)
+        _exec_ctx = (
+            _use_executors(_sync_rec, _async_rec)
+            if (_use_executors is not None and _sync_rec is not None)
+            else contextlib.nullcontext()
+        )
+        with _exec_ctx:
             result = agent.run_conversation(
                 user_message=prompt,
-                conversation_history=[],
+                conversation_history=initial_history,
                 task_id=self.request.session_id,
             )
         # Carry the frozen application-owned schema to the bridge's
@@ -871,12 +897,24 @@ class HermesAdapter(RuntimeAdapter):
                 result["rsimem_application_schema"] = dict(application_schema)
         if self._rsimem_bridge is not None:
             self._rsimem_bridge.on_task_completed(result)
+        if v1_runtime is not None:
+            self._finalize_rsimem_v1(
+                v1_runtime=v1_runtime,
+                v1_cfg=v1_cfg,
+                hermes_cfg=hermes_cfg,
+                hermes_home=hermes_home,
+                prompt=prompt,
+                result=result,
+            )
         self._set_session_title_if_missing(agent)
 
         review_wait_s = float(
             hermes_cfg.get("background_review_wait_s", 120.0 if persistence_enabled else 0.0)
         )
-        background_usage_complete = agent.wait_for_background_reviews(timeout=review_wait_s)
+        if hasattr(agent, "wait_for_background_reviews"):
+            background_usage_complete = agent.wait_for_background_reviews(timeout=review_wait_s)
+        else:
+            background_usage_complete = True
         model_calls = [
             ModelCallRecord.model_validate(record)
             for record in collected_model_calls
@@ -1037,6 +1075,189 @@ class HermesAdapter(RuntimeAdapter):
                     pass
             self._session_db = None
             self._sandbox_workspace.close()
+
+    def _init_rsimem_v1(
+        self,
+        agent: Any,
+        hermes_cfg: dict[str, Any],
+        hermes_home: Path | None,
+        persistence_enabled: bool,
+    ) -> tuple[Any | None, dict[str, Any]]:
+        """Optionally initialize RSIMem v1 when enabled AND persistence is active."""
+        rsimem_cfg = hermes_cfg.get("rsimem") or {}
+        v1_raw = rsimem_cfg.get("v1")
+        if not isinstance(v1_raw, Mapping) or not bool(v1_raw.get("enabled", False)):
+            return None, {}
+        if not persistence_enabled or hermes_home is None:
+            return None, {}
+
+        from rsimem.memory_systems.rsimem_v1 import (
+            HeuristicCardCompiler,
+            HttpCardCompiler,
+            HttpCatalogReranker,
+            HttpEmbeddingClient,
+            RSIMemV1Config,
+            RSIMemV1Runtime,
+        )
+
+        v1_cfg = dict(v1_raw)
+        config = RSIMemV1Config.from_mapping(v1_cfg.get("config"))
+        state_dir = hermes_home / ".rsimem" / "v1"
+        use_heuristic = bool(v1_cfg.get("heuristic_compiler", False))
+
+        compiler_model = str(v1_cfg.get("compiler_model") or self.request.model.model_id)
+        compiler_base = str(v1_cfg.get("compiler_base_url") or self.request.model.base_url or "")
+        compiler_key = str(v1_cfg.get("compiler_api_key") or self.request.model.api_key or "")
+        compiler_reasoning = v1_cfg.get("compiler_reasoning_effort", "none")
+
+        def _make_recorded_executor(component_name: str):
+            def _executor(payload: dict[str, Any]) -> Mapping[str, Any]:
+                from agent.auxiliary_client import call_llm
+
+                def recorded_request(request, **kwargs):
+                    return agent._execute_recorded_model_call(
+                        request,
+                        component=component_name,
+                        **kwargs,
+                    )
+
+                response = call_llm(
+                    task=component_name,
+                    provider="custom",
+                    model=compiler_model,
+                    base_url=compiler_base,
+                    api_key=compiler_key,
+                    messages=payload["messages"],
+                    temperature=float(payload.get("temperature", 0.0)),
+                    max_tokens=int(payload.get("max_tokens", 1600)),
+                    timeout=float(v1_cfg.get("timeout_seconds", 120.0)),
+                    request_executor=recorded_request,
+                )
+                choices = getattr(response, "choices", None) or []
+                message = getattr(choices[0], "message", None) if choices else None
+                usage_obj = getattr(response, "usage", None)
+                usage_dict: dict[str, Any] = {}
+                if usage_obj is not None:
+                    for field_name in ("prompt_tokens", "completion_tokens", "total_tokens"):
+                        val = getattr(usage_obj, field_name, None)
+                        if isinstance(val, int):
+                            usage_dict[field_name] = val
+                return {
+                    "choices": [
+                        {
+                            "message": {"content": getattr(message, "content", "") or ""},
+                            "finish_reason": getattr(choices[0], "finish_reason", None) if choices else None,
+                        }
+                    ],
+                    "usage": usage_dict,
+                }
+
+            return _executor
+
+        if use_heuristic:
+            compiler: Any = HeuristicCardCompiler()
+        else:
+            compiler = HttpCardCompiler(
+                base_url=compiler_base,
+                api_key=compiler_key,
+                model=compiler_model,
+                reasoning_effort=None if compiler_reasoning == "off" else compiler_reasoning,
+                request_executor=_make_recorded_executor("rsimem_v1_compiler"),
+            )
+
+        reranker = None
+        if config.ablation.enable_llm_rerank and not use_heuristic:
+            reranker = HttpCatalogReranker(
+                base_url=compiler_base,
+                api_key=compiler_key,
+                model=compiler_model,
+                reasoning_effort=None if compiler_reasoning == "off" else compiler_reasoning,
+                request_executor=_make_recorded_executor("rsimem_v1_reranker"),
+            )
+
+        embedder = None
+        emb_model = str(v1_cfg.get("embedding_model") or "").strip()
+        if emb_model:
+            embedder = HttpEmbeddingClient(
+                base_url=str(v1_cfg.get("embedding_base_url") or self.request.model.base_url or ""),
+                api_key=str(v1_cfg.get("embedding_api_key") or self.request.model.api_key or ""),
+                model=emb_model,
+            )
+
+        runtime = RSIMemV1Runtime(
+            state_dir=state_dir,
+            compiler=compiler,
+            config=config,
+            embedder=embedder,
+            reranker=reranker,
+        )
+        return runtime, v1_cfg
+
+    def _finalize_rsimem_v1(
+        self,
+        *,
+        v1_runtime: Any,
+        v1_cfg: Mapping[str, Any],
+        hermes_cfg: Mapping[str, Any],
+        hermes_home: Path | None,
+        prompt: str,
+        result: Any,
+    ) -> None:
+        """Run post-episode RSIMem v1 diagnosis, compile, verify, consolidate, and skill projection."""
+        from rsimem.memory_systems.rsimem_v1 import EpisodeTraceInput
+
+        result_map = result if isinstance(result, Mapping) else {}
+        raw_messages = result_map.get("messages") or ()
+        messages = tuple(m for m in raw_messages if isinstance(m, Mapping))
+        tools = _past_tool_names(result_map)
+        final_text = str(result_map.get("final_response") or "")
+
+        # Extract search queries issued via session_search / KB search tools
+        search_queries: list[str] = []
+        for entry in messages:
+            for call in entry.get("tool_calls") or ():
+                fn = (call.get("function") or {}) if isinstance(call, Mapping) else {}
+                if str(fn.get("name") or "") in {"session_search", "KB_search", "search"}:
+                    try:
+                        parsed = json.loads(str(fn.get("arguments") or "{}"))
+                    except (TypeError, ValueError):
+                        parsed = {}
+                    q = str((parsed or {}).get("query") or "").strip()
+                    if q and q not in search_queries:
+                        search_queries.append(q)
+
+        trace = EpisodeTraceInput(
+            case_id=self.request.session_id,
+            prompt=prompt,
+            messages=messages,
+            tools=tools,
+            search_queries=tuple(search_queries),
+            outcome_status="unknown",
+            final_response=final_text,
+        )
+        learn = bool(v1_cfg.get("learn", True))
+        report = v1_runtime.observe_episode(trace, learn=learn)
+        projected = (
+            v1_runtime.project_to_hermes_home(hermes_home)
+            if (learn and hermes_home is not None)
+            else {"skills": []}
+        )
+
+        payload = {
+            "episode_report": report.to_json(),
+            "metrics": v1_runtime.summary_metrics(),
+            "projected": projected,
+        }
+        metrics_path = v1_runtime.state_dir / "latest_metrics.json"
+        metrics_path.write_text(json.dumps(payload, ensure_ascii=True, indent=2) + "\n", encoding="utf-8")
+        capture_value = str(hermes_cfg.get("capture_artifacts_dir") or "").strip()
+        if capture_value:
+            capture_path = Path(capture_value).expanduser().resolve()
+            capture_path.mkdir(parents=True, exist_ok=True)
+            (capture_path / "rsimem_v1_episode_report.json").write_text(
+                json.dumps(payload, ensure_ascii=True, indent=2) + "\n",
+                encoding="utf-8",
+            )
 
     def _activate_native_semantic_extraction(
         self,

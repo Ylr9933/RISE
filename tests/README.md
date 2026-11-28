@@ -1,6 +1,6 @@
 # 测试布局和运行
 
-`tests/legacy/` 保留原有测试路径名称，其中包含 RSIMem 的记忆生命周期、宿主集成和实验测试。默认测试会收集该目录。`tests/core/`、`tests/benchmarks/`、`tests/hosts/`、`tests/experiments/` 和 `tests/quality/` 也包含 RSIMem 测试，`tests/rise/` 包含 RISE 测试。
+`tests/legacy/` 保留原有测试路径名称，其中包含 RSIMem 的记忆生命周期、宿主集成和实验测试。默认测试会收集该目录。`tests/core/`、`tests/benchmarks/`、`tests/hosts/`、`tests/experiments/` 和 `tests/quality/` 也包含 RSIMem 测试。
 
 使用 Python 3.11、项目测试依赖和仓库中的 PAST-Bench 运行：
 
